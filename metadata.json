@@ -1,0 +1,6 @@
+{
+  "name": "PitchPro Career — Football Career Simulator",
+  "description": "เกมจำลองเส้นทางค้าแข้งนักฟุตบอลระดับโลก ปรับแต่งอวตาร ฝึกซ้อม จำลองแมตช์ และย้ายทีมข้ามทวีป",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
