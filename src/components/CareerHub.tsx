@@ -587,17 +587,17 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       </header>
 
       {/* Main Content (with bottom padding on mobile so fixed bottom tab bar never covers content) */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-8 py-4 sm:py-8 pb-24 md:pb-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-8 py-2 sm:py-3 pb-16 md:pb-3">
         {/* TAB 1: MATCHDAY & TRAINING */}
         {activeTab === 'matchday' && (
-          <div className="space-y-8">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Left / Primary Column: Next Match & Match Report */}
-              <div className="lg:col-span-7 space-y-7">
+              <div className="lg:col-span-7 space-y-3">
                 {/* Next Match Banner Card */}
                 <section className="relative overflow-hidden rounded-xl border border-slate-800 bg-[#131C24] min-h-[212px] sm:min-h-[208px] flex flex-col justify-between">
                   <img
-                    src="/src/assets/images/matchday_pitch_banner_1796382359257.jpg"
+                    src={`${import.meta.env.BASE_URL}src/assets/images/matchday_pitch_banner_1796382359257.jpg`}
                     alt="Matchday Pitch"
                     referrerPolicy="no-referrer"
                     className="absolute inset-0 w-full h-full object-cover opacity-55"
