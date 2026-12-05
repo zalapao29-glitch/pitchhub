@@ -16,6 +16,9 @@ import { sfx } from '../utils/audio';
 import {
   FORMATION_SLOTS,
   TACTICS_META,
+  getAttackDirection,
+  getTargetGoalCoords,
+  isShotCoordinateRealistic,
   resolveMatchDecision,
   resolvePlayerSlotInFormation,
 } from '../utils/engine';
@@ -64,7 +67,22 @@ type PassTag =
   | 'block_shot'
   | 'gk_user_save'
   | 'ambient_user_goal'
-  | 'ambient_opp_goal';
+  | 'ambient_opp_goal'
+  | 'turnover_clearance';
+
+interface QueuedBallLeg {
+  toX: number;
+  toY: number;
+  duration: number;
+  kind: 'pass' | 'shot' | 'clearance';
+  color: string;
+  loft: number;
+  tag?: PassTag;
+  targetIdx?: number | null;
+  possessionSide?: 'user' | 'opp';
+  ctrlX?: number;
+  ctrlY?: number;
+}
 
 interface ActivePass {
   fromX: number;
@@ -101,6 +119,7 @@ interface BallState {
   carrierIdx: number;
   dribbleTimer: number;
   activePass: ActivePass | null;
+  queuedLegs: QueuedBallLeg[];
   trail: { x: number; y: number }[];
   fadingVectors: FadingVectorTrail[];
 }
@@ -636,11 +655,13 @@ function chooseNextPassTarget(
 
   if (teammates.length === 0) return carrierIdx;
 
-  const dir = side === 'user' ? 1 : -1;
+  const dir = getAttackDirection(side);
+  const inOwnBox = carrier ? (side === 'user' ? carrier.x < 0.24 : carrier.x > 0.76) : false;
   const weighted = teammates.map(({ p, idx }) => {
-    const forwardGain = (p.x - carrier.x) * dir;
-    const dist = Math.hypot(p.x - carrier.x, p.y - carrier.y);
+    const forwardGain = carrier ? (p.x - carrier.x) * dir : 0;
+    const dist = carrier ? Math.hypot(p.x - carrier.x, p.y - carrier.y) : 0.2;
     let score = 1 + forwardGain * (tactic === 'counter' ? 3.1 : tactic === 'high_press' ? 2.5 : 1.7);
+    if (inOwnBox && forwardGain > 0.08) score += 2.2;
     if (tactic === 'possession' && dist < 0.28) score += 1.6;
     if (dist > 0.48) score -= 0.8;
     if (p.isUser && forwardGain > -0.05) score += 0.6;
@@ -654,6 +675,138 @@ function chooseNextPassTarget(
     if (r <= 0) return w.idx;
   }
   return weighted[0].idx;
+}
+
+function findTransitionReceiver(
+  players: PitchPlayer[],
+  side: 'user' | 'opp',
+  targetX: number,
+  targetY: number,
+  preferRoles: PitchPlayer['role'][]
+): { idx: number; x: number; y: number } {
+  const candidates = players
+    .map((p, idx) => ({ p, idx }))
+    .filter(({ p }) => p.side === side && p.role !== 'gk');
+
+  const preferred = candidates.filter(({ p }) => preferRoles.includes(p.role));
+  const pool = preferred.length > 0 ? preferred : candidates;
+  if (pool.length === 0) return { idx: 0, x: targetX, y: targetY };
+
+  pool.sort(
+    (a, b) => Math.hypot(a.p.x - targetX, a.p.y - targetY) - Math.hypot(b.p.x - targetX, b.p.y - targetY)
+  );
+  const chosen = pool[0];
+  return { idx: chosen.idx, x: targetX, y: targetY };
+}
+
+function buildValidatedShotSequence(
+  players: PitchPlayer[],
+  side: 'user' | 'opp',
+  fromX: number,
+  fromY: number,
+  goalTargetY: number,
+  shotColor: string,
+  shotTag: PassTag,
+  options?: {
+    ctrlX?: number;
+    ctrlY?: number;
+    shotDuration?: number;
+    carryPlayerIdx?: number | null;
+    finalKind?: 'shot' | 'pass';
+    preferMidFirst?: boolean;
+  }
+): QueuedBallLeg[] {
+  const goal = getTargetGoalCoords(side);
+  const shotDuration = options?.shotDuration ?? 0.46;
+  const finalKind = options?.finalKind ?? 'shot';
+
+  if (finalKind === 'shot' && isShotCoordinateRealistic(side, fromX, fromY)) {
+    return [
+      {
+        toX: goal.x,
+        toY: goalTargetY,
+        duration: shotDuration,
+        kind: 'shot',
+        color: shotColor,
+        loft: 0.34,
+        tag: shotTag,
+        possessionSide: side,
+        ctrlX: options?.ctrlX,
+        ctrlY: options?.ctrlY,
+      },
+    ];
+  }
+
+  const legs: QueuedBallLeg[] = [];
+  const needDeepBuild =
+    options?.preferMidFirst || (side === 'opp' ? fromX > 0.56 : fromX < 0.44);
+
+  let curX = fromX;
+  let curY = fromY;
+
+  if (needDeepBuild) {
+    const midX = side === 'opp' ? 0.5 : 0.5;
+    const midY = Math.max(0.24, Math.min(0.76, fromY * 0.5 + 0.5 * 0.5 + (fromY < 0.5 ? 0.08 : -0.08)));
+    const midReceiver = findTransitionReceiver(players, side, midX, midY, ['mid', 'def']);
+    const midPlayer = players[midReceiver.idx];
+    if (midPlayer) {
+      midPlayer.tx = midX;
+      midPlayer.ty = midY;
+    }
+    legs.push({
+      toX: midX,
+      toY: midY,
+      duration: 0.36,
+      kind: 'pass',
+      color: '#FFFFFF',
+      loft: 0.16,
+      targetIdx: midReceiver.idx,
+      possessionSide: side,
+    });
+    curX = midX;
+    curY = midY;
+  }
+
+  // Move into realistic attacking shooting zone before shooting (user >= 0.74, opp <= 0.26)
+  const shootSpotX = side === 'user' ? 0.81 : 0.19;
+  const shootSpotY = Math.max(0.28, Math.min(0.72, curY * 0.45 + 0.5 * 0.55));
+  const carrierIdx =
+    options?.carryPlayerIdx !== undefined && options.carryPlayerIdx !== null
+      ? options.carryPlayerIdx
+      : findTransitionReceiver(players, side, shootSpotX, shootSpotY, ['att', 'mid']).idx;
+
+  const shooter = players[carrierIdx];
+  if (shooter) {
+    shooter.tx = shootSpotX;
+    shooter.ty = shootSpotY;
+  }
+
+  legs.push({
+    toX: shootSpotX,
+    toY: shootSpotY,
+    duration: 0.38,
+    kind: 'pass',
+    color: side === 'user' ? '#38BDF8' : '#FFFFFF',
+    loft: 0.12,
+    targetIdx: carrierIdx,
+    possessionSide: side,
+  });
+
+  // Final shot originates from shootSpotX/shootSpotY inside verified shooting range
+  legs.push({
+    toX: goal.x,
+    toY: goalTargetY,
+    duration: shotDuration,
+    kind: finalKind,
+    color: shotColor,
+    loft: 0.34,
+    tag: shotTag,
+    possessionSide: side,
+    ctrlX: options?.ctrlX,
+    ctrlY: options?.ctrlY,
+  });
+
+  return legs;
 }
 
 function updateTeamShapeTargets(
@@ -1049,6 +1202,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       carrierIdx: 6,
       dribbleTimer: 0.75,
       activePass: null,
+      queuedLegs: [],
       trail: [],
       fadingVectors: [],
     } as BallState,
@@ -1059,6 +1213,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     celebration: null as CelebrationState | null,
     shake: null as ScreenShake | null,
     pendingOutcome: null as PendingOutcomeContext | null,
+    pendingAmbientGoals: { user: 0, opp: 0 },
+    lastScoringSide: null as 'user' | 'opp' | null,
+    kickoffResetTimer: 0,
     animTimer: 0,
     outcomeTimer: 0,
   });
@@ -1182,17 +1339,42 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     setEvents((prev) => [...prev, outcome.event]);
   }, []);
 
+  const resetBallToCenterKickoff = useCallback((kickingSide: 'user' | 'opp') => {
+    const st = stateRef.current;
+    const taker = findTransitionReceiver(st.players, kickingSide, 0.5, 0.5, ['mid', 'att']);
+    st.possession = kickingSide;
+    st.ball.x = 0.5;
+    st.ball.y = 0.5;
+    st.ball.z = 0;
+    st.ball.carrierIdx = taker.idx;
+    st.ball.dribbleTimer = 0.55;
+    st.ball.activePass = null;
+    st.ball.queuedLegs = [];
+    st.ball.trail = [];
+    if (st.players[taker.idx]) {
+      st.players[taker.idx].tx = 0.5;
+      st.players[taker.idx].ty = 0.5;
+    }
+  }, []);
+
   const resumeFromOutcome = useCallback(() => {
     if (stateRef.current.phase !== 'outcome') return;
-    stateRef.current.ball.activePass = null;
-    stateRef.current.ball.z = 0;
-    stateRef.current.celebration = null;
+    const st = stateRef.current;
+    st.ball.activePass = null;
+    st.ball.queuedLegs = [];
+    st.ball.z = 0;
+    st.celebration = null;
+    if (st.lastScoringSide) {
+      const kickoffSide: 'user' | 'opp' = st.lastScoringSide === 'user' ? 'opp' : 'user';
+      st.lastScoringSide = null;
+      resetBallToCenterKickoff(kickoffSide);
+    }
     setLatestOutcome(null);
     setActiveDecision(null);
     setHoveredOptionId(null);
     setPhase('playing');
-    stateRef.current.phase = 'playing';
-  }, []);
+    st.phase = 'playing';
+  }, [resetBallToCenterKickoff]);
 
   const handleChooseOption = (optionId: string) => {
     if (!activeDecision || phase !== 'decision') return;
@@ -1202,6 +1384,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
     setHoveredOptionId(null);
     const st = stateRef.current;
+    st.ball.queuedLegs = [];
     const userIdx = st.players.findIndex((p) => p.isUser);
     const userPlayer = st.players[userIdx];
     const oppGk = st.players.find((p) => p.side === 'opp' && p.role === 'gk');
@@ -1248,6 +1431,28 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       });
     };
 
+    const enqueueValidatedLegs = (legs: QueuedBallLeg[]): number => {
+      if (legs.length === 0) return 0;
+      const [first, ...rest] = legs;
+      st.ball.queuedLegs = rest;
+      if (first.possessionSide) {
+        st.possession = first.possessionSide;
+      }
+      launchPass(
+        first.toX,
+        first.toY,
+        first.duration,
+        first.kind,
+        first.color,
+        first.loft,
+        first.tag,
+        first.ctrlX,
+        first.ctrlY,
+        first.targetIdx ?? null
+      );
+      return legs.reduce((acc, leg) => acc + leg.duration, 0);
+    };
+
     const pendingCtx: PendingOutcomeContext = {
       prompt: activeDecision,
       chosenOptionId: optionId,
@@ -1290,15 +1495,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         userPlayer.vy += (userPlayer.ty - userPlayer.y) * 5.2;
       }
       const saveTag: PassTag = outcome.outcomeType === 'SAVE' ? 'gk_user_save' : 'opp_goal_shot';
-      launchPass(
-        outcome.outcomeType === 'SAVE' ? 0.075 : 0.026,
-        targetY,
-        0.38,
-        'shot',
-        outcome.outcomeType === 'SAVE' ? '#38BDF8' : oppKit,
-        0.22,
-        saveTag
-      );
+      if (outcome.outcomeType === 'SAVE') {
+        launchPass(0.075, targetY, 0.38, 'shot', '#38BDF8', 0.22, saveTag);
+      } else {
+        const legs = buildValidatedShotSequence(st.players, 'opp', fromX, fromY, targetY, oppKit, saveTag, {
+          shotDuration: 0.38,
+        });
+        enqueueValidatedLegs(legs);
+      }
       animDuration = outcome.outcomeType === 'SAVE' ? 1.05 : 1.35;
     } else if (outcome.outcomeType === 'GOAL') {
       sfx.playKick();
@@ -1318,13 +1522,19 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       if (oppGk) {
         oppGk.ty = isSecondOpt ? 0.555 : 0.445;
       }
-      launchPass(0.974, targetY, 0.48, 'shot', userKit, 0.36, 'user_goal_shot', ctrlX, ctrlY);
-      animDuration = 1.45;
+      const legs = buildValidatedShotSequence(st.players, 'user', fromX, fromY, targetY, userKit, 'user_goal_shot', {
+        ctrlX,
+        ctrlY,
+        shotDuration: 0.48,
+        carryPlayerIdx: userIdx >= 0 ? userIdx : null,
+      });
+      const totalDur = enqueueValidatedLegs(legs);
+      animDuration = Math.max(1.45, totalDur + 0.85);
     } else if (outcome.outcomeType === 'ASSIST') {
       sfx.playKick();
       const mateIdx = st.players.findIndex((p) => p.side === 'user' && !p.isUser && p.role !== 'gk' && p.x > 0.66);
       const mate = mateIdx >= 0 ? st.players[mateIdx] : undefined;
-      const destX = mate ? Math.min(0.89, mate.x + 0.02) : 0.86;
+      const destX = mate ? Math.min(0.89, Math.max(0.74, mate.x + 0.02)) : 0.86;
       const destY = mate ? mate.y : 0.56;
       if (mate) {
         mate.tx = Math.min(0.91, destX + 0.03);
@@ -1333,19 +1543,53 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       animDuration = 1.65;
     } else if (outcome.outcomeType === 'KEY_PASS') {
       sfx.playKick();
-      const mateIdx = st.players.findIndex((p) => p.side === 'user' && !p.isUser && p.role !== 'gk' && p.x > 0.66);
-      const mate = mateIdx >= 0 ? st.players[mateIdx] : undefined;
-      const destX = mate ? mate.x : 0.86;
-      const destY = mate ? mate.y : 0.52;
-      launchPass(destX, destY, 0.42, 'pass', '#38BDF8', 0.24, 'save_shot', undefined, undefined, mateIdx >= 0 ? mateIdx : null);
-      animDuration = 1.15;
+      if (chosenOpt.actionKind === 'dribble' && !isShotCoordinateRealistic('user', fromX, fromY)) {
+        // Carry into the box first before taking the saved shot
+        const carryX = 0.835;
+        const carryY = 0.495;
+        if (userPlayer) {
+          userPlayer.tx = carryX;
+          userPlayer.ty = carryY;
+        }
+        const totalDur = enqueueValidatedLegs([
+          {
+            toX: carryX,
+            toY: carryY,
+            duration: 0.38,
+            kind: 'pass',
+            color: '#38BDF8',
+            loft: 0.1,
+            targetIdx: userIdx >= 0 ? userIdx : null,
+            possessionSide: 'user',
+          },
+          {
+            toX: 0.948,
+            toY: 0.49,
+            duration: 0.42,
+            kind: 'shot',
+            color: '#FBBF24',
+            loft: 0.28,
+            tag: 'save_shot',
+            possessionSide: 'user',
+          },
+        ]);
+        animDuration = Math.max(1.25, totalDur + 0.4);
+      } else {
+        const mateIdx = st.players.findIndex((p) => p.side === 'user' && !p.isUser && p.role !== 'gk' && p.x > 0.66);
+        const mate = mateIdx >= 0 ? st.players[mateIdx] : undefined;
+        const destX = mate ? mate.x : 0.86;
+        const destY = mate ? mate.y : 0.52;
+        launchPass(destX, destY, 0.42, 'pass', '#38BDF8', 0.24, 'save_shot', undefined, undefined, mateIdx >= 0 ? mateIdx : null);
+        animDuration = 1.15;
+      }
     } else {
-      // CHANCE (missed/saved/countered)
+      // CHANCE (missed/saved/intercepted)
       sfx.playKick();
       if (outcome.opponentGoalDelta > 0) {
-        // Tackled during dribble -> opponent counter shot
+        // Never allow an instant cross-field opponent shot from near their own goal.
+        // Always validate coordinates and build a midfield + attacking-zone transition first if out of range.
         st.rings.push({
-          x: fromX + 0.02,
+          x: Math.min(0.92, fromX + 0.02),
           y: fromY,
           maxRadius: 0.045,
           color: '#F59E0B',
@@ -1356,24 +1600,36 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         });
         spawnSparks(fromX + 0.02, fromY, 8, ['#F59E0B', '#FFFFFF'], [0.06, 0.16], 0.45);
         if (userPlayer) userPlayer.vx -= 0.18;
-        launchPass(0.026, 0.495, 0.66, 'shot', oppKit, 0.34, 'opp_goal_shot');
-        animDuration = 1.45;
+        const legs = buildValidatedShotSequence(st.players, 'opp', fromX, fromY, 0.495, oppKit, 'opp_goal_shot', {
+          shotDuration: 0.48,
+          preferMidFirst: fromX > 0.4,
+        });
+        const totalDur = enqueueValidatedLegs(legs);
+        animDuration = Math.max(1.45, totalDur + 0.6);
       } else {
-        const destX = chosenOpt.actionKind === 'pass' ? 0.87 : 0.948;
-        const destY = chosenOpt.actionKind === 'pass' ? 0.51 : isSecondOpt ? 0.43 : 0.49;
-        if (oppGk) {
-          oppGk.ty = destY;
+        const isDribbleOrPassTurnover = chosenOpt.actionKind === 'pass' || chosenOpt.actionKind === 'dribble';
+        if (isDribbleOrPassTurnover) {
+          const interceptor = findTransitionReceiver(
+            st.players,
+            'opp',
+            Math.min(0.89, fromX + 0.05),
+            fromY,
+            ['def', 'mid']
+          );
+          const oppPlayer = st.players[interceptor.idx];
+          const destX = oppPlayer ? oppPlayer.x : Math.min(0.88, fromX + 0.06);
+          const destY = oppPlayer ? oppPlayer.y : Math.max(0.2, Math.min(0.8, fromY + 0.04));
+          launchPass(destX, destY, 0.36, 'pass', '#F59E0B', 0.16, 'block_shot', undefined, undefined, interceptor.idx);
+          animDuration = 1.25;
+        } else {
+          const destX = 0.948;
+          const destY = isSecondOpt ? 0.43 : 0.49;
+          if (oppGk) {
+            oppGk.ty = destY;
+          }
+          launchPass(destX, destY, 0.46, 'shot', '#FBBF24', 0.32, 'save_shot');
+          animDuration = 1.25;
         }
-        launchPass(
-          destX,
-          destY,
-          0.46,
-          chosenOpt.actionKind === 'pass' ? 'pass' : 'shot',
-          '#FBBF24',
-          0.32,
-          chosenOpt.actionKind === 'pass' ? 'block_shot' : 'save_shot'
-        );
-        animDuration = 1.05;
       }
     }
 
@@ -1387,8 +1643,10 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     sfx.playWhistle();
 
     const st = stateRef.current;
-    let extraTeamGoals = 0;
-    let extraOppGoals = 0;
+    let extraTeamGoals = st.pendingAmbientGoals.user;
+    let extraOppGoals = st.pendingAmbientGoals.opp;
+    st.pendingAmbientGoals = { user: 0, opp: 0 };
+    st.ball.queuedLegs = [];
     let extraPlayerGoals = 0;
     let extraPlayerAssists = 0;
     let extraRating = 0;
@@ -2124,29 +2382,47 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             const scorerIdx = st.players.findIndex((p) => p.isUser);
             const po = st.pendingOutcome;
             const banner = po?.outcome.outcomeType === 'ASSIST' ? 'ASSIST + GOAL!' : 'GOOOAL!';
+            st.lastScoringSide = 'user';
             triggerGoalEffects('user', endX, endY, banner, scorerIdx >= 0 ? scorerIdx : 9);
             sfx.playGoal();
             if (po) applyPendingOutcome(po);
           } else if (finishedTag === 'opp_goal_shot') {
             const oppAtt = st.players.findIndex((p) => p.side === 'opp' && p.role === 'att');
+            st.lastScoringSide = 'opp';
             triggerGoalEffects('opp', endX, endY, `${plan.opponent.shortCode} GOAL!`, oppAtt >= 0 ? oppAtt : 20);
             sfx.playFoul();
             if (st.pendingOutcome) applyPendingOutcome(st.pendingOutcome);
           } else if (finishedTag === 'ambient_user_goal') {
+            if (st.pendingAmbientGoals.user > 0) {
+              const inc = st.pendingAmbientGoals.user;
+              st.pendingAmbientGoals.user = 0;
+              setTeamScore((s) => s + inc);
+            }
             const userAtt = st.players.findIndex((p) => p.side === 'user' && p.role === 'att');
             triggerGoalEffects('user', endX, endY, `${plan.club.shortCode} GOAL!`, userAtt >= 0 ? userAtt : 9);
             sfx.playGoal();
+            st.kickoffResetTimer = 0.85;
+            st.possession = 'opp';
           } else if (finishedTag === 'ambient_opp_goal') {
+            if (st.pendingAmbientGoals.opp > 0) {
+              const inc = st.pendingAmbientGoals.opp;
+              st.pendingAmbientGoals.opp = 0;
+              setOpponentScore((s) => s + inc);
+            }
             const oppAtt = st.players.findIndex((p) => p.side === 'opp' && p.role === 'att');
             triggerGoalEffects('opp', endX, endY, `${plan.opponent.shortCode} GOAL!`, oppAtt >= 0 ? oppAtt : 20);
             sfx.playFoul();
+            st.kickoffResetTimer = 0.85;
+            st.possession = 'user';
           } else if (finishedTag === 'assist_feed') {
-            // Second leg: teammate blasts it into the net
+            // Second leg: teammate blasts it into the net from verified attacking range
             sfx.playKick();
+            const shotX = Math.max(0.72, endX);
+            const goal = getTargetGoalCoords('user');
             st.ball.activePass = {
-              fromX: endX,
+              fromX: shotX,
               fromY: endY,
-              toX: 0.974,
+              toX: goal.x,
               toY: 0.515,
               progress: 0,
               duration: 0.42,
@@ -2157,9 +2433,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               tag: 'user_goal_shot',
             };
             st.ball.fadingVectors.push({
-              fromX: endX,
+              fromX: shotX,
               fromY: endY,
-              toX: 0.974,
+              toX: goal.x,
               toY: 0.515,
               alpha: 0.95,
               kind: 'shot',
@@ -2181,15 +2457,17 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             });
             spawnSparks(endX, endY, 12, ['#38BDF8', '#FFFFFF'], [0.08, 0.22], 0.5);
             st.flash = { text: 'SUPER SAVE!', color: '#38BDF8', ttl: 1.45, maxTtl: 1.45 };
-            // Parry deflection out toward flank
+            // Parry deflection out toward user fullback/wing so user retains possession
+            const userOutlet = findTransitionReceiver(st.players, 'user', 0.2, 0.2, ['def', 'mid']);
+            st.possession = 'user';
             st.ball.activePass = {
               fromX: endX,
               fromY: endY,
-              toX: 0.16,
-              toY: 0.19,
+              toX: st.players[userOutlet.idx]?.x ?? 0.18,
+              toY: st.players[userOutlet.idx]?.y ?? 0.2,
               progress: 0,
               duration: 0.44,
-              targetIdx: null,
+              targetIdx: userOutlet.idx,
               kind: 'clearance',
               color: '#38BDF8',
               loft: 0.35,
@@ -2212,13 +2490,87 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             const po = st.pendingOutcome;
             if (po) {
               st.flash = {
-                text: po.outcome.outcomeType === 'KEY_PASS' ? 'KEY PASS · SAVED' : 'SAVED / BLOCKED',
+                text: po.outcome.outcomeType === 'KEY_PASS' ? 'KEY PASS · SAVED' : 'โดนสกัด · สลับรุก',
                 color: po.outcome.outcomeType === 'KEY_PASS' ? '#38BDF8' : '#FBBF24',
                 ttl: 1.4,
                 maxTtl: 1.4,
               };
               applyPendingOutcome(po);
             }
+            // Transition possession to opponent & build/clear ball out toward midfield instead of stalling in opp box
+            if (endX > 0.58) {
+              st.possession = 'opp';
+              const midTarget = findTransitionReceiver(st.players, 'opp', 0.56, 0.48, ['mid', 'def']);
+              const oppMid = st.players[midTarget.idx];
+              const outletX = oppMid ? Math.min(0.62, Math.max(0.46, oppMid.x)) : 0.56;
+              const outletY = oppMid ? oppMid.y : 0.48;
+              if (oppMid) {
+                oppMid.tx = outletX;
+                oppMid.ty = outletY;
+              }
+              st.ball.activePass = {
+                fromX: endX,
+                fromY: endY,
+                toX: outletX,
+                toY: outletY,
+                progress: 0,
+                duration: 0.45,
+                targetIdx: midTarget.idx,
+                kind: 'clearance',
+                color: '#FBBF24',
+                loft: 0.22,
+                tag: 'turnover_clearance',
+              };
+            }
+          } else if (st.ball.queuedLegs.length > 0) {
+            const [nextLeg, ...restLegs] = st.ball.queuedLegs;
+            st.ball.queuedLegs = restLegs;
+            if (nextLeg.possessionSide) {
+              st.possession = nextLeg.possessionSide;
+            }
+            if (nextLeg.kind === 'shot') {
+              sfx.playKick();
+            }
+            const nextDestX =
+              nextLeg.targetIdx !== undefined &&
+              nextLeg.targetIdx !== null &&
+              st.players[nextLeg.targetIdx] &&
+              nextLeg.kind !== 'shot'
+                ? st.players[nextLeg.targetIdx].x
+                : nextLeg.toX;
+            const nextDestY =
+              nextLeg.targetIdx !== undefined &&
+              nextLeg.targetIdx !== null &&
+              st.players[nextLeg.targetIdx] &&
+              nextLeg.kind !== 'shot'
+                ? st.players[nextLeg.targetIdx].y
+                : nextLeg.toY;
+            st.ball.activePass = {
+              fromX: endX,
+              fromY: endY,
+              toX: nextDestX,
+              toY: nextDestY,
+              ctrlX: nextLeg.ctrlX,
+              ctrlY: nextLeg.ctrlY,
+              progress: 0,
+              duration: nextLeg.duration,
+              targetIdx: nextLeg.targetIdx ?? null,
+              kind: nextLeg.kind,
+              color: nextLeg.color,
+              loft: nextLeg.loft,
+              tag: nextLeg.tag,
+            };
+            st.ball.fadingVectors.push({
+              fromX: endX,
+              fromY: endY,
+              toX: nextDestX,
+              toY: nextDestY,
+              ctrlX: nextLeg.ctrlX,
+              ctrlY: nextLeg.ctrlY,
+              alpha: 0.88,
+              kind: nextLeg.kind,
+              color: nextLeg.color,
+            });
           }
         }
       };
@@ -2235,6 +2587,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           const prompt = st.pendingDecision;
           st.pendingDecision = null;
           st.ball.activePass = null;
+          st.ball.queuedLegs = [];
           st.ball.z = 0;
           sfx.playWhistle();
           setActiveDecision(prompt);
@@ -2283,15 +2636,17 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 oppAtt.vy += oppAtt.y < st.ball.y ? -0.14 : 0.14;
               }
               st.flash = { text: 'CLEAN TACKLE!', color: '#34D399', ttl: 1.5, maxTtl: 1.5 };
-              // Clear ball upfield
+              // Clear ball upfield to a real user midfielder so possession flips cleanly
+              st.possession = 'user';
+              const clearTarget = findTransitionReceiver(st.players, 'user', Math.min(0.56, st.ball.x + 0.25), 0.36, ['mid', 'att']);
               st.ball.activePass = {
                 fromX: st.ball.x,
                 fromY: st.ball.y,
-                toX: Math.min(0.56, st.ball.x + 0.25),
-                toY: 0.36,
+                toX: st.players[clearTarget.idx]?.x ?? Math.min(0.56, st.ball.x + 0.25),
+                toY: st.players[clearTarget.idx]?.y ?? 0.36,
                 progress: 0,
                 duration: 0.45,
-                targetIdx: null,
+                targetIdx: clearTarget.idx,
                 kind: 'clearance',
                 color: '#34D399',
                 loft: 0.24,
@@ -2319,18 +2674,23 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
               if (po.outcome.opponentGoalDelta > 0 && !po.counterShotFired) {
                 po.counterShotFired = true;
+                const legs = buildValidatedShotSequence(st.players, 'opp', st.ball.x, st.ball.y, 0.495, oppKit, 'opp_goal_shot', {
+                  shotDuration: 0.48,
+                });
+                const [first, ...rest] = legs;
+                st.ball.queuedLegs = rest;
                 st.ball.activePass = {
                   fromX: st.ball.x,
                   fromY: st.ball.y,
-                  toX: 0.026,
-                  toY: 0.495,
+                  toX: first.toX,
+                  toY: first.toY,
                   progress: 0,
-                  duration: 0.48,
-                  targetIdx: null,
-                  kind: 'shot',
-                  color: oppKit,
-                  loft: 0.32,
-                  tag: 'opp_goal_shot',
+                  duration: first.duration,
+                  targetIdx: first.targetIdx ?? null,
+                  kind: first.kind,
+                  color: first.color,
+                  loft: first.loft,
+                  tag: first.tag,
                 };
               } else {
                 applyPendingOutcome(po);
@@ -2351,18 +2711,23 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               if (oppAtt) oppAtt.vx -= 0.24;
               if (po.outcome.opponentGoalDelta > 0 && !po.counterShotFired) {
                 po.counterShotFired = true;
+                const legs = buildValidatedShotSequence(st.players, 'opp', st.ball.x, st.ball.y, 0.51, oppKit, 'opp_goal_shot', {
+                  shotDuration: 0.46,
+                });
+                const [first, ...rest] = legs;
+                st.ball.queuedLegs = rest;
                 st.ball.activePass = {
                   fromX: st.ball.x,
                   fromY: st.ball.y,
-                  toX: 0.026,
-                  toY: 0.51,
+                  toX: first.toX,
+                  toY: first.toY,
                   progress: 0,
-                  duration: 0.46,
-                  targetIdx: null,
-                  kind: 'shot',
-                  color: oppKit,
-                  loft: 0.28,
-                  tag: 'opp_goal_shot',
+                  duration: first.duration,
+                  targetIdx: first.targetIdx ?? null,
+                  kind: first.kind,
+                  color: first.color,
+                  loft: first.loft,
+                  tag: first.tag,
                 };
               } else {
                 applyPendingOutcome(po);
@@ -2373,10 +2738,23 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
         if (st.celebration) {
           updateCelebrationTargets(st.players, st.celebration, st.simClock);
+        } else {
+          updateTeamShapeTargets(
+            st.players,
+            st.ball.x,
+            st.ball.y,
+            st.ball.carrierIdx,
+            st.possession,
+            plan.teamTactic,
+            plan.opponentTactic,
+            st.simClock,
+            null,
+            st.ball.activePass?.targetIdx ?? null
+          );
         }
         steerPlayersSmoothly(st.players, dt, 1.35);
 
-        if (st.animTimer <= 0 && !st.ball.activePass) {
+        if (st.animTimer <= 0 && !st.ball.activePass && st.ball.queuedLegs.length === 0) {
           if (po) {
             applyPendingOutcome(po);
             setLatestOutcome(po.outcome);
@@ -2411,6 +2789,13 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           setMinute(curMin);
         }
 
+        if (st.kickoffResetTimer > 0) {
+          st.kickoffResetTimer -= dt;
+          if (st.kickoffResetTimer <= 0) {
+            resetBallToCenterKickoff(st.possession);
+          }
+        }
+
         // Ambient events
         while (
           st.nextAmbientIdx < plan.ambientEvents.length &&
@@ -2419,34 +2804,46 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           const amb = plan.ambientEvents[st.nextAmbientIdx];
           st.nextAmbientIdx += 1;
           if (amb.teamGoalDelta > 0) {
-            setTeamScore((s) => s + amb.teamGoalDelta);
+            st.pendingAmbientGoals.user += amb.teamGoalDelta;
+            const legs = buildValidatedShotSequence(st.players, 'user', st.ball.x, st.ball.y, 0.48, userKit, 'ambient_user_goal', {
+              shotDuration: 0.44,
+            });
+            const [first, ...rest] = legs;
+            st.ball.queuedLegs = rest;
+            st.possession = 'user';
             st.ball.activePass = {
               fromX: st.ball.x,
               fromY: st.ball.y,
-              toX: 0.972,
-              toY: 0.48,
+              toX: first.toX,
+              toY: first.toY,
               progress: 0,
-              duration: 0.44,
-              targetIdx: null,
-              kind: 'shot',
-              color: userKit,
-              loft: 0.36,
-              tag: 'ambient_user_goal',
+              duration: first.duration,
+              targetIdx: first.targetIdx ?? null,
+              kind: first.kind,
+              color: first.color,
+              loft: first.loft,
+              tag: first.tag,
             };
           } else if (amb.opponentGoalDelta > 0) {
-            setOpponentScore((s) => s + amb.opponentGoalDelta);
+            st.pendingAmbientGoals.opp += amb.opponentGoalDelta;
+            const legs = buildValidatedShotSequence(st.players, 'opp', st.ball.x, st.ball.y, 0.51, oppKit, 'ambient_opp_goal', {
+              shotDuration: 0.44,
+            });
+            const [first, ...rest] = legs;
+            st.ball.queuedLegs = rest;
+            st.possession = 'opp';
             st.ball.activePass = {
               fromX: st.ball.x,
               fromY: st.ball.y,
-              toX: 0.028,
-              toY: 0.51,
+              toX: first.toX,
+              toY: first.toY,
               progress: 0,
-              duration: 0.44,
-              targetIdx: null,
-              kind: 'shot',
-              color: oppKit,
-              loft: 0.36,
-              tag: 'ambient_opp_goal',
+              duration: first.duration,
+              targetIdx: first.targetIdx ?? null,
+              kind: first.kind,
+              color: first.color,
+              loft: first.loft,
+              tag: first.tag,
             };
           }
           setEvents((prev) => [...prev, amb.event]);
@@ -2457,6 +2854,20 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           st.nextDecisionIdx < plan.decisions.length &&
           st.minuteFloat >= plan.decisions[st.nextDecisionIdx].minute
         ) {
+          // Flush any pending ambient goal buildup before staging decision
+          if (st.pendingAmbientGoals.user > 0) {
+            const inc = st.pendingAmbientGoals.user;
+            st.pendingAmbientGoals.user = 0;
+            setTeamScore((s) => s + inc);
+          }
+          if (st.pendingAmbientGoals.opp > 0) {
+            const inc = st.pendingAmbientGoals.opp;
+            st.pendingAmbientGoals.opp = 0;
+            setOpponentScore((s) => s + inc);
+          }
+          st.ball.queuedLegs = [];
+          st.kickoffResetTimer = 0;
+
           const prompt = plan.decisions[st.nextDecisionIdx];
           st.nextDecisionIdx += 1;
           st.minuteFloat = prompt.minute;
@@ -2469,6 +2880,18 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           setPhase('staging');
           st.phase = 'staging';
         } else if (st.minuteFloat >= 90) {
+          if (st.pendingAmbientGoals.user > 0) {
+            const inc = st.pendingAmbientGoals.user;
+            st.pendingAmbientGoals.user = 0;
+            setTeamScore((s) => s + inc);
+          }
+          if (st.pendingAmbientGoals.opp > 0) {
+            const inc = st.pendingAmbientGoals.opp;
+            st.pendingAmbientGoals.opp = 0;
+            setOpponentScore((s) => s + inc);
+          }
+          st.ball.queuedLegs = [];
+
           const metrics = liveMetricsRef.current;
           st.minuteFloat = 90;
           setMinute(90);
@@ -2485,10 +2908,12 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           setPhase('fulltime');
           st.phase = 'fulltime';
         } else {
-          if (!st.ball.activePass) {
+          if (st.kickoffResetTimer > 0) {
+            // Keep ball still inside net briefly during ambient goal celebration
+          } else if (!st.ball.activePass) {
             const carrier = st.players[st.ball.carrierIdx];
             if (carrier) {
-              const dir = carrier.side === 'user' ? 1 : -1;
+              const dir = getAttackDirection(carrier.side);
               const targetBallX = carrier.x + dir * 0.015;
               const targetBallY = carrier.y;
               const bEase = 1 - Math.exp(-16 * dt * speedScale);
@@ -2520,23 +2945,26 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   .filter(({ p }) => p.side === nextSide && p.role !== 'gk')
                   .sort((a, b) => a.d - b.d)[0];
 
-                if (winningDef && winningDef.d < 0.24) {
-                  winningDef.p.vx += (st.ball.x - winningDef.p.x) * 3.2;
-                  winningDef.p.vy += (st.ball.y - winningDef.p.y) * 3.2;
-                  if (prevCarrier) {
-                    prevCarrier.vx -= (st.ball.x - winningDef.p.x) * 2.2;
-                  }
-                  st.rings.push({
-                    x: st.ball.x,
-                    y: st.ball.y,
-                    maxRadius: 0.036,
-                    color: nextSide === 'user' ? '#34D399' : '#38BDF8',
-                    ttl: 0.42,
-                    maxTtl: 0.42,
-                    kind: 'tackle_clean',
-                  });
-                  spawnSparks(st.ball.x, st.ball.y, 6, [nextSide === 'user' ? '#34D399' : '#38BDF8', '#FFFFFF'], [0.05, 0.14], 0.36);
+                if (winningDef) {
+                  // Always transfer carrier to the winning side so passes never originate from the losing side
                   st.ball.carrierIdx = winningDef.idx;
+                  if (winningDef.d < 0.24) {
+                    winningDef.p.vx += (st.ball.x - winningDef.p.x) * 3.2;
+                    winningDef.p.vy += (st.ball.y - winningDef.p.y) * 3.2;
+                    if (prevCarrier) {
+                      prevCarrier.vx -= (st.ball.x - winningDef.p.x) * 2.2;
+                    }
+                    st.rings.push({
+                      x: st.ball.x,
+                      y: st.ball.y,
+                      maxRadius: 0.036,
+                      color: nextSide === 'user' ? '#34D399' : '#38BDF8',
+                      ttl: 0.42,
+                      maxTtl: 0.42,
+                      kind: 'tackle_clean',
+                    });
+                    spawnSparks(st.ball.x, st.ball.y, 6, [nextSide === 'user' ? '#34D399' : '#38BDF8', '#FFFFFF'], [0.05, 0.14], 0.36);
+                  }
                 }
               }
 
@@ -2631,6 +3059,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     applyPendingOutcome,
     oppKit,
     plan,
+    resetBallToCenterKickoff,
     resumeFromOutcome,
     spawnSparks,
     triggerGoalEffects,
@@ -2645,7 +3074,48 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 pb-safe">
       <div className="bg-[#0F1720] border border-slate-700 rounded-xl max-w-5xl w-full max-h-[96dvh] overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4 shadow-2xl">
         {/* Top Broadcast Scoreboard with Team Formations & Tactics */}
-        <div className="bg-[#15202B] border border-slate-800 rounded-xl p-3 sm:p-4">
+        <div
+          className={`bg-[#15202B] rounded-xl p-3 sm:p-4 border ${
+            plan.spotlight
+              ? plan.spotlight.accentTone === 'rose'
+                ? 'border-rose-500/55 shadow-[0_0_24px_rgba(244,63,94,0.16)]'
+                : plan.spotlight.accentTone === 'gold'
+                ? 'border-amber-400/60 shadow-[0_0_24px_rgba(245,158,11,0.16)]'
+                : 'border-sky-400/50'
+              : 'border-slate-800'
+          }`}
+        >
+          {(plan.spotlight || (plan.chemistryBonusPct ?? 0) !== 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-800/80 text-[11px]">
+              {plan.spotlight ? (
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <Sparkles
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      plan.spotlight.accentTone === 'rose'
+                        ? 'text-rose-400'
+                        : plan.spotlight.accentTone === 'gold'
+                        ? 'text-amber-300'
+                        : 'text-sky-400'
+                    }`}
+                  />
+                  <span className="font-extrabold text-white">{plan.spotlight.title}</span>
+                  <span className="text-slate-600" aria-hidden="true">·</span>
+                  <span className="text-slate-300 truncate">{plan.spotlight.expectationText}</span>
+                </div>
+              ) : (
+                <span className="text-slate-400">แมตช์ลีกประจำสัปดาห์</span>
+              )}
+              {typeof plan.chemistryBonusPct === 'number' && plan.chemistryBonusPct !== 0 && (
+                <span
+                  className={`font-mono-num font-bold shrink-0 ${
+                    plan.chemistryBonusPct > 0 ? 'text-emerald-300' : 'text-rose-300'
+                  }`}
+                >
+                  เคมีทีม {plan.chemistryBonusPct > 0 ? `+${plan.chemistryBonusPct}%` : `${plan.chemistryBonusPct}%`} โอกาสสำเร็จ
+                </span>
+              )}
+            </div>
+          )}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
             <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-5 flex-1 min-w-0">
               <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">

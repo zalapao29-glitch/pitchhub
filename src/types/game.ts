@@ -106,6 +106,9 @@ export interface PlayerProfile {
   teammateRelation?: number;
   /** 0 to 100 */
   reputation?: number;
+  /** Buffs purchased from Lifestyle & Recovery Shop */
+  trainingBoostActive?: boolean;
+  injuryShieldActive?: boolean;
 }
 
 export interface Club {
@@ -227,11 +230,153 @@ export interface TrainingOutcome {
   message: string;
 }
 
+export interface SmartTrainingRecommendation {
+  focus: TrainingFocus;
+  intensity: TrainingIntensity;
+  projectedFatigueDelta: number;
+  projectedInjuryRisk: number;
+  mode: 'recovery' | 'balanced' | 'push';
+  coachMessage: string;
+}
+
+export type MiniObjectiveType =
+  | 'SCORE_GOALS'
+  | 'ASSIST_GOALS'
+  | 'AVG_RATING'
+  | 'KEEP_MORALE'
+  | 'MATCH_WIN_STREAK'
+  | 'TRAIN_CONSISTENT';
+
+export interface MiniObjectiveReward {
+  morale?: number;
+  reputation?: number;
+  money?: number;
+  managerRelation?: number;
+}
+
+export interface MiniObjective {
+  id: string;
+  type: MiniObjectiveType;
+  title: string;
+  description: string;
+  progress: number;
+  target: number;
+  targetRating?: number;
+  targetMorale?: number;
+  matchesElapsed: number;
+  matchesWindow: number;
+  ratingSum?: number;
+  reward: MiniObjectiveReward;
+  rewardLabel: string;
+}
+
+export interface CompletedObjectiveSummary {
+  id: string;
+  title: string;
+  rewardLabel: string;
+  reward: MiniObjectiveReward;
+}
+
+export interface ActionFeedbackChip {
+  label: string;
+  tone: 'emerald' | 'amber' | 'rose' | 'sky' | 'gold';
+}
+
+export interface ActionFeedbackItem {
+  id: string;
+  kind: 'train' | 'day' | 'match' | 'objective' | 'interview' | 'shop' | 'injury' | 'bond';
+  title: string;
+  chips: ActionFeedbackChip[];
+}
+
+export type InterviewStyle = 'humble' | 'confident' | 'rally';
+
+export interface PostMatchInterviewOption {
+  id: string;
+  style: InterviewStyle;
+  styleLabel: string;
+  quote: string;
+  effectHint: string;
+  moraleDelta: number;
+  fatigueDelta: number;
+  reputationDelta: number;
+  managerDelta: number;
+  boardDelta: number;
+  teammateDelta: number;
+  responseText: string;
+}
+
+export interface PostMatchInterviewOutcome {
+  chosenOptionId: string;
+  styleLabel: string;
+  quote: string;
+  summaryText: string;
+  moraleDelta: number;
+  fatigueDelta: number;
+  reputationDelta: number;
+  managerDelta: number;
+  boardDelta: number;
+  teammateDelta: number;
+}
+
+export interface PostMatchInterview {
+  id: string;
+  season: number;
+  week: number;
+  matchHeadline: string;
+  matchTone: 'win_star' | 'win' | 'draw' | 'loss' | 'sideline';
+  reporterLabel: string;
+  question: string;
+  options: [PostMatchInterviewOption, PostMatchInterviewOption, PostMatchInterviewOption];
+  outcome?: PostMatchInterviewOutcome;
+}
+
+export type ShopItemCategory = 'recovery' | 'training' | 'lifestyle';
+
+export interface LifestyleShopItem {
+  id: string;
+  category: ShopItemCategory;
+  name: string;
+  subtitle: string;
+  price: number;
+  effectSummary: string;
+  fatigueDelta?: number;
+  moraleDelta?: number;
+  reputationDelta?: number;
+  teammateDelta?: number;
+  injuryWeeksDelta?: number;
+  grantTrainingBoost?: boolean;
+  grantInjuryShield?: boolean;
+}
+
+export interface ShopPurchaseResult {
+  item: LifestyleShopItem;
+  moraleDelta: number;
+  fatigueDelta: number;
+  reputationDelta: number;
+  teammateDelta: number;
+  injuryWeeksDelta: number;
+  activatedBoost: boolean;
+  activatedShield: boolean;
+  message: string;
+}
+
 export interface MatchEvent {
   minute: number;
   type: 'KICKOFF' | 'GOAL' | 'ASSIST' | 'KEY_PASS' | 'TACKLE' | 'SAVE' | 'YELLOW' | 'CHANCE' | 'FULLTIME';
   text: string;
   isPlayerHighlight: boolean;
+}
+
+export interface MatchSpotlight {
+  kind: 'derby' | 'title_decider' | 'top_clash' | 'relegation_clash' | 'season_finale';
+  title: string;
+  subtitle: string;
+  expectationText: string;
+  moraleBonus: number;
+  reputationBonus: number;
+  moneyBonus: number;
+  accentTone: 'gold' | 'rose' | 'amber';
 }
 
 export interface MatchResult {
@@ -254,6 +399,9 @@ export interface MatchResult {
   fatigueAfter: number;
   moraleAfter: number;
   bonusEarned?: number;
+  spotlightTitle?: string;
+  spotlightMetExpectation?: boolean;
+  spotlightBonusEarned?: number;
 }
 
 export type MatchDecisionCategory =
@@ -334,6 +482,8 @@ export interface LiveMatchPlan {
   decisions: MatchDecisionPrompt[];
   ambientEvents: AmbientMatchEvent[];
   initialRating: number;
+  spotlight?: MatchSpotlight | null;
+  chemistryBonusPct?: number;
 }
 
 export interface InteractiveMatchSummary {
@@ -350,7 +500,7 @@ export interface CareerLogEntry {
   id: string;
   season: number;
   week: number;
-  type: 'MATCH' | 'TRANSFER' | 'TROPHY' | 'INJURY' | 'TRAINING';
+  type: 'MATCH' | 'TRANSFER' | 'TROPHY' | 'INJURY' | 'TRAINING' | 'OBJECTIVE';
   text: string;
 }
 
@@ -373,6 +523,7 @@ export interface OffPitchOption {
   boardDelta: number;
   reputationDelta: number;
   moneyDelta?: number;
+  bondDelta?: number;
   bonusStat?: keyof PlayerStats;
   bonusStatChance?: number;
   resultText: string;
@@ -389,6 +540,8 @@ export interface OffPitchOutcome {
   boardDelta: number;
   reputationDelta: number;
   moneyDelta: number;
+  bondDelta?: number;
+  targetTeammateName?: string;
   gainedStat?: { stat: keyof PlayerStats; amount: number } | null;
 }
 
@@ -398,9 +551,13 @@ export interface WeeklyOffPitchEvent {
   category: OffPitchEventCategory;
   title: string;
   description: string;
+  targetTeammateId?: string;
+  targetTeammateName?: string;
   options: OffPitchOption[];
   outcome?: OffPitchOutcome;
 }
+
+export type TeammateBondRole = 'captain' | 'zone_partner' | 'rival' | 'squad';
 
 export interface SquadTeammate {
   id: string;
@@ -412,6 +569,58 @@ export interface SquadTeammate {
   recentForm: number; // e.g. 5.5 - 9.2 match rating form
   squadNumber: number;
   isStarter: boolean;
+  /** 0 to 100 personal friendship / on-pitch chemistry with user */
+  bond?: number;
+  bondRole?: TeammateBondRole;
+}
+
+export interface TeamChemistrySummary {
+  averageBond: number;
+  chemistryLabel: string;
+  decisionSuccessBonus: number;
+  moraleMatchBonus: number;
+  keyAllies: SquadTeammate[];
+}
+
+export type InjuryTreatmentId = 'play_through' | 'standard_rest' | 'intensive_rehab';
+
+export interface InjuryChoiceOption {
+  id: InjuryTreatmentId;
+  label: string;
+  subtitle: string;
+  effectHint: string;
+  cost: number;
+  resultingWeeks: number;
+  setbackChance: number; // 0..100
+  fatigueDelta: number;
+  moraleDelta: number;
+  managerDelta: number;
+  reputationDelta: number;
+}
+
+export interface InjuryChoiceOutcome {
+  chosenId: InjuryTreatmentId;
+  chosenLabel: string;
+  finalInjuryWeeks: number;
+  aggravated: boolean;
+  costPaid: number;
+  fatigueDelta: number;
+  moraleDelta: number;
+  managerDelta: number;
+  reputationDelta: number;
+  summaryText: string;
+}
+
+export interface PendingInjuryEvent {
+  id: string;
+  season: number;
+  week: number;
+  source: 'training' | 'match';
+  injuryName: string;
+  baseWeeks: number;
+  description: string;
+  options: [InjuryChoiceOption, InjuryChoiceOption, InjuryChoiceOption];
+  outcome?: InjuryChoiceOutcome;
 }
 
 export interface CareerSave {
@@ -431,4 +640,11 @@ export interface CareerSave {
   teamTactic?: TacticalStyle;
   weeklyEvents?: WeeklyOffPitchEvent[];
   clubSquad?: SquadTeammate[];
+  autoTrainingEnabled?: boolean;
+  miniObjective?: MiniObjective;
+  completedObjectivesCount?: number;
+  lastCompletedObjective?: CompletedObjectiveSummary | null;
+  pendingInterview?: PostMatchInterview | null;
+  pendingInjuryEvent?: PendingInjuryEvent | null;
+  weeklyBondUsed?: boolean;
 }

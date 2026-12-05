@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowRight,
   CalendarDays,
@@ -18,6 +19,7 @@ import { OffPitchSceneArt } from './PlayerCard';
 interface OffPitchEventModalProps {
   save: CareerSave;
   onUpdateSave: (next: CareerSave) => void;
+  onDayResolved?: (dayLabel: string, outcome: OffPitchOutcome, nextSave: CareerSave) => void;
   onClose: () => void;
 }
 
@@ -121,6 +123,7 @@ function formatDeltaItems(outcome: OffPitchOutcome): { label: string; value: str
 export const OffPitchEventModal: React.FC<OffPitchEventModalProps> = ({
   save,
   onUpdateSave,
+  onDayResolved,
   onClose,
 }) => {
   const events: WeeklyOffPitchEvent[] = useMemo(() => save.weeklyEvents ?? [], [save.weeklyEvents]);
@@ -136,13 +139,18 @@ export const OffPitchEventModal: React.FC<OffPitchEventModalProps> = ({
 
   const handleSelectOption = (optionId: string) => {
     if (!currentEvent || currentEvent.outcome) return;
-    sfx.playTap();
-    const { nextSave } = resolveWeeklyOffPitchEvent(save, currentEvent.id, optionId);
+    const { nextSave, outcome } = resolveWeeklyOffPitchEvent(save, currentEvent.id, optionId);
+    if (outcome.gainedStat || outcome.moneyDelta > 0) {
+      sfx.playSign();
+    } else {
+      sfx.playDayAdvance();
+    }
     onUpdateSave(nextSave);
+    onDayResolved?.(currentEvent.dayLabel, outcome, nextSave);
   };
 
   const handleAdvanceDay = () => {
-    sfx.playTap();
+    sfx.playDayAdvance();
     const nextPending = events.findIndex((e, idx) => idx > activeIdx && !e.outcome);
     if (nextPending >= 0) {
       setActiveIdx(nextPending);
@@ -254,7 +262,13 @@ export const OffPitchEventModal: React.FC<OffPitchEventModalProps> = ({
               ))}
             </div>
           ) : (
-            <div className="bg-[#0E151D] border border-emerald-500/50 rounded-lg p-4 space-y-3">
+            <motion.div
+              key={`${currentEvent.id}_outcome`}
+              initial={{ opacity: 0, y: 10, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 26 }}
+              className="bg-[#0E151D] border border-emerald-500/50 rounded-lg p-4 space-y-3"
+            >
               <div className="text-xs text-slate-400">
                 สิ่งที่คุณเลือก: <strong className="text-white">{outcome.chosenLabel}</strong>
               </div>
@@ -262,9 +276,12 @@ export const OffPitchEventModal: React.FC<OffPitchEventModalProps> = ({
 
               {deltas.length > 0 && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
-                  {deltas.map((d) => (
-                    <div
+                  {deltas.map((d, idx) => (
+                    <motion.div
                       key={d.label}
+                      initial={{ opacity: 0, scale: 0.88, y: 6 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      transition={{ delay: Math.min(0.24, idx * 0.04), type: 'spring', stiffness: 420, damping: 24 }}
                       className="flex items-center justify-between gap-2 px-3 py-2 rounded-md bg-[#16202A] border border-slate-800 text-xs"
                     >
                       <span className="text-slate-400 truncate">{d.label}</span>
@@ -275,11 +292,11 @@ export const OffPitchEventModal: React.FC<OffPitchEventModalProps> = ({
                       >
                         {d.value}
                       </span>
-                    </div>
+                    </motion.div>
                   ))}
                 </div>
               )}
-            </div>
+            </motion.div>
           )}
         </div>
 

@@ -14,7 +14,9 @@ import {
   Play,
   RotateCcw,
   Shield,
+  ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
   Trophy,
   Upload,
   User,
@@ -33,15 +35,20 @@ import {
   resolveClubId,
 } from '../data/worldData';
 import {
+  ActionFeedbackChip,
+  ActionFeedbackItem,
   CareerSave,
   Club,
   Continent,
   FormationType,
+  InjuryTreatmentId,
   InteractiveMatchSummary,
   LiveMatchPlan,
   MatchEvent,
   NegotiationProposal,
+  OffPitchOutcome,
   PlayerStats,
+  ShopPurchaseResult,
   SquadRole,
   TacticalStyle,
   TrainingFocus,
@@ -54,9 +61,13 @@ import { sfx } from '../utils/audio';
 import {
   TACTICS_META,
   acceptTransferOffer,
+  applyTrainingToSave,
+  calculateSmartAutoTraining,
   calculateStartingChance,
   commitInteractiveMatch,
   createDirectClubOffer,
+  detectMatchSpotlight,
+  ensureSquadBonds,
   evaluateWorkPermit,
   findDirectPositionRival,
   generateClubSquad,
@@ -64,27 +75,37 @@ import {
   getClubReputationLabel,
   getOpponentClubTactics,
   getScheduledMatchForClub,
+  getTeamChemistrySummary,
+  getTrainingProjection,
+  interactWithTeammate,
   migrateSave,
   negotiateOffer,
   normalizeLeagueStandings,
-  performTraining,
   prepareLiveMatch,
   processTransferRequest,
+  purchaseLifestyleItem,
+  resolveInjuryEvent,
   resolvePlayerSlotInFormation,
+  resolvePostMatchInterview,
   solveStartingXI,
 } from '../utils/engine';
+import { ActionFeedbackOverlay } from './ActionFeedbackOverlay';
 import {
   LastMatchCompactBar,
   MatchReportModal,
+  MiniObjectiveStrip,
   PlayerStageHud,
   StadiumHeroBackdrop,
   TacticsModal,
   TrainingCampModal,
 } from './CareerMatchdayWidgets';
 import { ClubBadge } from './ClubBadge';
+import { InjuryChoiceModal } from './InjuryChoiceModal';
+import { LifestyleShopModal } from './LifestyleShopModal';
 import { LiveMatchModal } from './LiveMatchModal';
 import { OffPitchEventModal } from './OffPitchEventModal';
 import { OffPitchSceneArt, PlayerCard, TrainingPitchArt } from './PlayerCard';
+import { PostMatchInterviewModal } from './PostMatchInterviewModal';
 import { SquadFormationPitch } from './TacticalMiniPitch';
 
 interface CareerHubProps {
@@ -154,7 +175,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const [showTrainingModal, setShowTrainingModal] = useState(false);
   const [activeLiveMatch, setActiveLiveMatch] = useState<LiveMatchPlan | null>(null);
   const [showOffPitchModal, setShowOffPitchModal] = useState(false);
+  const [showShopModal, setShowShopModal] = useState(false);
+  const [showInterviewModal, setShowInterviewModal] = useState(false);
+  const [showInjuryModal, setShowInjuryModal] = useState(false);
+  const [feedbackQueue, setFeedbackQueue] = useState<ActionFeedbackItem[]>([]);
   const simTimerRef = useRef<number | null>(null);
+  const feedbackTimersRef = useRef<number[]>([]);
 
   // Transfer request modal state
   const [showRequestModal, setShowRequestModal] = useState(false);
@@ -211,9 +237,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
   const clubSquad = useMemo(
     () =>
-      save.clubSquad && save.clubSquad.length >= 15
-        ? save.clubSquad
-        : generateClubSquad(currentClub.id, player, currentStartingChance),
+      ensureSquadBonds(
+        player,
+        save.clubSquad && save.clubSquad.length >= 15
+          ? save.clubSquad
+          : generateClubSquad(currentClub.id, player, currentStartingChance)
+      ),
     [save.clubSquad, currentClub.id, player, currentStartingChance]
   );
 
@@ -235,6 +264,18 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     [startingXI.rival, player, clubSquad]
   );
 
+  const teamChemistry = useMemo(
+    () => getTeamChemistrySummary(player, clubSquad),
+    [player, clubSquad]
+  );
+
+  const nextMatchSpotlight = useMemo(
+    () => detectMatchSpotlight(save, currentClub, nextOpponent),
+    [save, currentClub, nextOpponent]
+  );
+
+  const hasPendingInjury = Boolean(save.pendingInjuryEvent && !save.pendingInjuryEvent.outcome);
+
   const weeklyEvents = save.weeklyEvents ?? [];
   const weeklyResolvedCount = useMemo(
     () => weeklyEvents.filter((e) => Boolean(e.outcome)).length,
@@ -254,8 +295,102 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   useEffect(() => {
     return () => {
       if (simTimerRef.current) window.clearInterval(simTimerRef.current);
+      feedbackTimersRef.current.forEach((t) => window.clearTimeout(t));
     };
   }, []);
+
+  const pushFeedback = (item: Omit<ActionFeedbackItem, 'id'>) => {
+    const id = `fb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    setFeedbackQueue((prev) => [...prev.slice(-2), { ...item, id }]);
+    const timer = window.setTimeout(() => {
+      setFeedbackQueue((prev) => prev.filter((f) => f.id !== id));
+    }, 3300);
+    feedbackTimersRef.current.push(timer);
+  };
+
+  const maybeCelebrateObjective = (prevSave: CareerSave, nextSave: CareerSave) => {
+    const completed = nextSave.lastCompletedObjective;
+    if (!completed || completed.id === prevSave.lastCompletedObjective?.id) return;
+    sfx.playObjectiveComplete();
+    const chips: ActionFeedbackChip[] = [];
+    if (completed.reward.money) {
+      chips.push({ label: `+€${completed.reward.money.toLocaleString()}`, tone: 'gold' });
+    }
+    if (completed.reward.morale) {
+      chips.push({ label: `+${completed.reward.morale} ขวัญกำลังใจ`, tone: 'sky' });
+    }
+    if (completed.reward.reputation) {
+      chips.push({ label: `+${completed.reward.reputation} ชื่อเสียง`, tone: 'emerald' });
+    }
+    if (completed.reward.managerRelation) {
+      chips.push({ label: `+${completed.reward.managerRelation} ผจก.ทีม`, tone: 'emerald' });
+    }
+    pushFeedback({
+      kind: 'objective',
+      title: `ภารกิจสำเร็จ! ${completed.title}`,
+      chips,
+    });
+  };
+
+  const emitMatchFeedback = (prevSave: CareerSave, nextSave: CareerSave) => {
+    const match = nextSave.lastMatch;
+    if (!match) return;
+
+    const chips: ActionFeedbackChip[] = [];
+    if (match.rating > 0) {
+      const resultLabel =
+        match.teamScore > match.opponentScore
+          ? 'ชนะ'
+          : match.teamScore === match.opponentScore
+          ? 'เสมอ'
+          : 'แพ้';
+      chips.push({
+        label: `${resultLabel} ${match.teamScore}-${match.opponentScore} · เรต ${match.rating.toFixed(1)}`,
+        tone: match.teamScore > match.opponentScore ? 'emerald' : match.teamScore === match.opponentScore ? 'sky' : 'amber',
+      });
+    } else {
+      chips.push({
+        label: `${match.teamScore}-${match.opponentScore} (ไม่ได้ลงสนาม)`,
+        tone: 'amber',
+      });
+    }
+
+    if (match.playerGoals > 0) {
+      chips.push({ label: `+${match.playerGoals} ประตู`, tone: 'gold' });
+    }
+    if (match.playerAssists > 0) {
+      chips.push({ label: `+${match.playerAssists} แอสซิสต์`, tone: 'sky' });
+    }
+
+    const earned = nextSave.bankBalance - prevSave.bankBalance - (nextSave.lastCompletedObjective && nextSave.lastCompletedObjective.id !== prevSave.lastCompletedObjective?.id ? nextSave.lastCompletedObjective.reward.money ?? 0 : 0);
+    if (earned > 0) {
+      chips.push({ label: `+€${earned.toLocaleString()}`, tone: 'gold' });
+    }
+
+    Object.entries(match.statGrowth).forEach(([stat, delta]) => {
+      if (delta && delta > 0) {
+        chips.push({ label: `+${delta} ${stat.toUpperCase()}`, tone: 'emerald' });
+      }
+    });
+
+    if (match.ovrAfter > match.ovrBefore) {
+      chips.push({ label: `+${match.ovrAfter - match.ovrBefore} OVR!`, tone: 'gold' });
+    }
+
+    const fatigueDiff = nextSave.player.fatigue - prevSave.player.fatigue;
+    if (fatigueDiff !== 0) {
+      chips.push({
+        label: `${fatigueDiff > 0 ? '+' : ''}${fatigueDiff}% ความล้า`,
+        tone: fatigueDiff > 0 ? 'amber' : 'emerald',
+      });
+    }
+
+    pushFeedback({
+      kind: 'match',
+      title: match.motm ? 'จบเกม · Man of the Match!' : 'จบการแข่งขันประจำสัปดาห์',
+      chips,
+    });
+  };
 
   const toggleMute = () => {
     sfx.muted = !muted;
@@ -263,27 +398,84 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     if (!sfx.muted) sfx.playTap();
   };
 
-  const handleTrain = () => {
-    if (player.trainedThisWeek || player.injuryWeeks > 0) return;
+  const autoTrainingEnabled = Boolean(save.autoTrainingEnabled);
+  const smartTrainingPlan = useMemo(() => calculateSmartAutoTraining(player), [player]);
+  const effectiveTrainingFocus = autoTrainingEnabled ? smartTrainingPlan.focus : trainingFocus;
+  const effectiveTrainingIntensity = autoTrainingEnabled
+    ? smartTrainingPlan.intensity
+    : trainingIntensity;
+
+  const handleToggleAutoTraining = () => {
     sfx.playTap();
-    const { updatedPlayer, outcome } = performTraining(player, trainingFocus, trainingIntensity);
-    setTrainingOutcome(outcome);
+    const nextEnabled = !autoTrainingEnabled;
+    setTrainingFocus(smartTrainingPlan.focus);
+    setTrainingIntensity(smartTrainingPlan.intensity);
     onUpdateSave({
       ...save,
-      player: updatedPlayer,
-      careerLogs: outcome.injured
-        ? [
-            {
-              id: `inj_${Date.now()}`,
-              season: save.season,
-              week: save.week,
-              type: 'INJURY' as const,
-              text: outcome.message,
-            },
-            ...save.careerLogs,
-          ].slice(0, 60)
-        : save.careerLogs,
+      autoTrainingEnabled: nextEnabled,
     });
+  };
+
+  const handleTrain = () => {
+    if (player.trainedThisWeek || player.injuryWeeks > 0) return;
+    const { nextSave, outcome, ovrBefore } = applyTrainingToSave(
+      save,
+      effectiveTrainingFocus,
+      effectiveTrainingIntensity
+    );
+    setTrainingOutcome(outcome);
+    onUpdateSave(nextSave);
+
+    if (outcome.injured) {
+      sfx.playInjury();
+    } else if (outcome.focus === 'recovery') {
+      sfx.playRecovery();
+    } else {
+      sfx.playTrainSuccess();
+    }
+
+    const chips: ActionFeedbackChip[] = [];
+    Object.entries(outcome.statDelta).forEach(([stat, amount]) => {
+      if (amount && amount > 0) {
+        chips.push({
+          label: `+${amount} ${stat.charAt(0).toUpperCase()}${stat.slice(1)}`,
+          tone: 'emerald',
+        });
+      }
+    });
+    if (nextSave.player.ovr > ovrBefore) {
+      chips.push({ label: `+${nextSave.player.ovr - ovrBefore} OVR!`, tone: 'gold' });
+    }
+    if (outcome.fatigueDelta !== 0) {
+      chips.push({
+        label: `${outcome.fatigueDelta > 0 ? '+' : ''}${outcome.fatigueDelta}% ความล้า`,
+        tone: outcome.fatigueDelta < 0 ? 'emerald' : 'amber',
+      });
+    }
+    if (outcome.moraleDelta !== 0) {
+      chips.push({
+        label: `${outcome.moraleDelta > 0 ? '+' : ''}${outcome.moraleDelta} ขวัญกำลังใจ`,
+        tone: outcome.moraleDelta > 0 ? 'sky' : 'rose',
+      });
+    }
+    if (outcome.injured) {
+      chips.push({ label: `บาดเจ็บ ${outcome.injuryWeeks} สัปดาห์`, tone: 'rose' });
+    }
+
+    pushFeedback({
+      kind: 'train',
+      title: outcome.injured
+        ? 'ซ้อมหนักเกินพิกัด!'
+        : outcome.focus === 'recovery'
+        ? 'ฟื้นฟูร่างกายสำเร็จ'
+        : 'ฝึกซ้อมประจำสัปดาห์สำเร็จ',
+      chips,
+    });
+    maybeCelebrateObjective(save, nextSave);
+    if (outcome.injured && nextSave.pendingInjuryEvent && !nextSave.pendingInjuryEvent.outcome) {
+      setShowTrainingModal(false);
+      setShowInjuryModal(true);
+    }
   };
 
   const handleSimulateMatch = () => {
@@ -299,6 +491,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
     const nextSave = prepared.nextSave;
     onUpdateSave(nextSave);
+    emitMatchFeedback(save, nextSave);
+    maybeCelebrateObjective(save, nextSave);
 
     if (nextSave.lastMatch) {
       setIsSimulating(true);
@@ -314,10 +508,15 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             if (nextSave.lastMatch && nextSave.lastMatch.playerGoals > 0) {
               sfx.playGoal();
             }
+            if (nextSave.pendingInterview && !nextSave.pendingInterview.outcome) {
+              setShowInterviewModal(true);
+            }
           }
           return next;
         });
       }, 340);
+    } else if (nextSave.pendingInterview && !nextSave.pendingInterview.outcome) {
+      setShowInterviewModal(true);
     }
   };
 
@@ -328,6 +527,16 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     onUpdateSave(nextSave);
     if (nextSave.lastMatch) {
       setVisibleEventCount(getKeyMatchEvents(nextSave.lastMatch.events, nextSave.lastMatch.rating).length);
+      if (nextSave.lastMatch.playerGoals > 0 || nextSave.lastMatch.teamScore > nextSave.lastMatch.opponentScore) {
+        sfx.playGoal();
+      } else {
+        sfx.playWhistle();
+      }
+    }
+    emitMatchFeedback(save, nextSave);
+    maybeCelebrateObjective(save, nextSave);
+    if (nextSave.pendingInterview && !nextSave.pendingInterview.outcome) {
+      setShowInterviewModal(true);
     }
   };
 
@@ -337,6 +546,221 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     if (save.lastMatch) {
       setVisibleEventCount(getKeyMatchEvents(save.lastMatch.events, save.lastMatch.rating).length);
     }
+    if (save.pendingInterview && !save.pendingInterview.outcome) {
+      setShowInterviewModal(true);
+    }
+  };
+
+  const handlePurchaseShopItem = (
+    itemId: string
+  ): { ok: true; result: ShopPurchaseResult } | { ok: false; error: string } => {
+    const res = purchaseLifestyleItem(save, itemId);
+    if (!res.ok) {
+      sfx.playFoul();
+      return { ok: false, error: res.error };
+    }
+    if (res.result.fatigueDelta < 0 || res.result.injuryWeeksDelta < 0) {
+      sfx.playRecovery();
+    } else {
+      sfx.playSign();
+    }
+    onUpdateSave(res.nextSave);
+
+    const chips: ActionFeedbackChip[] = [
+      { label: `-€${res.result.item.price.toLocaleString()}`, tone: 'amber' },
+    ];
+    if (res.result.fatigueDelta < 0) {
+      chips.push({ label: `${res.result.fatigueDelta}% ความล้า`, tone: 'emerald' });
+    }
+    if (res.result.moraleDelta > 0) {
+      chips.push({ label: `+${res.result.moraleDelta} ขวัญกำลังใจ`, tone: 'sky' });
+    }
+    if (res.result.teammateDelta > 0) {
+      chips.push({ label: `+${res.result.teammateDelta} เพื่อนร่วมทีม`, tone: 'sky' });
+    }
+    if (res.result.reputationDelta > 0) {
+      chips.push({ label: `+${res.result.reputationDelta} ชื่อเสียง`, tone: 'gold' });
+    }
+    if (res.result.injuryWeeksDelta < 0) {
+      chips.push({ label: `ลดพักเจ็บ ${Math.abs(res.result.injuryWeeksDelta)} สัปดาห์`, tone: 'emerald' });
+    }
+    if (res.result.activatedBoost) {
+      chips.push({ label: 'เปิดบัฟซ้อม +1', tone: 'gold' });
+    }
+    if (res.result.activatedShield) {
+      chips.push({ label: 'เกราะกันเจ็บ -75%', tone: 'emerald' });
+    }
+
+    pushFeedback({
+      kind: 'shop',
+      title: res.result.item.name,
+      chips,
+    });
+    maybeCelebrateObjective(save, res.nextSave);
+    return { ok: true, result: res.result };
+  };
+
+  const handleSelectInterviewOption = (optionId: string) => {
+    const { nextSave, outcome } = resolvePostMatchInterview(save, optionId);
+    sfx.playSign();
+    onUpdateSave(nextSave);
+
+    const chips: ActionFeedbackChip[] = [];
+    if (outcome.moraleDelta !== 0) {
+      chips.push({
+        label: `${outcome.moraleDelta > 0 ? '+' : ''}${outcome.moraleDelta} ขวัญกำลังใจ`,
+        tone: outcome.moraleDelta > 0 ? 'sky' : 'rose',
+      });
+    }
+    if (outcome.fatigueDelta !== 0) {
+      chips.push({
+        label: `${outcome.fatigueDelta > 0 ? '+' : ''}${outcome.fatigueDelta}% ความล้า`,
+        tone: outcome.fatigueDelta < 0 ? 'emerald' : 'amber',
+      });
+    }
+    if (outcome.reputationDelta !== 0) {
+      chips.push({
+        label: `${outcome.reputationDelta > 0 ? '+' : ''}${outcome.reputationDelta} ชื่อเสียง`,
+        tone: outcome.reputationDelta > 0 ? 'gold' : 'rose',
+      });
+    }
+    if (outcome.managerDelta !== 0) {
+      chips.push({
+        label: `${outcome.managerDelta > 0 ? '+' : ''}${outcome.managerDelta} ผจก.ทีม`,
+        tone: outcome.managerDelta > 0 ? 'emerald' : 'rose',
+      });
+    }
+    if (outcome.teammateDelta !== 0) {
+      chips.push({
+        label: `${outcome.teammateDelta > 0 ? '+' : ''}${outcome.teammateDelta} เพื่อนร่วมทีม`,
+        tone: outcome.teammateDelta > 0 ? 'sky' : 'rose',
+      });
+    }
+
+    pushFeedback({
+      kind: 'interview',
+      title: `สัมภาษณ์หลังเกม: ${outcome.styleLabel}`,
+      chips,
+    });
+    maybeCelebrateObjective(save, nextSave);
+  };
+
+  const handleCloseInterview = () => {
+    sfx.playTap();
+    setShowInterviewModal(false);
+    const shouldPromptInjury = Boolean(
+      save.pendingInjuryEvent && !save.pendingInjuryEvent.outcome
+    );
+    if (save.pendingInterview?.outcome) {
+      onUpdateSave({
+        ...save,
+        pendingInterview: null,
+      });
+    }
+    if (shouldPromptInjury) {
+      setShowInjuryModal(true);
+    }
+  };
+
+  const handleSelectInjuryOption = (optionId: InjuryTreatmentId) => {
+    const res = resolveInjuryEvent(save, optionId);
+    if (!res.ok) {
+      sfx.playFoul();
+      return;
+    }
+    if (res.outcome.aggravated) {
+      sfx.playInjury();
+    } else if (res.outcome.finalInjuryWeeks === 0) {
+      sfx.playRecovery();
+    } else {
+      sfx.playTap();
+    }
+    onUpdateSave(res.nextSave);
+
+    const chips: ActionFeedbackChip[] = [
+      {
+        label:
+          res.outcome.finalInjuryWeeks === 0
+            ? 'พร้อมลงสนามทันที'
+            : `พัก ${res.outcome.finalInjuryWeeks} สัปดาห์`,
+        tone: res.outcome.aggravated
+          ? 'rose'
+          : res.outcome.finalInjuryWeeks === 0
+          ? 'emerald'
+          : 'amber',
+      },
+    ];
+    if (res.outcome.fatigueDelta !== 0) {
+      chips.push({
+        label: `${res.outcome.fatigueDelta > 0 ? '+' : ''}${res.outcome.fatigueDelta}% ความล้า`,
+        tone: res.outcome.fatigueDelta < 0 ? 'emerald' : 'amber',
+      });
+    }
+    if (res.outcome.moraleDelta !== 0) {
+      chips.push({
+        label: `${res.outcome.moraleDelta > 0 ? '+' : ''}${res.outcome.moraleDelta} ขวัญกำลังใจ`,
+        tone: res.outcome.moraleDelta > 0 ? 'sky' : 'rose',
+      });
+    }
+    if (res.outcome.costPaid > 0) {
+      chips.push({ label: `-€${res.outcome.costPaid.toLocaleString()}`, tone: 'amber' });
+    }
+    pushFeedback({
+      kind: 'injury',
+      title: res.outcome.aggravated
+        ? 'อาการบาดเจ็บกำเริบ!'
+        : res.outcome.finalInjuryWeeks === 0
+        ? 'พร้อมลงสนามต่อทันที'
+        : `วางแผนพักฟื้น ${res.outcome.finalInjuryWeeks} สัปดาห์`,
+      chips,
+    });
+  };
+
+  const handleCloseInjuryModal = () => {
+    sfx.playTap();
+    setShowInjuryModal(false);
+    if (save.pendingInjuryEvent?.outcome) {
+      onUpdateSave({
+        ...save,
+        pendingInjuryEvent: null,
+      });
+    }
+  };
+
+  const handleInteractTeammate = (
+    teammateId: string,
+    action: 'train_together' | 'hangout' | 'clear_air'
+  ) => {
+    const res = interactWithTeammate(save, teammateId, action);
+    if (!res.ok) {
+      sfx.playFoul();
+      return;
+    }
+    sfx.playRecovery();
+    onUpdateSave(res.nextSave);
+
+    const chips: ActionFeedbackChip[] = [
+      { label: `+${res.bondDelta} ความสนิท`, tone: 'sky' },
+    ];
+    if (res.moraleDelta !== 0) {
+      chips.push({
+        label: `${res.moraleDelta > 0 ? '+' : ''}${res.moraleDelta} ขวัญกำลังใจ`,
+        tone: 'emerald',
+      });
+    }
+    if (res.fatigueDelta !== 0) {
+      chips.push({
+        label: `${res.fatigueDelta > 0 ? '+' : ''}${res.fatigueDelta}% ความล้า`,
+        tone: res.fatigueDelta < 0 ? 'emerald' : 'amber',
+      });
+    }
+
+    pushFeedback({
+      kind: 'bond',
+      title: `สานสัมพันธ์กับ ${res.teammateName}`,
+      chips,
+    });
+    maybeCelebrateObjective(save, res.nextSave);
   };
 
   const handleSubmitTransferRequest = () => {
@@ -442,21 +866,27 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     reader.readAsText(file);
   };
 
-  const projectedTrainingFatigueGain =
-    trainingFocus === 'recovery'
-      ? 0
-      : trainingIntensity === 'light'
-      ? 8
-      : trainingIntensity === 'normal'
-      ? 15
-      : 25;
-
-  const projectedTrainingInjuryRisk = useMemo(() => {
-    if (trainingFocus === 'recovery') return 0;
-    const proj = player.fatigue + projectedTrainingFatigueGain;
-    if (trainingIntensity === 'intense') return proj > 78 ? 42 : proj > 60 ? 18 : 6;
-    return proj > 88 ? 22 : 2;
-  }, [trainingFocus, trainingIntensity, player.fatigue, projectedTrainingFatigueGain]);
+  const trainingProjection = useMemo(
+    () =>
+      getTrainingProjection(
+        player.fatigue,
+        effectiveTrainingFocus,
+        effectiveTrainingIntensity,
+        {
+          injuryShieldActive: player.injuryShieldActive,
+          trainingBoostActive: player.trainingBoostActive,
+        }
+      ),
+    [
+      player.fatigue,
+      effectiveTrainingFocus,
+      effectiveTrainingIntensity,
+      player.injuryShieldActive,
+      player.trainingBoostActive,
+    ]
+  );
+  const projectedTrainingFatigueDelta = trainingProjection.fatigueDelta;
+  const projectedTrainingInjuryRisk = trainingProjection.injuryRisk;
 
   const displayedLeague = getLeagueById(selectedLeagueId);
   const continentLeagues = useMemo(
@@ -587,12 +1017,19 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             </div>
 
             <button
+              type="button"
               onClick={toggleMute}
-              title={muted ? 'เปิดเสียง' : 'ปิดเสียง'}
-              aria-label={muted ? 'เปิดเสียง' : 'ปิดเสียง'}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-800 text-slate-300 cursor-pointer"
+              title={muted ? 'เปิดเสียงเอฟเฟกต์ (Web Audio)' : 'ปิดเสียงเอฟเฟกต์'}
+              aria-label={muted ? 'เปิดเสียงเอฟเฟกต์' : 'ปิดเสียงเอฟเฟกต์'}
+              aria-pressed={!muted}
+              className={`min-h-[44px] px-2.5 sm:px-3 flex items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                muted
+                  ? 'bg-[#16202A] hover:bg-[#1E2B38] border-slate-800 text-slate-400'
+                  : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/45 text-emerald-200'
+              }`}
             >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {muted ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0 text-emerald-400" />}
+              <span className="hidden sm:inline">{muted ? 'ปิดเสียง' : 'เสียง'}</span>
             </button>
             <button
               onClick={handleExportSave}
@@ -642,11 +1079,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           const homeClub = isNextHome ? currentClub : nextOpponent;
           const awayClub = isNextHome ? nextOpponent : currentClub;
           const activeTrainingOpt =
-            TRAINING_OPTIONS.find((opt) => opt.id === trainingFocus) ?? TRAINING_OPTIONS[0];
+            TRAINING_OPTIONS.find((opt) => opt.id === effectiveTrainingFocus) ?? TRAINING_OPTIONS[0];
           const intensityLabel =
-            trainingIntensity === 'light'
+            effectiveTrainingIntensity === 'light'
               ? 'เบา'
-              : trainingIntensity === 'intense'
+              : effectiveTrainingIntensity === 'intense'
               ? 'หนัก'
               : 'ปกติ';
 
@@ -683,6 +1120,30 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                           {isNextHome ? 'สนามเหย้า · เปิดบ้านรับมือ' : 'เกมเยือน · ออกไปเยือน'}
                         </span>
                       </div>
+
+                      {nextMatchSpotlight && (
+                        <div
+                          className={`rounded-lg px-3 py-1.5 backdrop-blur-md border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                            nextMatchSpotlight.accentTone === 'rose'
+                              ? 'bg-rose-950/55 border-rose-400/55 text-rose-100'
+                              : nextMatchSpotlight.accentTone === 'gold'
+                              ? 'bg-amber-950/55 border-amber-400/60 text-amber-100'
+                              : 'bg-amber-950/45 border-amber-400/45 text-amber-100'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                            <span className="font-extrabold shrink-0">{nextMatchSpotlight.title}</span>
+                            <span className="text-white/40 hidden sm:inline" aria-hidden="true">·</span>
+                            <span className="text-[11px] opacity-90 truncate hidden sm:inline">
+                              {nextMatchSpotlight.expectationText}
+                            </span>
+                          </div>
+                          <span className="font-mono-num text-[11px] font-bold text-amber-300 shrink-0">
+                            โบนัส +€{nextMatchSpotlight.moneyBonus.toLocaleString()}
+                          </span>
+                        </div>
+                      )}
 
                       {/* Giant Floating Home vs Away Showdown */}
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 py-1">
@@ -751,6 +1212,14 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             {currentStartingChance}%
                           </strong>
                         </span>
+                        <span className="text-slate-500" aria-hidden="true">·</span>
+                        <span>
+                          เคมีทีม{' '}
+                          <strong className="font-mono-num text-sky-300">
+                            {teamChemistry.averageBond}%
+                          </strong>{' '}
+                          <span className="text-slate-300">({teamChemistry.chemistryLabel})</span>
+                        </span>
                         {directRival && (
                           <>
                             <span className="text-slate-500" aria-hidden="true">·</span>
@@ -816,11 +1285,25 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                           <Users className="w-4 h-4 text-sky-400 shrink-0" />
                           <span>11 ตัวจริง</span>
                         </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sfx.playTap();
+                            setShowShopModal(true);
+                          }}
+                          className="flex-1 sm:flex-initial min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B141E]/75 hover:bg-[#142232]/85 backdrop-blur-md border border-amber-400/50 hover:border-amber-300 text-xs sm:text-sm font-bold text-amber-200 transition-all whitespace-nowrap cursor-pointer"
+                        >
+                          <ShoppingBag className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span>
+                            ร้านค้า · <span className="font-mono-num">€{save.bankBalance.toLocaleString()}</span>
+                          </span>
+                        </button>
                       </div>
                     </section>
 
                     {/* 2. Floating Bottom Translucent Console Dock */}
-                    <div className="space-y-2.5">
+                    <div className="space-y-2">
                       <PlayerStageHud
                         player={player}
                         club={currentClub}
@@ -831,9 +1314,28 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                         }}
                       />
 
+                      {save.miniObjective && (
+                        <MiniObjectiveStrip
+                          objective={save.miniObjective}
+                          completedCount={save.completedObjectivesCount ?? 0}
+                        />
+                      )}
+
                       <LastMatchCompactBar
                         lastMatch={save.lastMatch}
                         isSimulating={isSimulating}
+                        hasPendingInterview={Boolean(
+                          save.pendingInterview && !save.pendingInterview.outcome
+                        )}
+                        hasPendingInjury={hasPendingInjury}
+                        onOpenInterview={() => {
+                          sfx.playTap();
+                          setShowInterviewModal(true);
+                        }}
+                        onOpenInjury={() => {
+                          sfx.playTap();
+                          setShowInjuryModal(true);
+                        }}
                         onSkipPlayback={handleSkipPlayback}
                         onOpenReport={() => {
                           sfx.playTap();
@@ -936,7 +1438,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                     {/* Action Card 2: Weekly Training Camp */}
                     <aside className="group rounded-2xl border border-emerald-400/35 hover:border-emerald-300/65 bg-[#0A1918]/78 backdrop-blur-md shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.08)] hover:-translate-y-0.5 transition-all duration-200 overflow-hidden flex flex-col">
                       <div className="relative">
-                        <TrainingPitchArt className="h-20 rounded-none border-0" />
+                        <TrainingPitchArt className="h-16 rounded-none border-0" />
                         <div className="absolute inset-0 bg-gradient-to-t from-[#0A1918] via-[#0A1918]/35 to-transparent" />
                         <div className="absolute bottom-2 inset-x-3.5 flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-extrabold text-white drop-shadow">
@@ -953,24 +1455,54 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                         </div>
                       </div>
 
-                      <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
-                        <div className="space-y-2">
-                          {/* Equipped Program Summary */}
+                      <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
+                        <div className="space-y-1.5">
+                          {/* Smart Auto-Training Toggle & Program Summary */}
                           <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-[11px] text-slate-400">โปรแกรมที่เลือก</div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                                <span>โปรแกรมที่เลือก</span>
+                                {autoTrainingEnabled && (
+                                  <span className="text-emerald-300 font-semibold">· Auto</span>
+                                )}
+                              </div>
                               <div className="text-xs sm:text-sm font-bold text-white truncate">
-                                {activeTrainingOpt.label}
-                                {trainingFocus !== 'recovery' ? ` · ระดับ${intensityLabel}` : ''}
+                                {activeTrainingOpt.label} · ระดับ{intensityLabel}
                               </div>
                             </div>
-                            {trainingFocus !== 'recovery' ? (
-                              <span className="font-mono-num text-lg font-black text-emerald-400 shrink-0">
-                                {player.stats[trainingFocus as keyof PlayerStats]}
-                              </span>
-                            ) : (
-                              <HeartPulse className="w-5 h-5 text-emerald-400 shrink-0" />
-                            )}
+                            <div className="flex items-center gap-2 shrink-0">
+                              {effectiveTrainingFocus !== 'recovery' ? (
+                                <span className="font-mono-num text-base font-black text-emerald-400">
+                                  {player.stats[effectiveTrainingFocus as keyof PlayerStats]}
+                                </span>
+                              ) : (
+                                <HeartPulse className="w-4 h-4 text-emerald-400" />
+                              )}
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={autoTrainingEnabled}
+                                aria-label="เปิด-ปิดโหมดฝึกซ้อมอัตโนมัติ (Auto)"
+                                onClick={handleToggleAutoTraining}
+                                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer ${
+                                  autoTrainingEnabled
+                                    ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200'
+                                    : 'bg-[#060D10]/90 border-slate-700 text-slate-300 hover:border-slate-500'
+                                }`}
+                              >
+                                <Sparkles
+                                  className={`w-3 h-3 ${
+                                    autoTrainingEnabled ? 'text-emerald-300' : 'text-amber-400'
+                                  }`}
+                                />
+                                <span>Auto</span>
+                                <span
+                                  className={`inline-block w-2 h-2 rounded-full ${
+                                    autoTrainingEnabled ? 'bg-emerald-400' : 'bg-slate-600'
+                                  }`}
+                                />
+                              </button>
+                            </div>
                           </div>
 
                           {/* Fitness & Injury Risk Meter */}
@@ -979,10 +1511,15 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               <span>
                                 ความล้า{' '}
                                 <strong className="font-mono-num text-white">
-                                  {trainingFocus === 'recovery'
-                                    ? '-24 ถึง -40%'
-                                    : `+${projectedTrainingFatigueGain}%`}
+                                  {projectedTrainingFatigueDelta <= 0
+                                    ? `${projectedTrainingFatigueDelta}%`
+                                    : `+${projectedTrainingFatigueDelta}%`}
                                 </strong>
+                                {(player.trainingBoostActive || player.injuryShieldActive) && (
+                                  <span className="text-amber-300 font-semibold ml-1.5">
+                                    · บัฟพร้อมใช้
+                                  </span>
+                                )}
                               </span>
                               <span className="inline-flex items-center gap-1">
                                 <HeartPulse className="w-3 h-3 text-rose-400" />
@@ -1008,7 +1545,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             </div>
                           </div>
 
-                          {trainingOutcome && (
+                          {/* Coach Advice (pre-training) or Outcome (post-training) */}
+                          {trainingOutcome ? (
                             <div
                               className={`rounded-lg px-2.5 py-1.5 text-[11px] border leading-snug ${
                                 trainingOutcome.injured
@@ -1017,6 +1555,21 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               }`}
                             >
                               {trainingOutcome.message}
+                            </div>
+                          ) : (
+                            <div
+                              className={`rounded-lg px-2.5 py-1.5 text-[11px] border leading-snug ${
+                                autoTrainingEnabled
+                                  ? 'bg-emerald-950/45 border-emerald-600/45 text-emerald-200'
+                                  : 'bg-[#060D10]/85 border-slate-800 text-slate-300'
+                              }`}
+                            >
+                              {autoTrainingEnabled
+                                ? smartTrainingPlan.coachMessage
+                                : `แนะนำ: ${smartTrainingPlan.coachMessage.replace(
+                                    'โค้ชจัดให้: ',
+                                    ''
+                                  )} (เสี่ยงเจ็บ ${smartTrainingPlan.projectedInjuryRisk}%)`}
                             </div>
                           )}
                         </div>
@@ -1028,7 +1581,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               sfx.playTap();
                               setShowTrainingModal(true);
                             }}
-                            className="min-h-[42px] py-2 px-3 rounded-xl bg-[#0C1719]/90 hover:bg-[#14272A] border border-emerald-500/40 text-xs font-bold text-emerald-200 transition-colors cursor-pointer whitespace-nowrap"
+                            className="min-h-[40px] py-1.5 px-3 rounded-xl bg-[#0C1719]/90 hover:bg-[#14272A] border border-emerald-500/40 text-xs font-bold text-emerald-200 transition-colors cursor-pointer whitespace-nowrap"
                           >
                             เลือกโปรแกรม
                           </button>
@@ -1037,7 +1590,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             type="button"
                             onClick={handleTrain}
                             disabled={player.trainedThisWeek || player.injuryWeeks > 0}
-                            className="min-h-[42px] py-2 px-3 rounded-xl bg-gradient-to-b from-white to-slate-200 hover:from-white hover:to-white active:translate-y-[1px] disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-extrabold text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] transition-all cursor-pointer whitespace-nowrap"
+                            className="min-h-[40px] py-1.5 px-3 rounded-xl bg-gradient-to-b from-white to-slate-200 hover:from-white hover:to-white active:translate-y-[1px] disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-extrabold text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] transition-all cursor-pointer whitespace-nowrap"
                           >
                             {player.injuryWeeks > 0
                               ? `พักฟื้น (${player.injuryWeeks}W)`
@@ -1058,55 +1611,166 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         {/* TAB: SQUAD & STARTING XI */}
         {activeTab === 'squad' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Starting XI Tactical Formation Pitch */}
-            <div className="lg:col-span-5 bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <ClubBadge club={currentClub} size={34} />
-                  <div className="min-w-0">
-                    <h2 className="text-base font-bold text-white truncate">{currentClub.name}</h2>
-                    <div className="text-xs text-slate-400">
-                      ผัง 11 ตัวจริง · แผน <strong className="font-mono-num text-emerald-400">{teamFormation}</strong>
+            {/* Starting XI Tactical Formation Pitch & Teammate Chemistry */}
+            <div className="lg:col-span-5 space-y-5">
+              <div className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ClubBadge club={currentClub} size={34} />
+                    <div className="min-w-0">
+                      <h2 className="text-base font-bold text-white truncate">{currentClub.name}</h2>
+                      <div className="text-xs text-slate-400">
+                        ผัง 11 ตัวจริง · แผน <strong className="font-mono-num text-emerald-400">{teamFormation}</strong>
+                      </div>
                     </div>
                   </div>
+                  <span
+                    className={`text-xs font-semibold shrink-0 ${
+                      startingXI.userIsStarter ? 'text-emerald-400' : 'text-amber-400'
+                    }`}
+                  >
+                    {startingXI.userIsStarter ? 'คุณติด 11 ตัวจริง' : 'คุณเป็นตัวสำรอง'}
+                  </span>
                 </div>
-                <span
-                  className={`text-xs font-semibold shrink-0 ${
-                    startingXI.userIsStarter ? 'text-emerald-400' : 'text-amber-400'
-                  }`}
-                >
-                  {startingXI.userIsStarter ? 'คุณติด 11 ตัวจริง' : 'คุณเป็นตัวสำรอง'}
-                </span>
-              </div>
 
-              <div className="max-w-[360px] mx-auto w-full">
-                <SquadFormationPitch
-                  formation={teamFormation}
-                  assignments={startingXI.assignments}
-                  rivalName={directRival?.name}
-                  primaryColor={currentClub.primaryColor}
-                />
-              </div>
+                <div className="max-w-[360px] mx-auto w-full">
+                  <SquadFormationPitch
+                    formation={teamFormation}
+                    assignments={startingXI.assignments}
+                    rivalName={directRival?.name}
+                    primaryColor={currentClub.primaryColor}
+                  />
+                </div>
 
-              <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3 space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">คู่แข่งแย่งตำแหน่งโดยตรง</span>
-                  {directRival ? (
-                    <span className="font-semibold text-amber-300">
-                      {directRival.name} ({directRival.position} · OVR {directRival.ovr})
+                <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">คู่แข่งแย่งตำแหน่งโดยตรง</span>
+                    {directRival ? (
+                      <span className="font-semibold text-amber-300">
+                        {directRival.name} ({directRival.position} · OVR {directRival.ovr})
+                      </span>
+                    ) : (
+                      <span className="text-slate-300">-</span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>
+                      <span className="text-emerald-400 font-semibold">สีเขียว</span> = ตัวคุณ ·{' '}
+                      <span className="text-amber-400 font-semibold">สีเหลือง</span> = คู่แข่งตำแหน่ง
                     </span>
-                  ) : (
-                    <span className="text-slate-300">-</span>
-                  )}
+                    <span className="font-mono-num text-slate-200">
+                      โอกาสตัวจริง {currentStartingChance}%
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-slate-400">
-                  <span>
-                    <span className="text-emerald-400 font-semibold">สีเขียว</span> = ตัวคุณ ·{' '}
-                    <span className="text-amber-400 font-semibold">สีเหลือง</span> = คู่แข่งตำแหน่ง
+              </div>
+
+              {/* Teammate Bond & Chemistry Card */}
+              <div className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Handshake className="w-5 h-5 text-sky-400 shrink-0" />
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-white truncate">
+                        มิตรภาพ &amp; เคมีห้องแต่งตัว
+                      </h3>
+                      <div className="text-[11px] text-slate-400">
+                        เคมีเฉลี่ย{' '}
+                        <strong className="font-mono-num text-sky-300">
+                          {teamChemistry.averageBond}%
+                        </strong>{' '}
+                        · {teamChemistry.chemistryLabel}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="font-mono-num text-[11px] font-semibold text-emerald-300 shrink-0">
+                    ในเกม{' '}
+                    {teamChemistry.decisionSuccessBonus >= 0
+                      ? `+${Math.round(teamChemistry.decisionSuccessBonus * 100)}%`
+                      : `${Math.round(teamChemistry.decisionSuccessBonus * 100)}%`}
                   </span>
-                  <span className="font-mono-num text-slate-200">
-                    โอกาสตัวจริง {currentStartingChance}%
+                </div>
+
+                <div className="text-[11px] text-slate-400 flex items-center justify-between border-b border-slate-800 pb-2">
+                  <span>สานสัมพันธ์แบบตัวต่อตัว (1 ครั้ง/สัปดาห์)</span>
+                  <span
+                    className={`font-semibold ${
+                      save.weeklyBondUsed ? 'text-slate-500' : 'text-emerald-400'
+                    }`}
+                  >
+                    {save.weeklyBondUsed ? 'ใช้สิทธิ์สัปดาห์นี้แล้ว' : 'พร้อมสานสัมพันธ์'}
                   </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {teamChemistry.keyAllies.map((teammate) => {
+                    const bond = teammate.bond ?? 65;
+                    const roleLabel =
+                      teammate.bondRole === 'captain'
+                        ? 'กัปตันทีม'
+                        : teammate.bondRole === 'zone_partner'
+                        ? 'คู่หูโซนเดียวกัน'
+                        : teammate.bondRole === 'rival'
+                        ? 'คู่แข่งร่วมตำแหน่ง'
+                        : 'เพื่อนร่วมทีม';
+                    const actionType =
+                      teammate.bondRole === 'rival'
+                        ? 'clear_air'
+                        : teammate.bondRole === 'zone_partner'
+                        ? 'train_together'
+                        : 'hangout';
+                    const actionLabel =
+                      actionType === 'clear_air'
+                        ? 'เคลียร์ใจ'
+                        : actionType === 'train_together'
+                        ? 'ซ้อมคู่'
+                        : 'ชวนทานข้าว';
+
+                    return (
+                      <div
+                        key={teammate.id}
+                        className="rounded-xl bg-[#0E151D] border border-slate-800 p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[10px] text-sky-300 font-semibold">{roleLabel}</div>
+                            <div className="text-xs font-bold text-white truncate">
+                              #{teammate.squadNumber} {teammate.name}{' '}
+                              <span className="font-mono-num text-slate-400 font-normal">
+                                ({teammate.position} · OVR {teammate.ovr})
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={Boolean(save.weeklyBondUsed)}
+                            onClick={() => handleInteractTeammate(teammate.id, actionType)}
+                            className="min-h-[36px] px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-40 disabled:cursor-not-allowed border border-sky-400/50 text-[11px] font-bold text-sky-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            {actionLabel}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-1.5 bg-[#070C12] border border-slate-800 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                bond >= 75
+                                  ? 'bg-emerald-400'
+                                  : bond >= 50
+                                  ? 'bg-sky-400'
+                                  : 'bg-amber-400'
+                              }`}
+                              style={{ width: `${bond}%` }}
+                            />
+                          </div>
+                          <span className="font-mono-num text-[11px] font-bold text-slate-200 w-9 text-right">
+                            {bond}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1130,7 +1794,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
               </div>
 
               <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
-                <table className="w-full min-w-[540px] text-xs text-left border-collapse">
+                <table className="w-full min-w-[600px] text-xs text-left border-collapse">
                   <thead>
                     <tr className="text-slate-400 border-b border-slate-800">
                       <th className="py-2 pr-2 font-mono-num w-9">#</th>
@@ -1139,6 +1803,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                       <th className="py-2 px-2 text-right font-mono-num">อายุ</th>
                       <th className="py-2 px-2 text-right font-mono-num">OVR</th>
                       <th className="py-2 px-2 text-right font-mono-num">ฟอร์มล่าสุด</th>
+                      <th className="py-2 px-2 text-right font-mono-num">ความสนิท</th>
                       <th className="py-2 pl-2 text-right">สถานะ</th>
                     </tr>
                   </thead>
@@ -1159,6 +1824,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                           id: 'user_player',
                           isUser: true,
                           isRival: false,
+                          bondRole: undefined as string | undefined,
+                          bond: null as number | null,
                           squadNumber: player.avatar.squadNumber,
                           name: player.name,
                           nationalityCode: player.nationalityCode,
@@ -1172,6 +1839,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                           id: tm.id,
                           isUser: false,
                           isRival: directRival?.id === tm.id,
+                          bondRole: tm.bondRole,
+                          bond: tm.bond ?? 65,
                           squadNumber: tm.squadNumber,
                           name: tm.name,
                           nationalityCode: tm.nationalityCode,
@@ -1230,6 +1899,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                                     (คุณ)
                                   </span>
                                 )}
+                                {!row.isUser && row.bondRole === 'captain' && (
+                                  <span className="text-[10px] text-sky-400 font-semibold shrink-0">
+                                    · กัปตัน
+                                  </span>
+                                )}
                                 {row.isRival && (
                                   <span className="text-[10px] text-amber-400 font-semibold shrink-0">
                                     · คู่แข่ง
@@ -1256,6 +1930,19 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               }`}
                             >
                               {row.recentForm.toFixed(1)}
+                            </td>
+                            <td
+                              className={`py-2.5 px-2 text-right font-mono-num font-semibold ${
+                                row.bond === null
+                                  ? 'text-slate-500'
+                                  : row.bond >= 75
+                                  ? 'text-emerald-400'
+                                  : row.bond >= 55
+                                  ? 'text-sky-300'
+                                  : 'text-amber-400'
+                              }`}
+                            >
+                              {row.bond === null ? '-' : row.bond}
                             </td>
                             <td className="py-2.5 pl-2 text-right whitespace-nowrap">
                               <span
@@ -2444,18 +3131,34 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         <TrainingCampModal
           player={player}
           trainingOptions={TRAINING_OPTIONS}
-          trainingFocus={trainingFocus}
-          trainingIntensity={trainingIntensity}
-          projectedFatigueGain={projectedTrainingFatigueGain}
+          trainingFocus={effectiveTrainingFocus}
+          trainingIntensity={effectiveTrainingIntensity}
+          autoTrainingEnabled={autoTrainingEnabled}
+          smartPlan={smartTrainingPlan}
+          projectedFatigueDelta={projectedTrainingFatigueDelta}
           projectedInjuryRisk={projectedTrainingInjuryRisk}
           trainingOutcome={trainingOutcome}
+          onToggleAuto={handleToggleAutoTraining}
           onSelectFocus={(focus) => {
             sfx.playTap();
             setTrainingFocus(focus);
+            setTrainingIntensity(effectiveTrainingIntensity);
+            if (autoTrainingEnabled) {
+              onUpdateSave({ ...save, autoTrainingEnabled: false });
+            }
           }}
           onSelectIntensity={(level) => {
             sfx.playTap();
+            setTrainingFocus(effectiveTrainingFocus);
             setTrainingIntensity(level);
+            if (autoTrainingEnabled) {
+              onUpdateSave({ ...save, autoTrainingEnabled: false });
+            }
+          }}
+          onOpenShop={() => {
+            sfx.playTap();
+            setShowTrainingModal(false);
+            setShowShopModal(true);
           }}
           onTrain={handleTrain}
           onClose={() => setShowTrainingModal(false)}
@@ -2475,6 +3178,65 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         <OffPitchEventModal
           save={save}
           onUpdateSave={onUpdateSave}
+          onDayResolved={(dayLabel, outcome, nextSave) => {
+            const chips: ActionFeedbackChip[] = [];
+            if (outcome.moraleDelta !== 0) {
+              chips.push({
+                label: `${outcome.moraleDelta > 0 ? '+' : ''}${outcome.moraleDelta} ขวัญกำลังใจ`,
+                tone: outcome.moraleDelta > 0 ? 'sky' : 'rose',
+              });
+            }
+            if (outcome.fatigueDelta !== 0) {
+              chips.push({
+                label: `${outcome.fatigueDelta > 0 ? '+' : ''}${outcome.fatigueDelta}% ความล้า`,
+                tone: outcome.fatigueDelta < 0 ? 'emerald' : 'amber',
+              });
+            }
+            if (outcome.teammateDelta !== 0) {
+              chips.push({
+                label: `${outcome.teammateDelta > 0 ? '+' : ''}${outcome.teammateDelta} เพื่อนร่วมทีม`,
+                tone: outcome.teammateDelta > 0 ? 'sky' : 'rose',
+              });
+            }
+            if (outcome.bondDelta && outcome.bondDelta !== 0) {
+              chips.push({
+                label: `${outcome.bondDelta > 0 ? '+' : ''}${outcome.bondDelta} ความสนิท (${
+                  outcome.targetTeammateName ?? 'เพื่อน'
+                })`,
+                tone: outcome.bondDelta > 0 ? 'sky' : 'rose',
+              });
+            }
+            if (outcome.managerDelta !== 0) {
+              chips.push({
+                label: `${outcome.managerDelta > 0 ? '+' : ''}${outcome.managerDelta} ผจก.ทีม`,
+                tone: outcome.managerDelta > 0 ? 'emerald' : 'rose',
+              });
+            }
+            if (outcome.reputationDelta !== 0) {
+              chips.push({
+                label: `${outcome.reputationDelta > 0 ? '+' : ''}${outcome.reputationDelta} ชื่อเสียง`,
+                tone: outcome.reputationDelta > 0 ? 'amber' : 'rose',
+              });
+            }
+            if (outcome.moneyDelta !== 0) {
+              chips.push({
+                label: `${outcome.moneyDelta > 0 ? '+' : '-'}€${Math.abs(outcome.moneyDelta).toLocaleString()}`,
+                tone: outcome.moneyDelta > 0 ? 'gold' : 'rose',
+              });
+            }
+            if (outcome.gainedStat) {
+              chips.push({
+                label: `+${outcome.gainedStat.amount} ${outcome.gainedStat.stat.toUpperCase()}`,
+                tone: 'emerald',
+              });
+            }
+            pushFeedback({
+              kind: 'day',
+              title: `ผ่านวัน: ${dayLabel}`,
+              chips,
+            });
+            maybeCelebrateObjective(save, nextSave);
+          }}
           onClose={() => setShowOffPitchModal(false)}
         />
       )}
@@ -2482,6 +3244,38 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       {activeLiveMatch && (
         <LiveMatchModal save={save} plan={activeLiveMatch} onComplete={handleCompleteLiveMatch} />
       )}
+      {/* Post-Match Press Interview Modal */}
+      {showInterviewModal && save.pendingInterview && (
+        <PostMatchInterviewModal
+          interview={save.pendingInterview}
+          playerName={player.name}
+          onSelectOption={handleSelectInterviewOption}
+          onClose={handleCloseInterview}
+        />
+      )}
+      {/* Choice-based Injury Event Modal */}
+      {showInjuryModal && save.pendingInjuryEvent && (
+        <InjuryChoiceModal
+          injuryEvent={save.pendingInjuryEvent}
+          bankBalance={save.bankBalance}
+          onSelectOption={handleSelectInjuryOption}
+          onClose={handleCloseInjuryModal}
+        />
+      )}
+      {/* Lifestyle & Recovery Shop Modal */}
+      {showShopModal && (
+        <LifestyleShopModal
+          player={player}
+          bankBalance={save.bankBalance}
+          onPurchase={handlePurchaseShopItem}
+          onClose={() => {
+            sfx.playTap();
+            setShowShopModal(false);
+          }}
+        />
+      )}
+      {/* Animated Floating Action Feedback */}
+      <ActionFeedbackOverlay items={feedbackQueue} />
     </div>
   );
 };

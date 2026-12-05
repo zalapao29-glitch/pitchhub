@@ -1,5 +1,14 @@
 import { getClubById, getLeagueById } from '../data/worldData';
-import { Club, FormationType, PlayerProfile, Position, SquadRole, SquadTeammate } from '../types/game';
+import {
+  Club,
+  FormationType,
+  PlayerProfile,
+  Position,
+  SquadRole,
+  SquadTeammate,
+  TeamChemistrySummary,
+  TeammateBondRole,
+} from '../types/game';
 
 interface NamePool {
   first: string[];
@@ -318,6 +327,14 @@ export function generateClubSquad(
 
     const ovr = clampVal(baseStrength + ovrOffset + posBias, 48, 94);
     const recentForm = Number((6.2 + (ovr - baseStrength) * 0.05 + rng() * 1.4).toFixed(1));
+    const isZoneMate =
+      (POS_COMPATIBILITY[player.primaryPos] || []).includes(slot.position) && idx !== rivalIndex;
+    const initialBond =
+      idx === rivalIndex
+        ? clampVal(56 + Math.floor(rng() * 10), 45, 72)
+        : isZoneMate
+        ? clampVal(73 + Math.floor(rng() * 10), 65, 86)
+        : clampVal(66 + Math.floor(rng() * 12), 58, 82);
 
     return {
       id: `tm_${club.id}_${idx}_${squadNumber}`,
@@ -329,10 +346,31 @@ export function generateClubSquad(
       recentForm: Math.max(5.5, Math.min(8.9, recentForm)),
       squadNumber,
       isStarter: slot.tier === 'starter',
+      bond: initialBond,
+      bondRole: idx === rivalIndex ? 'rival' : isZoneMate ? 'zone_partner' : 'squad',
     };
   });
 
-  // Compute default starter flags for default 4-3-3
+  // Designate senior starter as captain if not already rival
+  let captainIdx = -1;
+  let bestCapScore = -1;
+  generated.forEach((tm, i) => {
+    if (tm.isStarter && tm.bondRole !== 'rival') {
+      const score = tm.age * 1.4 + tm.ovr;
+      if (score > bestCapScore) {
+        bestCapScore = score;
+        captainIdx = i;
+      }
+    }
+  });
+  if (captainIdx >= 0) {
+    generated[captainIdx] = {
+      ...generated[captainIdx],
+      bondRole: 'captain',
+      bond: clampVal((generated[captainIdx].bond ?? 70) + 4, 50, 92),
+    };
+  }
+
   return generated;
 }
 
@@ -507,23 +545,137 @@ export function solveStartingXI(
   };
 }
 
+export function ensureSquadBonds(
+  player: Pick<PlayerProfile, 'primaryPos' | 'secondaryPos' | 'ovr' | 'teammateRelation'>,
+  teammates: SquadTeammate[]
+): SquadTeammate[] {
+  if (!teammates || teammates.length === 0) return teammates;
+  const rival = findDirectPositionRival(player, teammates);
+  const compat = POS_COMPATIBILITY[player.primaryPos] || [player.primaryPos];
+  const baseRel = player.teammateRelation ?? 75;
+
+  // Identify captain if none flagged yet
+  const hasCaptain = teammates.some((t) => t.bondRole === 'captain');
+  let captainId: string | null = null;
+  if (!hasCaptain) {
+    const cap = [...teammates]
+      .filter((t) => t.isStarter && t.id !== rival?.id)
+      .sort((a, b) => b.age * 1.4 + b.ovr - (a.age * 1.4 + a.ovr))[0];
+    captainId = cap?.id ?? null;
+  }
+
+  return teammates.map((t, idx) => {
+    const resolvedRole: TeammateBondRole =
+      t.bondRole ??
+      (rival && t.id === rival.id
+        ? 'rival'
+        : captainId && t.id === captainId
+        ? 'captain'
+        : compat.includes(t.position)
+        ? 'zone_partner'
+        : 'squad');
+
+    const defaultBond =
+      resolvedRole === 'rival'
+        ? clampVal(baseRel - 14 + (idx % 5), 40, 82)
+        : resolvedRole === 'captain'
+        ? clampVal(baseRel + 3, 45, 92)
+        : resolvedRole === 'zone_partner'
+        ? clampVal(baseRel + 2 + ((idx % 4) - 1), 45, 92)
+        : clampVal(baseRel - 4 + (idx % 6), 42, 88);
+
+    return {
+      ...t,
+      bondRole: resolvedRole,
+      bond: typeof t.bond === 'number' ? clampVal(t.bond, 0, 100) : defaultBond,
+    };
+  });
+}
+
+export function getTeamChemistrySummary(
+  player: Pick<PlayerProfile, 'primaryPos' | 'secondaryPos' | 'ovr' | 'teammateRelation'>,
+  teammates: SquadTeammate[]
+): TeamChemistrySummary {
+  const bonded = ensureSquadBonds(player, teammates);
+  const startersAndKey = bonded.filter(
+    (t) => t.isStarter || t.bondRole === 'captain' || t.bondRole === 'zone_partner' || t.bondRole === 'rival'
+  );
+  const sample = startersAndKey.length > 0 ? startersAndKey : bonded;
+  const squadAvg =
+    sample.length > 0
+      ? sample.reduce((sum, t) => sum + (t.bond ?? 70), 0) / sample.length
+      : player.teammateRelation ?? 75;
+
+  const averageBond = Math.round(squadAvg * 0.65 + (player.teammateRelation ?? 75) * 0.35);
+
+  const chemistryLabel =
+    averageBond >= 84
+      ? 'รู้ใจยอดเยี่ยม'
+      : averageBond >= 72
+      ? 'กลมเกลียวดี'
+      : averageBond >= 56
+      ? 'ปกติ'
+      : 'ห้องแต่งตัวตึงเครียด';
+
+  const decisionSuccessBonus =
+    averageBond >= 84 ? 0.035 : averageBond >= 72 ? 0.018 : averageBond >= 56 ? 0 : -0.025;
+  const moraleMatchBonus = averageBond >= 82 ? 2 : averageBond >= 70 ? 1 : averageBond < 48 ? -2 : 0;
+
+  const captain = bonded.find((t) => t.bondRole === 'captain');
+  const zoneBuddy = bonded
+    .filter((t) => t.bondRole === 'zone_partner' && t.id !== captain?.id)
+    .sort((a, b) => (b.bond ?? 70) - (a.bond ?? 70))[0];
+  const rival = bonded.find((t) => t.bondRole === 'rival');
+
+  const keyAllies: SquadTeammate[] = [];
+  const seen = new Set<string>();
+  [captain, zoneBuddy, rival].forEach((m) => {
+    if (m && !seen.has(m.id)) {
+      seen.add(m.id);
+      keyAllies.push(m);
+    }
+  });
+  for (const m of bonded) {
+    if (keyAllies.length >= 3) break;
+    if (!seen.has(m.id)) {
+      seen.add(m.id);
+      keyAllies.push(m);
+    }
+  }
+
+  return {
+    averageBond,
+    chemistryLabel,
+    decisionSuccessBonus,
+    moraleMatchBonus,
+    keyAllies,
+  };
+}
+
 export function updateSquadFormAfterMatch(
   teammates: SquadTeammate[],
   teamScore: number,
   opponentScore: number,
-  starterIds?: Set<string>
+  starterIds?: Set<string>,
+  bonusBondDelta = 0
 ): SquadTeammate[] {
   const winBoost = teamScore > opponentScore ? 0.35 : teamScore === opponentScore ? 0.05 : -0.35;
+  const matchBondShift = (teamScore > opponentScore ? 2 : teamScore === opponentScore ? 1 : -1) + bonusBondDelta;
   return teammates.map((t) => {
     const isStarter = starterIds ? starterIds.has(t.id) : t.isStarter;
     const jitter = (Math.random() - 0.48) * 0.7;
     const nextForm = isStarter
       ? Math.max(5.4, Math.min(9.2, Number((t.recentForm * 0.65 + (6.8 + winBoost + jitter) * 0.35).toFixed(1))))
       : t.recentForm;
+    const baseBond = t.bond ?? 72;
+    const nextBond = isStarter
+      ? clampVal(baseBond + matchBondShift, 5, 100)
+      : clampVal(baseBond + (matchBondShift > 0 ? 1 : 0), 5, 100);
     return {
       ...t,
       isStarter,
       recentForm: nextForm,
+      bond: nextBond,
     };
   });
 }

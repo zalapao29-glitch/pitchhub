@@ -6,9 +6,13 @@ import {
   FastForward,
   Flame,
   HeartPulse,
+  MessageSquareQuote,
   Shield,
+  ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
+  Target,
   X,
 } from 'lucide-react';
 import {
@@ -16,8 +20,10 @@ import {
   FormationType,
   MatchEvent,
   MatchResult,
+  MiniObjective,
   PlayerProfile,
   PlayerStats,
+  SmartTrainingRecommendation,
   TacticalStyle,
   TrainingFocus,
   TrainingIntensity,
@@ -281,6 +287,10 @@ export const PlayerStageHud: React.FC<PlayerStageHudProps> = ({
 interface LastMatchCompactBarProps {
   lastMatch: MatchResult | null;
   isSimulating: boolean;
+  hasPendingInterview?: boolean;
+  hasPendingInjury?: boolean;
+  onOpenInterview?: () => void;
+  onOpenInjury?: () => void;
   onSkipPlayback: () => void;
   onOpenReport: () => void;
   currentClub: Club;
@@ -289,6 +299,10 @@ interface LastMatchCompactBarProps {
 export const LastMatchCompactBar: React.FC<LastMatchCompactBarProps> = ({
   lastMatch,
   isSimulating,
+  hasPendingInterview,
+  hasPendingInjury,
+  onOpenInterview,
+  onOpenInjury,
   onSkipPlayback,
   onOpenReport,
   currentClub,
@@ -302,7 +316,18 @@ export const LastMatchCompactBar: React.FC<LastMatchCompactBarProps> = ({
             นัดเปิดสนามกำลังรอคุณอยู่ · ปรับแผนการเล่นหรือกดลงสนามเพื่อเริ่มเกมแรก
           </span>
         </div>
-        <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
+        {hasPendingInjury && onOpenInjury ? (
+          <button
+            type="button"
+            onClick={onOpenInjury}
+            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/60 text-xs font-bold text-rose-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <HeartPulse className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+            <span>เลือกรักษาบาดเจ็บ</span>
+          </button>
+        ) : (
+          <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
+        )}
       </section>
     );
   }
@@ -359,6 +384,28 @@ export const LastMatchCompactBar: React.FC<LastMatchCompactBarProps> = ({
           </button>
         )}
 
+        {hasPendingInjury && onOpenInjury && !isSimulating && (
+          <button
+            type="button"
+            onClick={onOpenInjury}
+            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/60 text-xs font-bold text-rose-200 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <HeartPulse className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+            <span>เลือกรักษาบาดเจ็บ</span>
+          </button>
+        )}
+
+        {hasPendingInterview && onOpenInterview && !isSimulating && (
+          <button
+            type="button"
+            onClick={onOpenInterview}
+            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/60 text-xs font-bold text-sky-200 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <MessageSquareQuote className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+            <span>ตอบสื่อ</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onOpenReport}
@@ -367,6 +414,76 @@ export const LastMatchCompactBar: React.FC<LastMatchCompactBarProps> = ({
           <span>รายงานแมตช์</span>
           <ChevronRight className="w-3.5 h-3.5 text-emerald-400" />
         </button>
+      </div>
+    </section>
+  );
+};
+
+interface MiniObjectiveStripProps {
+  objective: MiniObjective;
+  completedCount: number;
+}
+
+export const MiniObjectiveStrip: React.FC<MiniObjectiveStripProps> = ({
+  objective,
+  completedCount,
+}) => {
+  const remainingMatches = Math.max(0, objective.matchesWindow - objective.matchesElapsed);
+  const isAvgRating = objective.type === 'AVG_RATING';
+  const currentAvg = objective.matchesElapsed > 0 ? (objective.progress / 10).toFixed(1) : '-';
+  const targetAvg = (objective.targetRating ?? 7.2).toFixed(1);
+
+  const ratio = isAvgRating
+    ? Math.min(
+        100,
+        Math.round(
+          ((objective.matchesElapsed / Math.max(1, objective.matchesWindow)) * 60) +
+            (objective.matchesElapsed > 0 && objective.progress >= objective.target ? 40 : 15)
+        )
+      )
+    : Math.min(100, Math.round((objective.progress / Math.max(1, objective.target)) * 100));
+
+  const progressText = isAvgRating
+    ? `เฉลี่ย ${currentAvg} / ${targetAvg} (${objective.matchesElapsed}/${objective.matchesWindow} นัด)`
+    : objective.type === 'TRAIN_CONSISTENT'
+    ? `${objective.progress}/${objective.target} สัปดาห์`
+    : `${objective.progress}/${objective.target} · เหลือ ${remainingMatches} นัด`;
+
+  return (
+    <section className="rounded-xl border border-amber-400/35 bg-[#0F1722]/76 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-3.5 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="text-[11px] font-bold text-amber-300 shrink-0">ภารกิจระยะสั้น</span>
+            <span className="text-slate-500 text-[11px]" aria-hidden="true">·</span>
+            <span className="text-xs font-extrabold text-white truncate">{objective.title}</span>
+          </div>
+          {completedCount > 0 && (
+            <span className="font-mono-num text-[10px] font-bold text-emerald-300 shrink-0">
+              สำเร็จ {completedCount}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+          <span className="truncate text-slate-400">{objective.description}</span>
+          <span className="font-mono-num font-bold text-amber-300 shrink-0">{progressText}</span>
+        </div>
+
+        <div className="h-1.5 bg-[#070C12] border border-slate-700/80 rounded-full overflow-hidden">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-500"
+            style={{ width: `${Math.max(4, ratio)}%` }}
+          />
+        </div>
+      </div>
+
+      <div className="sm:border-l sm:border-slate-700/70 sm:pl-3 shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-1">
+        <span className="text-[10px] text-slate-400">รางวัลโบนัส</span>
+        <span className="font-mono-num text-[11px] font-bold text-emerald-300 whitespace-nowrap">
+          {objective.rewardLabel}
+        </span>
       </div>
     </section>
   );
@@ -509,11 +626,15 @@ interface TrainingCampModalProps {
   trainingOptions: { id: TrainingFocus; label: string; desc: string }[];
   trainingFocus: TrainingFocus;
   trainingIntensity: TrainingIntensity;
-  projectedFatigueGain: number;
+  autoTrainingEnabled: boolean;
+  smartPlan: SmartTrainingRecommendation;
+  projectedFatigueDelta: number;
   projectedInjuryRisk: number;
   trainingOutcome: TrainingOutcome | null;
+  onToggleAuto: () => void;
   onSelectFocus: (focus: TrainingFocus) => void;
   onSelectIntensity: (intensity: TrainingIntensity) => void;
+  onOpenShop?: () => void;
   onTrain: () => void;
   onClose: () => void;
 }
@@ -523,11 +644,15 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
   trainingOptions,
   trainingFocus,
   trainingIntensity,
-  projectedFatigueGain,
+  autoTrainingEnabled,
+  smartPlan,
+  projectedFatigueDelta,
   projectedInjuryRisk,
   trainingOutcome,
+  onToggleAuto,
   onSelectFocus,
   onSelectIntensity,
+  onOpenShop,
   onTrain,
   onClose,
 }) => {
@@ -546,7 +671,9 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
             <p className="text-xs text-slate-400">
               ความฟิตปัจจุบัน{' '}
               <strong className="font-mono-num text-white">{100 - player.fatigue}%</strong> ·{' '}
-              {player.trainedThisWeek ? 'สัปดาห์นี้ซ้อมเสร็จสิ้นแล้ว' : 'ซ้อมได้ 1 ครั้งต่อสัปดาห์'}
+              ขวัญกำลังใจ{' '}
+              <strong className="font-mono-num text-emerald-300">{player.morale}%</strong> ·{' '}
+              {player.trainedThisWeek ? 'ซ้อมแล้ว' : 'ซ้อมได้ 1 ครั้ง/สัปดาห์'}
             </p>
           </div>
           <button
@@ -559,9 +686,79 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
           </button>
         </div>
 
+        {/* Smart Auto-Training Card */}
+        <div
+          className={`rounded-xl p-3 border transition-colors space-y-2 ${
+            autoTrainingEnabled
+              ? 'bg-emerald-950/35 border-emerald-500/50'
+              : 'bg-[#0B1117] border-slate-800'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles
+                className={`w-4 h-4 shrink-0 ${
+                  autoTrainingEnabled ? 'text-emerald-400' : 'text-amber-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">
+                  ระบบฝึกซ้อมอัตโนมัติอัจฉริยะ (Auto)
+                </div>
+                <div className="text-[11px] text-slate-400 truncate">
+                  {autoTrainingEnabled
+                    ? 'เปิดใช้งาน: โค้ชจัดแผนตามความฟิตและขวัญกำลังใจอัตโนมัติ'
+                    : 'โหมดกำหนดเอง (Manual) · เปิดสวิตช์เพื่อให้โค้ชเลือกให้'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoTrainingEnabled}
+              aria-label="เปิด-ปิดโหมดฝึกซ้อมอัตโนมัติ"
+              onClick={onToggleAuto}
+              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                autoTrainingEnabled
+                  ? 'bg-emerald-500 border-emerald-300'
+                  : 'bg-slate-800 border-slate-600'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                  autoTrainingEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80 text-[11px]">
+            <span className="text-emerald-200/95 leading-snug">{smartPlan.coachMessage}</span>
+            <span className="font-mono-num shrink-0 font-bold text-slate-300">
+              เสี่ยงเจ็บ{' '}
+              <span
+                className={
+                  smartPlan.projectedInjuryRisk >= 18
+                    ? 'text-rose-400'
+                    : smartPlan.projectedInjuryRisk >= 6
+                    ? 'text-amber-400'
+                    : 'text-emerald-400'
+                }
+              >
+                {smartPlan.projectedInjuryRisk}%
+              </span>
+            </span>
+          </div>
+        </div>
+
         {/* Focus Selector */}
         <div className="space-y-2">
-          <div className="text-xs font-semibold text-slate-300">ทักษะที่ต้องการพัฒนา</div>
+          <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
+            <span>ทักษะที่ต้องการพัฒนา</span>
+            <span className="text-[11px] font-normal text-slate-400">
+              {autoTrainingEnabled ? 'กดเลือกเองเพื่อสลับเป็น Manual' : 'โหมดเลือกเอง (Manual)'}
+            </span>
+          </div>
           <div className="grid grid-cols-2 gap-2">
             {trainingOptions.map((opt) => {
               const isRecovery = opt.id === 'recovery';
@@ -623,12 +820,31 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
           </div>
         )}
 
+        {(player.trainingBoostActive || player.injuryShieldActive) && (
+          <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/40 px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-emerald-200">
+            {player.trainingBoostActive && (
+              <span className="inline-flex items-center gap-1 font-semibold text-amber-200">
+                <Flame className="w-3.5 h-3.5 text-amber-400" />
+                โปรโภชนาการพร้อมใช้ (+1 พลังซ้อม)
+              </span>
+            )}
+            {player.injuryShieldActive && (
+              <span className="inline-flex items-center gap-1 font-semibold text-sky-200">
+                <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
+                Prehab ลดเสี่ยงเจ็บ 75%
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Impact Line */}
         <div className="flex items-center justify-between gap-4 py-2.5 px-3.5 rounded-xl bg-[#0B1117] border border-slate-800 text-xs">
           <span className="text-slate-400">
-            ความล้าที่เปลี่ยน{' '}
+            ความล้าที่คาดการณ์{' '}
             <strong className="font-mono-num text-slate-100 ml-1">
-              {trainingFocus === 'recovery' ? '-24 ถึง -40%' : `+${projectedFatigueGain}%`}
+              {projectedFatigueDelta <= 0
+                ? `${projectedFatigueDelta}%`
+                : `+${projectedFatigueDelta}%`}
             </strong>
           </span>
           <span className="inline-flex items-center gap-1.5 text-slate-400">
@@ -660,7 +876,17 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
           </div>
         )}
 
-        <div className="flex items-center gap-2.5 pt-1">
+        <div className="flex items-center gap-2 pt-1">
+          {onOpenShop && (
+            <button
+              type="button"
+              onClick={onOpenShop}
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16202A] hover:bg-[#1E2B38] border border-amber-500/45 text-xs font-bold text-amber-200 cursor-pointer whitespace-nowrap"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>ร้านค้า</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -736,6 +962,26 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {match.spotlightTitle && (
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+              match.spotlightMetExpectation
+                ? 'bg-amber-950/35 border-amber-400/50 text-amber-100'
+                : 'bg-[#0E151D] border-slate-700 text-slate-300'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 font-bold">
+              <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              {match.spotlightTitle}
+            </span>
+            <span className="font-mono-num font-semibold">
+              {match.spotlightMetExpectation
+                ? `ทำได้ตามเป้า (+€${(match.spotlightBonusEarned ?? 0).toLocaleString()})`
+                : 'พลาดเป้าหมายเกมใหญ่'}
+            </span>
+          </div>
+        )}
 
         {match.rating > 0 && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#0E151D] border border-slate-800 rounded-xl p-3.5">
