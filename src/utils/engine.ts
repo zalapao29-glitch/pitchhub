@@ -5,24 +5,38 @@ import {
   getClubsInLeague,
   getCountryByCode,
   getLeagueById,
+  getLeagueTotalMatches,
   resolveClubId,
 } from '../data/worldData';
 import {
   AmbientMatchEvent,
   CareerLogEntry,
+  CareerMilestoneDef,
   CareerSave,
   Club,
   Contract,
+  EquippedGearBuff,
+  EuropeanCareerRecord,
+  EuropeanCompetitionId,
+  EuropeanGroup,
+  EuropeanGroupRow,
+  EuropeanHonorRecord,
+  EuropeanKnockoutMatch,
+  EuropeanKnockoutRound,
+  EuropeanTournamentState,
   FormationType,
   InjuryChoiceOption,
   InjuryChoiceOutcome,
   InjuryTreatmentId,
   InteractiveMatchSummary,
+  InternationalCareerRecord,
   League,
   LeagueStandingRow,
+  LifestyleAssetTier,
   LifestyleShopItem,
   LiveMatchPlan,
   MatchDecisionCategory,
+  MatchDecisionOption,
   MatchDecisionOutcome,
   MatchDecisionPrompt,
   MatchEvent,
@@ -31,17 +45,31 @@ import {
   MiniObjective,
   MiniObjectiveReward,
   MiniObjectiveType,
+  NationalTeamBracketMatch,
+  NationalTeamCallup,
+  NationalTeamGroupRow,
+  NationalTeamHonorRecord,
+  NationalTeamKnockoutBracket,
+  NationalTeamMatchFixture,
+  NationalTeamTier,
+  NationalTeamTournamentId,
   NegotiationProposal,
   OffPitchEventCategory,
   OffPitchOption,
   OffPitchOutcome,
+  OwnedLifestyleAsset,
+  PendingEuropeanMatch,
   PendingInjuryEvent,
+  PersonalStaffContract,
   PlayerProfile,
   PlayerStats,
+  PlayerTraitDef,
+  PlayerTraitId,
   Position,
   PostMatchInterview,
   PostMatchInterviewOption,
   PostMatchInterviewOutcome,
+  SeasonSummaryRecord,
   ShopPurchaseResult,
   SmartTrainingRecommendation,
   SquadRole,
@@ -50,8 +78,13 @@ import {
   TrainingFocus,
   TrainingIntensity,
   TrainingOutcome,
+  TransferInterestLevel,
   TransferOffer,
   TransferReason,
+  TransferRumor,
+  TransferRumorTrigger,
+  UnlockedMilestone,
+  UnlockedTrait,
   WeeklyOffPitchEvent,
   WorkPermitCheck,
 } from '../types/game';
@@ -73,7 +106,7 @@ export {
 };
 
 export const SAVE_STORAGE_KEY = 'pitchpro_career_save_v1';
-export const SEASON_TOTAL_WEEKS = 24;
+export const SEASON_TOTAL_WEEKS = 34;
 
 export interface FormationSlot {
   pos: Position;
@@ -285,6 +318,104 @@ export function calculateOvr(stats: PlayerStats, pos: Position): number {
   return clamp(score, 40, 99);
 }
 
+export function getEffectivePlayerStats(player: PlayerProfile): {
+  stats: PlayerStats;
+  bonuses: Partial<PlayerStats>;
+  effectiveOvr: number;
+} {
+  const gearList = (player.equippedGear || []).filter((g) => g.remainingMatches > 0);
+  if (gearList.length === 0) {
+    return { stats: player.stats, bonuses: {}, effectiveOvr: player.ovr };
+  }
+  const bonuses: Partial<PlayerStats> = {};
+  const stats: PlayerStats = { ...player.stats };
+  const keys: (keyof PlayerStats)[] = [
+    'pace',
+    'shooting',
+    'passing',
+    'dribbling',
+    'defending',
+    'physical',
+  ];
+  for (const key of keys) {
+    let add = 0;
+    for (const gear of gearList) {
+      add += gear.statBonuses[key] ?? 0;
+    }
+    if (add > 0) {
+      bonuses[key] = add;
+      stats[key] = clamp(player.stats[key] + add, 30, 99);
+    }
+  }
+  return {
+    stats,
+    bonuses,
+    effectiveOvr: calculateOvr(stats, player.primaryPos),
+  };
+}
+
+export function getPersonalStaffSummary(player: PlayerProfile): {
+  activeStaff: PersonalStaffContract[];
+  postMatchFatigueReduction: number;
+  trainingFatigueReduction: number;
+  trainingInjuryReductionPct: number;
+  trainingBonusStatChance: number;
+} {
+  const activeStaff = (player.personalStaff || []).filter((s) => s.remainingWeeks > 0);
+  return {
+    activeStaff,
+    postMatchFatigueReduction: activeStaff.reduce((sum, s) => sum + s.postMatchFatigueReduction, 0),
+    trainingFatigueReduction: activeStaff.reduce((sum, s) => sum + s.trainingFatigueReduction, 0),
+    trainingInjuryReductionPct: Math.min(
+      65,
+      activeStaff.reduce((sum, s) => sum + s.trainingInjuryReductionPct, 0)
+    ),
+    trainingBonusStatChance: Math.min(
+      0.55,
+      activeStaff.reduce((sum, s) => sum + s.trainingBonusStatChance, 0)
+    ),
+  };
+}
+
+export function getWeeklyAssetReputationBonus(player: PlayerProfile): number {
+  const assets = player.ownedAssets || [];
+  if (assets.length === 0) return 0;
+  return Math.min(4, assets.reduce((sum, a) => sum + a.weeklyReputationGain, 0));
+}
+
+export function createEmptyIntlCareer(): InternationalCareerRecord {
+  return {
+    seniorCaps: 0,
+    seniorGoals: 0,
+    seniorAssists: 0,
+    u23Caps: 0,
+    u23Goals: 0,
+    u23Assists: 0,
+    totalCaps: 0,
+    totalGoals: 0,
+    totalAssists: 0,
+    intlTrophies: 0,
+    tournamentsPlayed: [],
+    coachTrust: 70,
+    worldCupQualified: false,
+    honorsHistory: [],
+  };
+}
+
+export function createEmptyEuropeanCareer(): EuropeanCareerRecord {
+  return {
+    championsCupApps: 0,
+    championsCupGoals: 0,
+    championsCupAssists: 0,
+    championsCupTitles: 0,
+    europaCupApps: 0,
+    europaCupGoals: 0,
+    europaCupAssists: 0,
+    europaCupTitles: 0,
+    honorsHistory: [],
+  };
+}
+
 export function generateBaseStats(pos: Position, age: number): PlayerStats {
   const ageOffset = age <= 18 ? -2 : age <= 21 ? 0 : 2;
   const templates: Record<Position, PlayerStats> = {
@@ -458,7 +589,12 @@ export function createNewCareer(
   const ovr = calculateOvr(profileInput.stats, profileInput.primaryPos);
   const potential = clamp(ovr + (25 - Math.min(24, profileInput.age)) * 2 + 8, ovr + 6, 96);
   const { club, league } = pickStarterClub(profileInput.nationalityCode, ovr);
-  const wageWeekly = Math.max(850, Math.round((league.avgWeeklyWage * club.wageBudgetTier * 0.75) / 50) * 50);
+  const leagueTotalMatches = getLeagueTotalMatches(league.id);
+  const annualWageScale = Math.max(0.75, Math.min(1.0, 26 / leagueTotalMatches));
+  const wageWeekly = Math.max(
+    850,
+    Math.round((league.avgWeeklyWage * club.wageBudgetTier * 0.75 * annualWageScale) / 50) * 50
+  );
 
   const player: PlayerProfile = {
     ...profileInput,
@@ -471,13 +607,28 @@ export function createNewCareer(
     careerGoals: 0,
     careerAssists: 0,
     careerTrophies: 0,
+    careerMotm: 0,
+    careerWins: 0,
+    careerRatingSum: 0,
+    careerRatedApps: 0,
+    careerBestRating: 0,
+    careerHatTricks: 0,
+    careerBigMatchWins: 0,
+    careerClubsPlayed: [club.id],
     seasonApps: 0,
     seasonGoals: 0,
     seasonAssists: 0,
+    seasonMotm: 0,
     seasonRatings: [],
     trainedThisWeek: false,
     teammateRelation: 76,
     reputation: clamp(ovr - 12, 22, 85),
+    unlockedTraitIds: [],
+    equippedGear: [],
+    personalStaff: [],
+    ownedAssets: [],
+    intlCareer: createEmptyIntlCareer(),
+    europeanCareer: createEmptyEuropeanCareer(),
   };
 
   const contract: Contract = {
@@ -497,16 +648,18 @@ export function createNewCareer(
 
   const starterChance = calculateStartingChance(ovr, club.prestige, contract.role, 76);
   const initialSquad = generateClubSquad(club.id, player, starterChance);
+  const initialStandings = createInitialStandings();
+  const initialEuropean = createEuropeanSeasonState(1, initialStandings, leagueTotalMatches);
 
   const initialSave: CareerSave = {
     version: 2,
     season: 1,
     week: 1,
-    totalWeeksInSeason: SEASON_TOTAL_WEEKS,
+    totalWeeksInSeason: leagueTotalMatches,
     transferWindowOpen: true,
     player,
     contract,
-    standingsByLeague: createInitialStandings(),
+    standingsByLeague: initialStandings,
     pendingOffers: [],
     lastMatch: null,
     careerLogs: [
@@ -528,13 +681,24 @@ export function createNewCareer(
     pendingInterview: null,
     pendingInjuryEvent: null,
     weeklyBondUsed: false,
+    transferRumors: [],
+    unlockedMilestones: [],
+    unlockedTraits: [],
+    seasonHistory: [],
+    activeIntlCallup: null,
+    lastIntlCampResult: null,
+    europeanCompetitions: initialEuropean,
+    pendingEuropeanMatch: null,
+    europeanQualificationNote: null,
   };
 
-  return {
+  const hydratedInitial: CareerSave = {
     ...initialSave,
     weeklyEvents: generateWeeklyOffPitchEvents(initialSave),
     miniObjective: generateMiniObjective(initialSave),
   };
+
+  return evaluatePlayerTraits(hydratedInitial, { silent: true });
 }
 
 export function simulateClubMatch(home: Club, away: Club): { homeGoals: number; awayGoals: number } {
@@ -578,8 +742,14 @@ export function getRoundFixtures(
 ): { home: Club; away: Club }[] {
   const n = clubs.length;
   if (n < 2) return [];
-  const roundsCount = n - 1;
-  const round = ((season - 1) * 5 + (week - 1)) % roundsCount;
+  const roundsPerHalf = n - 1;
+  const totalSeasonRounds = roundsPerHalf * 2;
+  const seasonRoundIndex = ((week - 1) % totalSeasonRounds + totalSeasonRounds) % totalSeasonRounds;
+  const isSecondHalf = seasonRoundIndex >= roundsPerHalf;
+  const halfRound = seasonRoundIndex % roundsPerHalf;
+  const seasonOffset = Math.max(0, season - 1) * 3;
+  const round = (halfRound + seasonOffset) % roundsPerHalf;
+
   const fixed = clubs[0];
   const rotating = clubs.slice(1);
   const shifted = [...rotating.slice(round), ...rotating.slice(0, round)];
@@ -589,7 +759,9 @@ export function getRoundFixtures(
   for (let i = 0; i < Math.floor(n / 2); i++) {
     const a = order[i];
     const b = order[n - 1 - i];
-    if ((round + i) % 2 === 0) {
+    const baseHomeFirst = (halfRound + i) % 2 === 0;
+    const homeFirst = isSecondHalf ? !baseHomeFirst : baseHomeFirst;
+    if (homeFirst) {
       fixtures.push({ home: a, away: b });
     } else {
       fixtures.push({ home: b, away: a });
@@ -717,29 +889,35 @@ function recordFixtureResult(
 
 export function migrateSave(raw: CareerSave): CareerSave {
   const resolvedContractClub = getClubById(resolveClubId(raw.contract.clubId));
+  const expectedTotalWeeks = getLeagueTotalMatches(resolvedContractClub.leagueId);
+  let playerLeagueScheduleChanged = false;
 
   const mergedStandings: Record<string, LeagueStandingRow[]> = {};
   for (const league of LEAGUES) {
-    const normalized = normalizeLeagueStandings(league.id, raw.standingsByLeague?.[league.id]).map((r) => ({
-      ...r,
-    }));
-    const maxPlayed = Math.max(0, ...normalized.map((r) => r.played));
-    if (maxPlayed > 0) {
-      const zeroClubs = normalized
-        .filter((r) => r.played === 0)
-        .map((r) => getClubById(r.clubId));
-      if (zeroClubs.length >= 2 && zeroClubs.length % 2 === 0) {
-        const rowMap = new Map(normalized.map((r) => [r.clubId, r]));
-        for (let w = 1; w <= maxPlayed; w++) {
-          const fixtures = getRoundFixtures(zeroClubs, raw.season || 1, w);
-          for (const fx of fixtures) {
-            const res = simulateClubMatch(fx.home, fx.away);
-            recordFixtureResult(rowMap, fx.home.id, fx.away.id, res.homeGoals, res.awayGoals);
-          }
-        }
+    const currentClubs = getClubsInLeague(league.id);
+    const validIds = new Set(currentClubs.map((c) => c.id));
+    const rawRows = raw.standingsByLeague?.[league.id] || [];
+    const seenSavedIds = new Set<string>();
+    for (const r of rawRows) {
+      if (!r || !r.clubId) continue;
+      const resolvedId = resolveClubId(r.clubId);
+      if (validIds.has(resolvedId)) {
+        seenSavedIds.add(resolvedId);
       }
     }
-    mergedStandings[league.id] = sortStandingsRows(normalized);
+
+    const teamCountMismatch =
+      rawRows.length !== currentClubs.length || seenSavedIds.size !== currentClubs.length;
+
+    if (teamCountMismatch) {
+      if (league.id === resolvedContractClub.leagueId) {
+        playerLeagueScheduleChanged = true;
+      }
+      mergedStandings[league.id] = normalizeLeagueStandings(league.id, []);
+    } else {
+      const normalized = normalizeLeagueStandings(league.id, rawRows).map((r) => ({ ...r }));
+      mergedStandings[league.id] = sortStandingsRows(normalized);
+    }
   }
 
   const migratedContract: Contract = {
@@ -787,13 +965,112 @@ export function migrateSave(raw: CareerSave): CareerSave {
       })()
     : null;
 
+  const existingSeasonRatings = Array.isArray(raw.player.seasonRatings)
+    ? raw.player.seasonRatings
+    : [];
+  const rawClubsPlayed = Array.isArray(raw.player.careerClubsPlayed)
+    ? raw.player.careerClubsPlayed.map((cid) => resolveClubId(cid))
+    : [];
+  const clubsPlayedSet = new Set<string>(rawClubsPlayed);
+  clubsPlayedSet.add(resolvedContractClub.id);
+
+  const migratedTraits: UnlockedTrait[] = (raw.unlockedTraits || [])
+    .filter((t) => t && typeof t.id === 'string')
+    .map((t) => ({
+      ...t,
+      clubId: t.clubId ? resolveClubId(t.clubId) : resolvedContractClub.id,
+    }));
+  const migratedTraitIds = Array.from(
+    new Set<PlayerTraitId>([
+      ...(raw.player.unlockedTraitIds ?? []),
+      ...migratedTraits.map((t) => t.id),
+    ])
+  );
+
   const migratedPlayer: PlayerProfile = {
     ...raw.player,
+    careerMotm: raw.player.careerMotm ?? (raw.lastMatch?.motm ? 1 : 0),
+    careerWins: raw.player.careerWins ?? 0,
+    careerRatingSum:
+      raw.player.careerRatingSum ??
+      Number(existingSeasonRatings.reduce((a, b) => a + b, 0).toFixed(2)),
+    careerRatedApps: raw.player.careerRatedApps ?? existingSeasonRatings.length,
+    careerBestRating:
+      raw.player.careerBestRating ??
+      (existingSeasonRatings.length > 0 ? Math.max(...existingSeasonRatings) : 0),
+    careerHatTricks: raw.player.careerHatTricks ?? 0,
+    careerBigMatchWins: raw.player.careerBigMatchWins ?? 0,
+    careerClubsPlayed: Array.from(clubsPlayedSet),
+    seasonMotm: raw.player.seasonMotm ?? (raw.lastMatch?.motm ? 1 : 0),
+    seasonRatings: existingSeasonRatings,
     teammateRelation: raw.player.teammateRelation ?? 75,
     reputation: raw.player.reputation ?? clamp((raw.player.ovr || 65) - 10, 20, 90),
     trainingBoostActive: Boolean(raw.player.trainingBoostActive),
     injuryShieldActive: Boolean(raw.player.injuryShieldActive),
+    unlockedTraitIds: migratedTraitIds,
+    equippedGear: Array.isArray(raw.player.equippedGear)
+      ? raw.player.equippedGear.filter((g) => g && g.remainingMatches > 0)
+      : [],
+    personalStaff: Array.isArray(raw.player.personalStaff)
+      ? raw.player.personalStaff.filter((s) => s && s.remainingWeeks > 0)
+      : [],
+    ownedAssets: Array.isArray(raw.player.ownedAssets) ? raw.player.ownedAssets : [],
+    intlCareer: raw.player.intlCareer
+      ? {
+          ...createEmptyIntlCareer(),
+          ...raw.player.intlCareer,
+          tournamentsPlayed: Array.isArray(raw.player.intlCareer.tournamentsPlayed)
+            ? raw.player.intlCareer.tournamentsPlayed
+            : [],
+          coachTrust: raw.player.intlCareer.coachTrust ?? 70,
+          worldCupQualified: Boolean(raw.player.intlCareer.worldCupQualified),
+          honorsHistory: Array.isArray(raw.player.intlCareer.honorsHistory)
+            ? raw.player.intlCareer.honorsHistory
+            : [],
+        }
+      : createEmptyIntlCareer(),
+    europeanCareer: raw.player.europeanCareer
+      ? {
+          ...createEmptyEuropeanCareer(),
+          ...raw.player.europeanCareer,
+          honorsHistory: Array.isArray(raw.player.europeanCareer.honorsHistory)
+            ? raw.player.europeanCareer.honorsHistory
+            : [],
+        }
+      : createEmptyEuropeanCareer(),
   };
+
+  const seenRumorClubs = new Set<string>();
+  const migratedRumors: TransferRumor[] = [];
+  for (const r of raw.transferRumors || []) {
+    if (!r || !r.clubId) continue;
+    const rumorClub = getClubById(resolveClubId(r.clubId));
+    if (seenRumorClubs.has(rumorClub.id) || rumorClub.id === resolvedContractClub.id) {
+      continue;
+    }
+    seenRumorClubs.add(rumorClub.id);
+    migratedRumors.push({
+      ...r,
+      clubId: rumorClub.id,
+      leagueId: rumorClub.leagueId,
+    });
+  }
+
+  const migratedSeasonHistory: SeasonSummaryRecord[] = (raw.seasonHistory || []).map((rec) => {
+    const c = getClubById(resolveClubId(rec.clubId));
+    return {
+      ...rec,
+      clubId: c.id,
+      leagueId: c.leagueId,
+    };
+  });
+
+  const migratedMilestones: UnlockedMilestone[] = (raw.unlockedMilestones || [])
+    .filter((m) => m && typeof m.id === 'string')
+    .map((m) => ({
+      ...m,
+      clubId: m.clubId ? resolveClubId(m.clubId) : resolvedContractClub.id,
+    }));
 
   const baseSquad =
     raw.clubSquad && raw.clubSquad.length >= 15
@@ -810,14 +1087,41 @@ export function migrateSave(raw: CareerSave): CareerSave {
         );
   const migratedSquad = ensureSquadBonds(migratedPlayer, baseSquad);
 
+  const migratedWeek = playerLeagueScheduleChanged
+    ? 1
+    : clamp(raw.week || 1, 1, expectedTotalWeeks);
+
+  const migratedLogs: CareerLogEntry[] = playerLeagueScheduleChanged
+    ? [
+        {
+          id: `mig_league_format_${Date.now()}`,
+          season: raw.season || 1,
+          week: migratedWeek,
+          type: 'TRANSFER' as const,
+          text: `อัปเดตโครงสร้าง ${getLeagueById(resolvedContractClub.leagueId).name} เป็น ${getClubsInLeague(resolvedContractClub.leagueId).length} ทีม (${expectedTotalWeeks} นัด/ฤดูกาล) และรีเซ็ตตารางคะแนนซีซันปัจจุบันให้สมดุลโดยคงสถิติอาชีพทั้งหมดไว้ครบถ้วน`,
+        },
+        ...(raw.careerLogs || []),
+      ].slice(0, 60)
+    : (raw.careerLogs || []);
+
+  const currentSeasonNum = raw.season || 1;
+  const hasValidEuroState =
+    raw.europeanCompetitions &&
+    raw.europeanCompetitions.season === currentSeasonNum &&
+    raw.europeanCompetitions.championsCup?.groups?.length === 8 &&
+    raw.europeanCompetitions.europaCup?.groups?.length === 8;
+
   const migratedSave: CareerSave = {
     ...raw,
     version: 2,
+    week: migratedWeek,
+    totalWeeksInSeason: expectedTotalWeeks,
     player: migratedPlayer,
     contract: migratedContract,
     standingsByLeague: mergedStandings,
     pendingOffers: migratedOffers,
     lastMatch: migratedLastMatch,
+    careerLogs: migratedLogs,
     teamFormation: raw.teamFormation ?? '4-3-3',
     teamTactic: raw.teamTactic ?? 'possession',
     clubSquad: migratedSquad,
@@ -827,17 +1131,41 @@ export function migrateSave(raw: CareerSave): CareerSave {
     pendingInterview: raw.pendingInterview ?? null,
     pendingInjuryEvent: raw.pendingInjuryEvent ?? null,
     weeklyBondUsed: Boolean(raw.weeklyBondUsed),
+    transferRumors: migratedRumors,
+    unlockedMilestones: migratedMilestones,
+    unlockedTraits: migratedTraits,
+    seasonHistory: migratedSeasonHistory,
+    activeIntlCallup: raw.activeIntlCallup ?? null,
+    lastIntlCampResult: raw.lastIntlCampResult ?? null,
+    lastIntlTournamentSnapshot:
+      raw.lastIntlTournamentSnapshot ??
+      raw.activeIntlCallup ??
+      raw.lastIntlCampResult ??
+      null,
+    europeanCompetitions: hasValidEuroState
+      ? raw.europeanCompetitions
+      : createEuropeanSeasonState(currentSeasonNum, mergedStandings, expectedTotalWeeks),
+    pendingEuropeanMatch: raw.pendingEuropeanMatch ?? null,
+    europeanQualificationNote: raw.europeanQualificationNote ?? null,
     weeklyEvents:
       raw.weeklyEvents && raw.weeklyEvents.length >= 4
         ? raw.weeklyEvents
         : undefined,
   };
 
-  return {
+  let hydratedSave: CareerSave = {
     ...migratedSave,
     weeklyEvents: migratedSave.weeklyEvents ?? generateWeeklyOffPitchEvents(migratedSave),
     miniObjective: raw.miniObjective ?? generateMiniObjective(migratedSave),
   };
+
+  if (!hasValidEuroState && migratedWeek > 1) {
+    hydratedSave = syncEuropeanCompetitionsToWeek(hydratedSave, migratedWeek, true);
+  }
+
+  return evaluatePlayerTraits(evaluateCareerMilestones(hydratedSave, { silent: true }), {
+    silent: true,
+  });
 }
 
 const STAT_LABELS_TH: Record<keyof PlayerStats, string> = {
@@ -853,17 +1181,28 @@ export function getTrainingProjection(
   fatigue: number,
   focus: TrainingFocus,
   intensity: TrainingIntensity,
-  options?: { injuryShieldActive?: boolean; trainingBoostActive?: boolean }
+  options?: {
+    injuryShieldActive?: boolean;
+    trainingBoostActive?: boolean;
+    staffFatigueReduction?: number;
+    staffInjuryReductionPct?: number;
+  }
 ): { fatigueDelta: number; injuryRisk: number } {
   if (focus === 'recovery') {
-    const fatigueDrop = intensity === 'light' ? 24 : intensity === 'normal' ? 32 : 40;
+    const staffExtraDrop = (options?.staffFatigueReduction ?? 0) > 0 ? 4 : 0;
+    const fatigueDrop =
+      (intensity === 'light' ? 24 : intensity === 'normal' ? 32 : 40) + staffExtraDrop;
     return {
       fatigueDelta: -fatigueDrop,
       injuryRisk: 0,
     };
   }
   const baseGain = intensity === 'light' ? 8 : intensity === 'normal' ? 15 : 25;
-  const fatigueGain = options?.trainingBoostActive ? Math.max(4, baseGain - 4) : baseGain;
+  const staffCut = options?.staffFatigueReduction ?? 0;
+  const fatigueGain = Math.max(
+    3,
+    baseGain - (options?.trainingBoostActive ? 4 : 0) - staffCut
+  );
   const projectedFatigue = fatigue + fatigueGain;
   const rawRisk =
     intensity === 'intense'
@@ -876,9 +1215,9 @@ export function getTrainingProjection(
       ? 22
       : 2;
 
-  const injuryRisk = options?.injuryShieldActive
-    ? Math.max(0, Math.round(rawRisk * 0.25))
-    : rawRisk;
+  const shieldFactor = options?.injuryShieldActive ? 0.25 : 1;
+  const staffFactor = 1 - Math.min(0.65, (options?.staffInjuryReductionPct ?? 0) / 100);
+  const injuryRisk = Math.max(0, Math.round(rawRisk * shieldFactor * staffFactor));
 
   return {
     fatigueDelta: fatigueGain,
@@ -906,9 +1245,12 @@ function selectRecommendedSkillForPlayer(player: PlayerProfile): keyof PlayerSta
 
 export function calculateSmartAutoTraining(player: PlayerProfile): SmartTrainingRecommendation {
   const { fatigue, morale } = player;
+  const staffSummary = getPersonalStaffSummary(player);
   const buffOpts = {
     injuryShieldActive: player.injuryShieldActive,
     trainingBoostActive: player.trainingBoostActive,
+    staffFatigueReduction: staffSummary.trainingFatigueReduction,
+    staffInjuryReductionPct: staffSummary.trainingInjuryReductionPct,
   };
   const lightCheck = getTrainingProjection(fatigue, 'pace', 'light', buffOpts);
   const normalCheck = getTrainingProjection(fatigue, 'pace', 'normal', buffOpts);
@@ -973,8 +1315,11 @@ export function performTraining(
   focus: TrainingFocus,
   intensity: TrainingIntensity
 ): { updatedPlayer: PlayerProfile; outcome: TrainingOutcome } {
+  const staffSummary = getPersonalStaffSummary(player);
   if (focus === 'recovery') {
-    const fatigueDrop = intensity === 'light' ? 24 : intensity === 'normal' ? 32 : 40;
+    const staffExtraDrop = staffSummary.trainingFatigueReduction > 0 ? 4 : 0;
+    const fatigueDrop =
+      (intensity === 'light' ? 24 : intensity === 'normal' ? 32 : 40) + staffExtraDrop;
     const nextFatigue = clamp(player.fatigue - fatigueDrop, 0, 100);
     const nextMorale = clamp(player.morale + 6, 0, 100);
     return {
@@ -1002,6 +1347,8 @@ export function performTraining(
   const projection = getTrainingProjection(player.fatigue, focus, intensity, {
     injuryShieldActive: hasShield,
     trainingBoostActive: hasBoost,
+    staffFatigueReduction: staffSummary.trainingFatigueReduction,
+    staffInjuryReductionPct: staffSummary.trainingInjuryReductionPct,
   });
   const fatigueGain = projection.fatigueDelta;
   const projectedFatigue = player.fatigue + fatigueGain;
@@ -1046,21 +1393,25 @@ export function performTraining(
       ? 2
       : 3;
   const boostBonus = hasBoost ? 1 : 0;
-  const actualGain = Math.max(1, Math.round(baseGain * growthCapFactor)) + boostBonus;
+  const staffBonusTriggered =
+    staffSummary.trainingBonusStatChance > 0 && Math.random() < staffSummary.trainingBonusStatChance;
+  const actualGain =
+    Math.max(1, Math.round(baseGain * growthCapFactor)) +
+    boostBonus +
+    (staffBonusTriggered ? 1 : 0);
   const nextStats: PlayerStats = {
     ...player.stats,
     [focus]: clamp(player.stats[focus] + actualGain, 30, 99),
   };
   const nextOvr = calculateOvr(nextStats, player.primaryPos);
 
-  const buffNote =
-    hasBoost && hasShield
-      ? ' (โบนัสโภชนาการ +1 & เกราะป้องกันบาดเจ็บทำงาน)'
-      : hasBoost
-      ? ' (โบนัสโภชนาการเสริมพลังซ้อม +1)'
-      : hasShield
-      ? ' (โปรแกรม Prehab ลดเสี่ยงบาดเจ็บทำงาน)'
-      : '';
+  const noteParts: string[] = [];
+  if (hasBoost) noteParts.push('โภชนาการ +1');
+  if (hasShield) noteParts.push('Prehab ลดเจ็บ');
+  if (staffSummary.activeStaff.length > 0) {
+    noteParts.push(staffBonusTriggered ? 'ทีมงานส่วนตัว +1' : 'ทีมงานส่วนตัวลดล้า');
+  }
+  const buffNote = noteParts.length > 0 ? ` (${noteParts.join(' · ')})` : '';
 
   return {
     updatedPlayer: {
@@ -1068,7 +1419,11 @@ export function performTraining(
       stats: nextStats,
       ovr: nextOvr,
       fatigue: clamp(projectedFatigue, 0, 100),
-      morale: clamp(player.morale + (intensity === 'intense' ? 1 : 3), 0, 100),
+      morale: clamp(
+        player.morale + (intensity === 'intense' ? 1 : 3) + (staffSummary.activeStaff.length > 0 ? 1 : 0),
+        0,
+        100
+      ),
       trainedThisWeek: true,
       trainingBoostActive: false,
       injuryShieldActive: false,
@@ -1078,7 +1433,7 @@ export function performTraining(
       intensity,
       statDelta: { [focus]: actualGain },
       fatigueDelta: fatigueGain,
-      moraleDelta: intensity === 'intense' ? 1 : 3,
+      moraleDelta: (intensity === 'intense' ? 1 : 3) + (staffSummary.activeStaff.length > 0 ? 1 : 0),
       injured: false,
       injuryWeeks: 0,
       message: `ฝึกซ้อมสำเร็จ! ค่าพลัง ${focus.toUpperCase()} เพิ่มขึ้น +${actualGain}${buffNote}`,
@@ -1398,10 +1753,16 @@ export function applyTrainingToSave(
       : save.careerLogs,
   };
 
-  const nextSave = evaluateObjectiveProgress(withTrainingSave, {
+  let nextSave = evaluateObjectiveProgress(withTrainingSave, {
     kind: 'TRAINING',
     injured: outcome.injured,
   });
+
+  nextSave = evaluateCareerMilestones(nextSave);
+  nextSave = evaluatePlayerTraits(nextSave);
+  if (updatedPlayer.ovr > ovrBefore) {
+    nextSave = evaluateTransferMarketActivity(nextSave, { ovrIncreased: true });
+  }
 
   return { nextSave, outcome, ovrBefore };
 }
@@ -1419,6 +1780,14 @@ function advanceAllLeagueStandings(
 
   for (const league of LEAGUES) {
     const rows = normalizeLeagueStandings(league.id, standings[league.id]).map((r) => ({ ...r }));
+    const leagueTotalMatches = getLeagueTotalMatches(league.id);
+    const maxPlayedInLeague = Math.max(0, ...rows.map((r) => r.played));
+
+    if (maxPlayedInLeague >= leagueTotalMatches || week > leagueTotalMatches) {
+      next[league.id] = sortStandingsRows(rows);
+      continue;
+    }
+
     const rowMap = new Map<string, LeagueStandingRow>(rows.map((r) => [r.clubId, r]));
     const clubs = getClubsInLeague(league.id);
     const fixtures = getRoundFixtures(clubs, season, week);
@@ -1625,15 +1994,16 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     );
   }
 
+  const effectiveProfile = getEffectivePlayerStats(player);
   const fatiguePenalty = player.fatigue > 75 ? -0.14 : player.fatigue > 55 ? -0.05 : 0.04;
   const moraleBonus = (player.morale - 65) * 0.003;
   const roleMinutesFactor =
     (contract.role === 'Key Player' ? 1 : contract.role === 'Rotation' ? 0.8 : 0.65) *
     (startingChance >= 70 ? 1 : startingChance >= 45 ? 0.85 : 0.72);
-  const ovrEdge = (player.ovr - league.difficulty * 0.85) * 0.014;
+  const ovrEdge = (effectiveProfile.effectiveOvr - league.difficulty * 0.85) * 0.014;
   const perfScore = clamp(
     66 +
-      (player.ovr - opponent.prestige) * 0.55 +
+      (effectiveProfile.effectiveOvr - opponent.prestige) * 0.55 +
       (fatiguePenalty + moraleBonus + ovrEdge) * 35 +
       (Math.random() * 22 - 11),
     42,
@@ -1844,10 +2214,15 @@ function finalizePlayedMatch(
 
   const activeTactic: TacticalStyle = save.teamTactic ?? 'possession';
   const tacticFatigueDelta = TACTICS_META[activeTactic].fatigueDelta;
+  const staffSummary = getPersonalStaffSummary(player);
   const nextOvr = calculateOvr(nextStats, player.primaryPos);
   const moraleShift = teamScore > opponentScore ? 4 : teamScore === opponentScore ? 1 : -3;
   const nextFatigue = clamp(
-    player.fatigue + (contract.role === 'Key Player' ? 14 : 10) - 4 + tacticFatigueDelta,
+    player.fatigue +
+      (contract.role === 'Key Player' ? 12 : 8) -
+      4 +
+      tacticFatigueDelta -
+      staffSummary.postMatchFatigueReduction,
     0,
     100
   );
@@ -1895,6 +2270,28 @@ function finalizePlayedMatch(
     postMatchInjuryWeeks = Math.random() < 0.35 ? 2 : 1;
   }
 
+  const prevClubsPlayed = player.careerClubsPlayed ?? [club.id];
+  const nextClubsPlayed = prevClubsPlayed.includes(club.id)
+    ? prevClubsPlayed
+    : [...prevClubsPlayed, club.id];
+
+  const nextEquippedGear: EquippedGearBuff[] = [];
+  const expiredGearLogs: CareerLogEntry[] = [];
+  for (const gear of player.equippedGear || []) {
+    const rem = gear.remainingMatches - 1;
+    if (rem > 0) {
+      nextEquippedGear.push({ ...gear, remainingMatches: rem });
+    } else {
+      expiredGearLogs.push({
+        id: `gear_exp_${gear.id}_${Date.now()}`,
+        season,
+        week,
+        type: 'TRAINING',
+        text: `อุปกรณ์กีฬา "${gear.name}" ครบอายุการใช้งานหลังจบแมตช์นี้แล้ว`,
+      });
+    }
+  }
+
   const updatedPlayer: PlayerProfile = {
     ...player,
     stats: nextStats,
@@ -1906,11 +2303,21 @@ function finalizePlayedMatch(
     careerApps: player.careerApps + 1,
     careerGoals: player.careerGoals + playerGoals,
     careerAssists: player.careerAssists + playerAssists,
+    careerMotm: (player.careerMotm ?? 0) + (motm ? 1 : 0),
+    careerWins: (player.careerWins ?? 0) + (teamScore > opponentScore ? 1 : 0),
+    careerRatingSum: Number(((player.careerRatingSum ?? 0) + rating).toFixed(2)),
+    careerRatedApps: (player.careerRatedApps ?? 0) + 1,
+    careerBestRating: Math.max(player.careerBestRating ?? 0, rating),
+    careerHatTricks: (player.careerHatTricks ?? 0) + (playerGoals >= 3 ? 1 : 0),
+    careerBigMatchWins: (player.careerBigMatchWins ?? 0) + (spotlightMet ? 1 : 0),
+    careerClubsPlayed: nextClubsPlayed,
     seasonApps: player.seasonApps + 1,
     seasonGoals: player.seasonGoals + playerGoals,
     seasonAssists: player.seasonAssists + playerAssists,
+    seasonMotm: (player.seasonMotm ?? 0) + (motm ? 1 : 0),
     seasonRatings: [...player.seasonRatings, rating],
     trainedThisWeek: false,
+    equippedGear: nextEquippedGear,
   };
 
   if (postMatchInjuryWeeks > 0 && player.injuryWeeks === 0) {
@@ -1996,7 +2403,7 @@ function finalizePlayedMatch(
 
   const pendingInterview = generatePostMatchInterview(save, matchResult);
 
-  return evaluateObjectiveProgress(
+  let postMatchSave = evaluateObjectiveProgress(
     advanceCalendar({
       ...save,
       player: updatedPlayer,
@@ -2007,7 +2414,7 @@ function finalizePlayedMatch(
       },
       standingsByLeague: nextStandings,
       lastMatch: matchResult,
-      careerLogs: [...logEntries, ...save.careerLogs].slice(0, 60),
+      careerLogs: [...expiredGearLogs, ...logEntries, ...save.careerLogs].slice(0, 60),
       bankBalance: save.bankBalance + contract.wageWeekly + bonusEarned,
       clubSquad: updatedSquad,
       pendingInterview,
@@ -2015,6 +2422,18 @@ function finalizePlayedMatch(
     }),
     { kind: 'MATCH', match: matchResult }
   );
+
+  postMatchSave = evaluateCareerMilestones(postMatchSave);
+  postMatchSave = evaluatePlayerTraits(postMatchSave);
+  postMatchSave = evaluateTransferMarketActivity(postMatchSave, {
+    ovrIncreased: nextOvr > player.ovr,
+    strongForm: rating >= 7.6 || motm || playerGoals >= 2,
+    matchRating: rating,
+    motm,
+    lateSeason: save.week >= Math.round(save.totalWeeksInSeason * 0.72),
+  });
+
+  return postMatchSave;
 }
 
 function buildDecisionPrompt(
@@ -2508,21 +2927,67 @@ export function isShotCoordinateRealistic(
   return dist <= MAX_REALISTIC_SHOT_DISTANCE;
 }
 
-export function resolveMatchDecision(
+export function getMatchingTraitsForOption(
+  save: CareerSave,
+  prompt: MatchDecisionPrompt,
+  option: MatchDecisionOption
+): PlayerTraitDef[] {
+  const unlockedIds = new Set<PlayerTraitId>(
+    save.player.unlockedTraitIds ?? (save.unlockedTraits || []).map((t) => t.id)
+  );
+  if (unlockedIds.size === 0) return [];
+
+  const matched: PlayerTraitDef[] = [];
+  if (unlockedIds.has('clinical_finisher') && option.actionKind === 'shoot') {
+    const def = PLAYER_TRAITS.find((t) => t.id === 'clinical_finisher');
+    if (def) matched.push(def);
+  }
+  if (unlockedIds.has('killer_pass') && option.actionKind === 'pass') {
+    const def = PLAYER_TRAITS.find((t) => t.id === 'killer_pass');
+    if (def) matched.push(def);
+  }
+  if (unlockedIds.has('speedster') && option.actionKind === 'dribble') {
+    const def = PLAYER_TRAITS.find((t) => t.id === 'speedster');
+    if (def) matched.push(def);
+  }
+  if (
+    unlockedIds.has('pressing_machine') &&
+    (prompt.category === 'DEFEND_DUEL' ||
+      option.actionKind === 'tackle' ||
+      option.actionKind === 'intercept')
+  ) {
+    const def = PLAYER_TRAITS.find((t) => t.id === 'pressing_machine');
+    if (def) matched.push(def);
+  }
+  if (unlockedIds.has('shot_stopper') && option.actionKind === 'save') {
+    const def = PLAYER_TRAITS.find((t) => t.id === 'shot_stopper');
+    if (def) matched.push(def);
+  }
+  return matched;
+}
+
+export function evaluateDecisionOptionProb(
   save: CareerSave,
   plan: LiveMatchPlan,
   prompt: MatchDecisionPrompt,
-  chosenOptionId: string
-): MatchDecisionOutcome {
+  option: MatchDecisionOption
+): {
+  baseProbPct: number;
+  traitBonusPct: number;
+  finalProbPct: number;
+  triggeredTraits: PlayerTraitDef[];
+} {
   const { player } = save;
-  const option = prompt.options.find((o) => o.id === chosenOptionId) || prompt.options[0];
-  const statScore = player.stats[option.primaryStat] * 0.65 + player.stats[option.secondaryStat] * 0.35;
+  const effectiveProfile = getEffectivePlayerStats(player);
+  const statScore =
+    effectiveProfile.stats[option.primaryStat] * 0.65 +
+    effectiveProfile.stats[option.secondaryStat] * 0.35;
   const fatigueMod = player.fatigue > 75 ? -0.09 : player.fatigue > 55 ? -0.04 : 0.03;
   const moraleMod = (player.morale - 65) * 0.0022;
-  const ovrEdge = (player.ovr - plan.opponent.prestige) * 0.0065;
-  const riskOffset = option.riskLevel === 'safe' ? 0.1 : option.riskLevel === 'risky' ? -0.07 : 0.01;
+  const ovrEdge = (effectiveProfile.effectiveOvr - plan.opponent.prestige) * 0.0065;
+  const riskOffset =
+    option.riskLevel === 'safe' ? 0.1 : option.riskLevel === 'risky' ? -0.07 : 0.01;
 
-  // Tactical style synergy
   let tacticBonus = 0;
   if (plan.teamTactic === 'high_press') {
     if (option.actionKind === 'shoot' || option.actionKind === 'dribble') tacticBonus = 0.04;
@@ -2530,13 +2995,17 @@ export function resolveMatchDecision(
   } else if (plan.teamTactic === 'possession') {
     if (option.actionKind === 'pass') tacticBonus = 0.05;
   } else if (plan.teamTactic === 'counter') {
-    if (prompt.category === 'DEFEND_DUEL' || prompt.category === 'GK_SAVE' || option.actionKind === 'dribble') {
+    if (
+      prompt.category === 'DEFEND_DUEL' ||
+      prompt.category === 'GK_SAVE' ||
+      option.actionKind === 'dribble'
+    ) {
       tacticBonus = 0.05;
     }
   }
 
   const chemistryBonus = (plan.chemistryBonusPct ?? 0) / 100;
-  const successProb = Math.max(
+  const baseProb = Math.max(
     0.24,
     Math.min(
       0.9,
@@ -2550,7 +3019,36 @@ export function resolveMatchDecision(
         chemistryBonus
     )
   );
-  const success = Math.random() < successProb;
+
+  const triggeredTraits = getMatchingTraitsForOption(save, prompt, option);
+  const traitBonusPct = triggeredTraits.reduce((sum, t) => sum + t.bonusPct, 0);
+  const baseProbPct = Math.round(baseProb * 100);
+  const finalProbPct =
+    traitBonusPct > 0 ? Math.min(95, baseProbPct + traitBonusPct) : baseProbPct;
+
+  return {
+    baseProbPct,
+    traitBonusPct,
+    finalProbPct,
+    triggeredTraits,
+  };
+}
+
+export function resolveMatchDecision(
+  save: CareerSave,
+  plan: LiveMatchPlan,
+  prompt: MatchDecisionPrompt,
+  chosenOptionId: string
+): MatchDecisionOutcome {
+  const { player } = save;
+  const option = prompt.options.find((o) => o.id === chosenOptionId) || prompt.options[0];
+  const probEval = evaluateDecisionOptionProb(save, plan, prompt, option);
+  const success = Math.random() < probEval.finalProbPct / 100;
+  const traitTag =
+    success && probEval.triggeredTraits.length > 0
+      ? ` [สกิล: ${probEval.triggeredTraits.map((t) => t.nameTh).join(', ')}]`
+      : '';
+  const hasSpeedster = probEval.triggeredTraits.some((t) => t.id === 'speedster');
 
   const makeOutcome = (
     outcomeType: MatchDecisionOutcome['outcomeType'],
@@ -2573,11 +3071,11 @@ export function resolveMatchDecision(
     playerAssistDelta,
     ratingDelta,
     headline,
-    detail,
+    detail: `${detail}${traitTag}`,
     event: {
       minute: prompt.minute,
       type: outcomeType,
-      text: detail,
+      text: `${detail}${traitTag}`,
       isPlayerHighlight: true,
     },
   });
@@ -2853,7 +3351,7 @@ export function resolveMatchDecision(
   }
 
   if (success) {
-    if (Math.random() < 0.62) {
+    if (Math.random() < (hasSpeedster ? 0.78 : 0.62)) {
       return makeOutcome(
         'GOAL',
         1,
@@ -2932,16 +3430,94 @@ export function commitInteractiveMatch(
   });
 }
 
+function tickWeeklyStaffAndAssets(
+  player: PlayerProfile,
+  season: number,
+  week: number
+): { nextPlayer: PlayerProfile; logs: CareerLogEntry[] } {
+  const logs: CareerLogEntry[] = [];
+  const nextStaff: PersonalStaffContract[] = [];
+  for (const staff of player.personalStaff || []) {
+    const rem = staff.remainingWeeks - 1;
+    if (rem > 0) {
+      nextStaff.push({ ...staff, remainingWeeks: rem });
+    } else {
+      logs.push({
+        id: `staff_exp_${staff.id}_${Date.now()}`,
+        season,
+        week,
+        type: 'TRAINING',
+        text: `สัญญาทีมงานส่วนตัว "${staff.name}" สิ้นสุดลงแล้ว (สามารถต่อสัญญาได้ที่เมนูไลฟ์สไตล์)`,
+      });
+    }
+  }
+  const repBonus = getWeeklyAssetReputationBonus(player);
+  const nextRep = repBonus > 0 ? clamp((player.reputation ?? 40) + repBonus, 0, 99) : player.reputation;
+  return {
+    nextPlayer: {
+      ...player,
+      personalStaff: nextStaff,
+      reputation: nextRep,
+    },
+    logs,
+  };
+}
+
 function advanceCalendar(save: CareerSave): CareerSave {
+  const { nextPlayer: rawTickedPlayer, logs: weeklyLogs } = tickWeeklyStaffAndAssets(
+    save.player,
+    save.season,
+    save.week
+  );
+  const tickedPlayer: PlayerProfile =
+    rawTickedPlayer.injuryWeeks === 0
+      ? { ...rawTickedPlayer, fatigue: clamp(rawTickedPlayer.fatigue - 2, 0, 100) }
+      : rawTickedPlayer;
+  const totalWeeks = Math.max(
+    getLeagueTotalMatches(save.contract.leagueId),
+    save.totalWeeksInSeason || 30
+  );
   const nextWeek = save.week + 1;
   if (nextWeek > save.totalWeeksInSeason) {
     const standings = save.standingsByLeague[save.contract.leagueId] || [];
     const championId = standings[0]?.clubId;
-    const wonTitle = championId === save.contract.clubId;
-    const nextAge = save.player.age + 1;
+    const resolvedClubId = resolveClubId(save.contract.clubId);
+    const rankIdx = standings.findIndex((row) => resolveClubId(row.clubId) === resolvedClubId);
+    const leagueRank = rankIdx >= 0 ? rankIdx + 1 : 1;
+    const wonTitle = championId ? resolveClubId(championId) === resolvedClubId : false;
+    const nextAge = tickedPlayer.age + 1;
     const nextYearsLeft = Math.max(0, save.contract.yearsLeft - 1);
+    const nextSeasonTotalWeeks = getLeagueTotalMatches(save.contract.leagueId);
 
-    const logs = [...save.careerLogs];
+    const seasonRatings = tickedPlayer.seasonRatings ?? [];
+    const seasonAvgRating =
+      seasonRatings.length > 0
+        ? Number((seasonRatings.reduce((a, b) => a + b, 0) / seasonRatings.length).toFixed(2))
+        : 0;
+
+    const seasonRecord: SeasonSummaryRecord = {
+      season: save.season,
+      clubId: resolvedClubId,
+      leagueId: save.contract.leagueId,
+      apps: tickedPlayer.seasonApps,
+      goals: tickedPlayer.seasonGoals,
+      assists: tickedPlayer.seasonAssists,
+      motm: tickedPlayer.seasonMotm ?? 0,
+      avgRating: seasonAvgRating,
+      leagueRank,
+      wonTitle,
+    };
+
+    const logs = [...weeklyLogs, ...save.careerLogs];
+    if (nextYearsLeft === 0) {
+      logs.unshift({
+        id: `contract_ext_${save.season}_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'TRANSFER',
+        text: `สัญญาเดิมครบกำหนด สโมสร ${getClubById(save.contract.clubId).name} ใช้ออปชันขยายสัญญาต่ออัตโนมัติอีก 1 ปี`,
+      });
+    }
     if (wonTitle) {
       logs.unshift({
         id: `trophy_${save.season}_${Date.now()}`,
@@ -2952,19 +3528,61 @@ function advanceCalendar(save: CareerSave): CareerSave {
       });
     }
 
+    // Finalize any remaining European Cup rounds for the finished season & determine next season qualifiers
+    const finishedEuro = finalizeEuropeanSeasonAtYearEnd(
+      save.europeanCompetitions,
+      save.season,
+      save.standingsByLeague,
+      totalWeeks
+    );
+    const nextSeasonEuro = createEuropeanSeasonState(
+      save.season + 1,
+      save.standingsByLeague,
+      nextSeasonTotalWeeks,
+      {
+        prevChampionsWinnerId: finishedEuro.championsCup.championClubId,
+        prevEuropaWinnerId: finishedEuro.europaCup.championClubId,
+      }
+    );
+
+    const inNextChampions = tournamentContainsClub(nextSeasonEuro.championsCup, resolvedClubId);
+    const inNextEuropa = tournamentContainsClub(nextSeasonEuro.europaCup, resolvedClubId);
+    let euroQualNote: string | null = null;
+    if (inNextChampions) {
+      euroQualNote = `${getClubById(resolvedClubId).name} คว้าตั๋วลุยศึก European Champions Cup ฤดูกาลที่ ${save.season + 1}!`;
+      logs.unshift({
+        id: `euro_q_${save.season + 1}_${Date.now()}`,
+        season: save.season + 1,
+        week: 1,
+        type: 'EURO',
+        text: euroQualNote,
+      });
+    } else if (inNextEuropa) {
+      euroQualNote = `${getClubById(resolvedClubId).name} ได้สิทธิ์ลงแข่งขัน European Europa Cup ฤดูกาลที่ ${save.season + 1}!`;
+      logs.unshift({
+        id: `euro_q_${save.season + 1}_${Date.now()}`,
+        season: save.season + 1,
+        week: 1,
+        type: 'EURO',
+        text: euroQualNote,
+      });
+    }
+
     const updatedSave: CareerSave = {
       ...save,
       season: save.season + 1,
       week: 1,
+      totalWeeksInSeason: nextSeasonTotalWeeks,
       transferWindowOpen: true,
       player: {
-        ...save.player,
+        ...tickedPlayer,
         age: nextAge,
         fatigue: 8,
-        careerTrophies: save.player.careerTrophies + (wonTitle ? 1 : 0),
+        careerTrophies: tickedPlayer.careerTrophies + (wonTitle ? 1 : 0),
         seasonApps: 0,
         seasonGoals: 0,
         seasonAssists: 0,
+        seasonMotm: 0,
         seasonRatings: [],
       },
       contract: {
@@ -2974,34 +3592,65 @@ function advanceCalendar(save: CareerSave): CareerSave {
       standingsByLeague: createInitialStandings(),
       careerLogs: logs.slice(0, 60),
       weeklyBondUsed: false,
+      seasonHistory: [seasonRecord, ...(save.seasonHistory ?? [])],
+      europeanCompetitions: nextSeasonEuro,
+      pendingEuropeanMatch: null,
+      europeanQualificationNote: euroQualNote,
     };
     updatedSave.pendingOffers = generateTransferOffers(updatedSave, save.contract.requestReason);
     updatedSave.weeklyEvents = generateWeeklyOffPitchEvents(updatedSave);
-    return updatedSave;
+    const withIntl = evaluateNationalTeamCallup(
+      updatedSave,
+      'season_end',
+      seasonAvgRating
+    );
+    return evaluateTransferMarketActivity(
+      evaluateCareerMilestones(withIntl),
+      { lateSeason: true, endOfSeason: true }
+    );
   }
 
+  const midStart = Math.round(totalWeeks * 0.45);
+  const midEnd = Math.round(totalWeeks * 0.56);
+  const lateStart = Math.round(totalWeeks * 0.8);
   const windowOpen =
-    nextWeek <= 3 ||
-    (nextWeek >= 12 && nextWeek <= 14) ||
+    nextWeek <= 4 ||
+    (nextWeek >= midStart && nextWeek <= midEnd) ||
+    nextWeek >= lateStart ||
     save.contract.transferRequested ||
     save.contract.transferListed;
   let offers = save.pendingOffers;
-  if (windowOpen && offers.length === 0) {
-    offers = generateTransferOffers({ ...save, week: nextWeek, transferWindowOpen: true }, save.contract.requestReason);
+  const allowAutoWindowOffers =
+    save.season > 1 || nextWeek >= midStart || save.contract.transferRequested || save.contract.transferListed;
+  if (windowOpen && offers.length === 0 && allowAutoWindowOffers) {
+    offers = generateTransferOffers(
+      { ...save, player: tickedPlayer, week: nextWeek, transferWindowOpen: true },
+      save.contract.requestReason
+    );
   }
 
   const nextSaveBase: CareerSave = {
     ...save,
+    player: tickedPlayer,
     week: nextWeek,
     transferWindowOpen: windowOpen,
     pendingOffers: offers,
     weeklyBondUsed: false,
+    careerLogs: weeklyLogs.length > 0 ? [...weeklyLogs, ...save.careerLogs].slice(0, 60) : save.careerLogs,
   };
 
-  return {
+  let withEvents: CareerSave = {
     ...nextSaveBase,
     weeklyEvents: generateWeeklyOffPitchEvents(nextSaveBase),
   };
+
+  withEvents = syncEuropeanCompetitionsToWeek(withEvents, nextWeek);
+
+  const breakWeeks = getInternationalBreakWeeks(totalWeeks);
+  if (breakWeeks.includes(nextWeek)) {
+    return evaluateNationalTeamCallup(withEvents, 'break');
+  }
+  return withEvents;
 }
 
 interface OffPitchTemplateContext {
@@ -3481,6 +4130,136 @@ const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
   },
 ];
 
+const VIP_ASSET_OFF_PITCH_TEMPLATES: {
+  requiredTier: LifestyleAssetTier;
+  template: OffPitchTemplate;
+}[] = [
+  {
+    requiredTier: 'condo',
+    template: {
+      key: 'vip_condo_gathering',
+      category: 'LIFESTYLE',
+      title: 'ปาร์ตี้ดูบอล & ดินเนอร์ที่คอนโดหรูส่วนตัว',
+      getTargetTeammate: (ctx) => ctx.captainMate,
+      buildDescription: ({ captainMate }) =>
+        captainMate
+          ? `คุณเปิดคอนโดหรูใจกลางเมืองชวน ${captainMate.name} และเพื่อนร่วมทีมมาชมเกมบิ๊กแมตช์และผ่อนคลายช่วงค่ำ`
+          : 'คุณเปิดคอนโดหรูใจกลางเมืองต้อนรับเพื่อนร่วมทีมมาพักผ่อนและแลกเปลี่ยนมุมมองฟุตบอล',
+      buildOptions: ({ captainMate }) => {
+        const capName = captainMate ? captainMate.name : 'เพื่อนร่วมทีม';
+        return [
+          {
+            id: 'host_vip_dinner',
+            label: `เป็นเจ้าภาพจัดดินเนอร์สุดประทับใจให้ ${capName} และเพื่อนๆ`,
+            effectHint: 'เพื่อน +10 · ความสนิท +12 · ชื่อเสียง +4 · ขวัญ +6',
+            moraleDelta: 6,
+            fatigueDelta: 2,
+            teammateDelta: 10,
+            bondDelta: 12,
+            managerDelta: 2,
+            boardDelta: 1,
+            reputationDelta: 4,
+            resultText: `คืนสุดพิเศษที่คอนโดหรูทำให้ ${capName} และทุกคนในทีมสนิทสนมเป็นน้ำหนึ่งใจเดียวกันมากขึ้น`,
+          },
+          {
+            id: 'quiet_balcony_recovery',
+            label: 'นั่งพักชมวิวเมืองเงียบๆ พร้อมชวนเพื่อนคุยเรื่องแท็กติกเบาๆ',
+            effectHint: 'ล้า -5% · ขวัญ +4 · ชื่อเสียง +2',
+            moraleDelta: 4,
+            fatigueDelta: -5,
+            teammateDelta: 4,
+            bondDelta: 5,
+            managerDelta: 1,
+            boardDelta: 0,
+            reputationDelta: 2,
+            resultText: 'บรรยากาศผ่อนคลายบนคอนโดช่วยรีเฟรชทั้งร่างกายและจิตใจได้อย่างยอดเยี่ยม',
+          },
+        ];
+      },
+    },
+  },
+  {
+    requiredTier: 'sportscar',
+    template: {
+      key: 'vip_sportscar_feature',
+      category: 'MEDIA',
+      title: 'นิตยสารกีฬาขอสัมภาษณ์ไลฟ์สไตล์ & รถสปอร์ตคู่ใจ',
+      buildDescription: () =>
+        'ภาพรถสปอร์ตของคุณหน้าสนามซ้อมกลายเป็นไวรัลในโซเชียล นิตยสารไลฟ์สไตล์ระดับประเทศติดต่อขอถ่ายสกู๊ปพิเศษ',
+      buildOptions: ({ ovr }) => {
+        const fee = Math.round((2800 + Math.max(0, ovr - 65) * 180) / 100) * 100;
+        return [
+          {
+            id: 'accept_lifestyle_shoot',
+            label: `ตอบรับถ่ายแฟชั่นรถสปอร์ต & แบรนด์ (+€${fee.toLocaleString()})`,
+            effectHint: `เงิน +€${fee.toLocaleString()} · ชื่อเสียง +6 · ขวัญ +4 · ล้า +4%`,
+            moraleDelta: 4,
+            fatigueDelta: 4,
+            teammateDelta: 1,
+            managerDelta: 0,
+            boardDelta: 2,
+            reputationDelta: 6,
+            moneyDelta: fee,
+            resultText: `สกู๊ปสุดเท่กับรถสปอร์ตเรียกกระแสแฟนบอลถล่มทลาย พร้อมรับค่าตัว €${fee.toLocaleString()}`,
+          },
+          {
+            id: 'donate_charity_drive',
+            label: 'ใช้รถสปอร์ตพาดาวรุ่งอะคาเดมีไปทำกิจกรรมมอบอุปกรณ์กีฬาเยาวชน',
+            effectHint: 'ชื่อเสียง +7 · เพื่อน +5 · ผจก. +3 · บอร์ด +4',
+            moraleDelta: 5,
+            fatigueDelta: 3,
+            teammateDelta: 5,
+            managerDelta: 3,
+            boardDelta: 4,
+            reputationDelta: 7,
+            resultText: 'สื่อชื่นชมภาพลักษณ์นักฟุตบอลต้นแบบที่ทั้งมีสไตล์และใส่ใจเยาวชน',
+          },
+        ];
+      },
+    },
+  },
+  {
+    requiredTier: 'villa',
+    template: {
+      key: 'vip_villa_gala',
+      category: 'FANS',
+      title: 'งานกาล่า VIP & สปอนเซอร์ระดับพรีเมียม',
+      buildDescription: () =>
+        'ด้วยไลฟ์สไตล์ระดับซูเปอร์สตาร์และที่พักระดับเพนต์เฮาส์ คุณได้รับเชิญร่วมงานกาล่าการกุศลร่วมกับแขกคนสำคัญและแบรนด์ใหญ่',
+      buildOptions: ({ ovr }) => {
+        const dealMoney = Math.round((4500 + Math.max(0, ovr - 68) * 260) / 100) * 100;
+        return [
+          {
+            id: 'sign_vip_ambassador',
+            label: `ขึ้นเวทีพูดสร้างแรงบันดาลใจ & เซ็นพาร์ตเนอร์แบรนด์ (+€${dealMoney.toLocaleString()})`,
+            effectHint: `เงิน +€${dealMoney.toLocaleString()} · ชื่อเสียง +8 · ขวัญ +6`,
+            moraleDelta: 6,
+            fatigueDelta: 4,
+            teammateDelta: 2,
+            managerDelta: 2,
+            boardDelta: 4,
+            reputationDelta: 8,
+            moneyDelta: dealMoney,
+            resultText: `คุณเฉิดฉายบนพรมแดงงานกาล่า ได้รับเงินสนับสนุน €${dealMoney.toLocaleString()} และยกระดับแบรนด์ส่วนตัว`,
+          },
+          {
+            id: 'host_private_recovery_camp',
+            label: 'เปิดโซนฟิตเนสในเพนต์เฮาส์ชวนเพื่อนสนิทมาฟื้นฟูร่างกายสุดสัปดาห์',
+            effectHint: 'ล้า -8% · เพื่อน +8 · ขวัญ +5 · ชื่อเสียง +4',
+            moraleDelta: 5,
+            fatigueDelta: -8,
+            teammateDelta: 8,
+            managerDelta: 3,
+            boardDelta: 2,
+            reputationDelta: 4,
+            resultText: 'ทั้งคุณและเพื่อนร่วมทีมสดชื่นเต็มร้อยพร้อมลุยแมตช์สำคัญ',
+          },
+        ];
+      },
+    },
+  },
+];
+
 const WEEKDAY_LABELS = ['วันจันทร์', 'วันอังคาร', 'วันพุธ', 'วันพฤหัสบดี', 'วันศุกร์'];
 
 export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEvent[] {
@@ -3518,8 +4297,23 @@ export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEv
     rivalMate,
   };
 
+  const ownedTiers = new Set((save.player.ownedAssets || []).map((a) => a.tier));
+  const unlockedVipTemplates = VIP_ASSET_OFF_PITCH_TEMPLATES.filter((v) =>
+    ownedTiers.has(v.requiredTier)
+  ).map((v) => v.template);
+
   const count = Math.random() < 0.65 ? 5 : 4;
-  const picked = [...OFF_PITCH_TEMPLATES].sort(() => Math.random() - 0.5).slice(0, count);
+  let picked: OffPitchTemplate[] = [];
+  if (unlockedVipTemplates.length > 0) {
+    const vipChosen =
+      unlockedVipTemplates[Math.floor(Math.random() * unlockedVipTemplates.length)];
+    const standardRest = [...OFF_PITCH_TEMPLATES]
+      .sort(() => Math.random() - 0.5)
+      .slice(0, count - 1);
+    picked = [vipChosen, ...standardRest].sort(() => Math.random() - 0.5);
+  } else {
+    picked = [...OFF_PITCH_TEMPLATES].sort(() => Math.random() - 0.5).slice(0, count);
+  }
 
   return picked.map((tpl, idx) => {
     const targetMate = tpl.getTargetTeammate?.(ctx);
@@ -3654,7 +4448,7 @@ export function resolveWeeklyOffPitchEvent(
     { kind: 'OFF_PITCH' }
   );
 
-  return { nextSave, outcome };
+  return { nextSave: evaluatePlayerTraits(nextSave), outcome };
 }
 
 export function processTransferRequest(
@@ -3784,10 +4578,13 @@ function buildOfferForClub(save: CareerSave, club: Club, reason?: TransferReason
       ? 'Rotation'
       : 'Prospect';
 
+  const targetLeagueMatches = getLeagueTotalMatches(league.id);
+  const annualWageScale = Math.max(0.75, Math.min(1.0, 26 / targetLeagueMatches));
   const wageBase =
     league.avgWeeklyWage *
     club.wageBudgetTier *
-    (role === 'Key Player' ? 1.25 : role === 'Rotation' ? 0.95 : 0.72);
+    (role === 'Key Player' ? 1.25 : role === 'Rotation' ? 0.95 : 0.72) *
+    annualWageScale;
   const reasonWageBoost = reason === 'ค่าเหนื่อยไม่พอใจ' ? 1.22 : 1.0;
   const wageWeekly = Math.max(900, Math.round((wageBase * reasonWageBoost) / 50) * 50);
   const appearanceBonus = Math.max(150, Math.round((wageWeekly * 0.14) / 50) * 50);
@@ -3826,38 +4623,162 @@ function buildOfferForClub(save: CareerSave, club: Club, reason?: TransferReason
   };
 }
 
-export function generateTransferOffers(save: CareerSave, reason?: TransferReason): TransferOffer[] {
+export function evaluateClubTransferEligibility(
+  save: CareerSave,
+  club: Club,
+  targetLeague: League,
+  reason?: TransferReason
+): { eligible: boolean; blockReason?: string } {
   const { player, contract } = save;
   const currentClub = getClubById(contract.clubId);
   const currentLeague = getLeagueById(contract.leagueId);
+  if (club.id === currentClub.id) {
+    return { eligible: false, blockReason: 'สโมสรปัจจุบัน' };
+  }
+
+  const wp = evaluateWorkPermit(
+    player.nationalityCode,
+    player.ovr,
+    contract.leagueId,
+    targetLeague,
+    club.foreignSlotsUsed
+  );
+  if (!wp.eligible) {
+    return { eligible: false, blockReason: wp.statusLabel };
+  }
+
+  const ovr = player.ovr;
+  const rep = player.reputation ?? 40;
+  const intlCaps = player.intlCareer?.totalCaps ?? 0;
+  const hasIntlCap = intlCaps > 0;
+  const isMajorDestinationLeague =
+    targetLeague.id === 'sau_t1' ||
+    targetLeague.id === 'usa_t1' ||
+    targetLeague.id === 'mex_t1' ||
+    targetLeague.id === 'bra_t1' ||
+    targetLeague.id === 'arg_t1' ||
+    targetLeague.id === 'ned_t1' ||
+    targetLeague.prestige >= 74;
+
+  // 1. Top European & Global Super Leagues (EPL, La Liga, Bundesliga, Serie A, Ligue 1 or prestige >= 82 clubs)
+  if (targetLeague.prestige >= 85 || club.prestige >= 82) {
+    if (currentLeague.tier === 2 && (ovr < 75 || rep < 58)) {
+      return {
+        eligible: false,
+        blockReason: 'ต้องมี OVR 75+ และชื่อเสียง 58+ เพื่อข้ามจากลีกรองสู่ทีมใหญ่ระดับทวีป/โลก',
+      };
+    }
+    const meetsTopGate = ovr >= 75 || (ovr >= 73 && hasIntlCap && rep >= 60);
+    if (!meetsTopGate) {
+      return {
+        eligible: false,
+        blockReason: 'ลีก/สโมสรระดับโลกสนใจเฉพาะนักเตะ OVR 75+ (หรือ 73+ ที่ติดทีมชาติแล้ว)',
+      };
+    }
+  }
+
+  // 2. Major Global / High-Budget Destination Leagues (Saudi Pro League, MLS, Liga MX, Brazil, Argentina, Eredivisie)
+  if (isMajorDestinationLeague) {
+    const meetsMajorGate = ovr >= 73 || (ovr >= 71 && hasIntlCap && rep >= 55);
+    if (!meetsMajorGate) {
+      return {
+        eligible: false,
+        blockReason: 'ต้องมี OVR 73+ หรือติดทีมชาติแล้ว (71+ & ชื่อเสียง 55+) จึงจะได้รับความสนใจ',
+      };
+    }
+  }
+
+  // 3. Strong Continental Stepping-Stone Leagues (J1, K1, Championship, LaLiga 2, etc.)
+  if (targetLeague.prestige >= 69 && targetLeague.prestige < 74) {
+    const isSameCountry = currentLeague.countryCode === targetLeague.countryCode;
+    const minOvr = isSameCountry ? 64 : targetLeague.continent === currentLeague.continent ? 68 : 70;
+    const adjustedMin = hasIntlCap || rep >= 55 ? minOvr - 2 : minOvr;
+    if (ovr < adjustedMin) {
+      return {
+        eligible: false,
+        blockReason: `ต้องการ OVR ${adjustedMin}+ หรือผลงานทีมชาติเพื่อย้ายข้ามสู่ลีกนี้`,
+      };
+    }
+  }
+
+  // 4. Reputation & Prestige ladder cap so early OVR 65-70 stays grounded in Thai League 1 / regional clubs
   const avgRating =
     player.seasonRatings.length > 0
       ? player.seasonRatings.reduce((a, b) => a + b, 0) / player.seasonRatings.length
       : 6.9;
-  const formBonus = (avgRating - 6.8) * 5;
-  const effectiveRating = player.ovr + formBonus;
+  const formBonus = clamp((avgRating - 6.8) * 2.4, -3, 3.5);
+  const repBonus = clamp((rep - 50) * 0.12, -2, 3.5);
+  const intlBoost = hasIntlCap ? 2.5 : 0;
+  const effectiveRating = ovr + formBonus + repBonus + intlBoost;
+  const diff = club.prestige - effectiveRating;
 
-  // Career ladder: reward Tier 2 performers with Tier 1 stepping-stone leagues, and Tier 1 stars with top global leagues
-  const candidates = CLUBS.filter((c) => {
-    if (c.id === currentClub.id) return false;
-    const targetLeague = getLeagueById(c.leagueId);
-    const diff = c.prestige - effectiveRating;
+  // Before OVR 73 & without national cap, cap club prestige tightly to realistic stepping stones (<= 73)
+  if (ovr < 73 && !hasIntlCap && club.prestige > 73) {
+    return {
+      eligible: false,
+      blockReason: 'ต้องมี OVR 73+ หรือผ่านการติดทีมชาติก่อน ทีมระดับสูงจึงจะยื่นข้อเสนอ',
+    };
+  }
 
-    // Prevent instant unrealistic jump from Tier 2 (<56) directly to Elite 90+ clubs unless OVR is high
-    if (currentLeague.tier === 2 && targetLeague.prestige >= 88 && player.ovr < 75) {
-      return false;
+  if (reason === 'อยากลุ้นแชมป์ระดับสูง') {
+    if (diff < -3 || diff > (ovr >= 73 || hasIntlCap ? 10 : 7)) {
+      return { eligible: false, blockReason: 'ระดับทีมยังไม่สอดคล้องกับค่าพลังและชื่อเสียงปัจจุบัน' };
     }
+  } else if (reason === 'อยากย้ายไปท้าทายลีกใหม่') {
+    if (cSameLeague(club, currentLeague) || diff < -9 || diff > (ovr >= 73 || hasIntlCap ? 10 : 7)) {
+      return { eligible: false, blockReason: 'ระดับทีมยังไม่สอดคล้องกับค่าพลังและชื่อเสียงปัจจุบัน' };
+    }
+  } else if (reason === 'ต้องการลงเล่นมากขึ้น') {
+    if (diff < -12 || diff > 3) {
+      return { eligible: false, blockReason: 'ระดับทีมยังไม่สอดคล้องกับโอกาสลงตัวจริง' };
+    }
+  } else {
+    const maxStepUp = ovr >= 73 || hasIntlCap ? 9.5 : 6.5;
+    if (diff < -10 || diff > maxStepUp) {
+      return { eligible: false, blockReason: 'ระดับสโมสรต่างจากค่าพลังและชื่อเสียงปัจจุบันมากเกินไป' };
+    }
+  }
 
-    if (reason === 'อยากลุ้นแชมป์ระดับสูง') return diff >= -2 && diff <= 14;
-    if (reason === 'อยากย้ายไปท้าทายลีกใหม่') return c.leagueId !== currentLeague.id && diff >= -8 && diff <= 12;
-    if (reason === 'ต้องการลงเล่นมากขึ้น') return diff >= -12 && diff <= 4;
-    return diff >= -9 && diff <= 11;
+  return { eligible: true };
+}
+
+function cSameLeague(club: Club, currentLeague: League): boolean {
+  return club.leagueId === currentLeague.id;
+}
+
+export function generateTransferOffers(save: CareerSave, reason?: TransferReason): TransferOffer[] {
+  const { player, contract } = save;
+  const currentClub = getClubById(contract.clubId);
+  const currentLeague = getLeagueById(contract.leagueId);
+  const hasIntlCap = (player.intlCareer?.totalCaps ?? 0) > 0;
+
+  const candidates = CLUBS.filter((c) => {
+    const targetLeague = getLeagueById(c.leagueId);
+    return evaluateClubTransferEligibility(save, c, targetLeague, reason).eligible;
+  });
+
+  // Sort to prioritize realistic progression (domestic Tier 1 step-up, same continent when OVR < 73)
+  const prioritized = [...candidates].sort((a, b) => {
+    const la = getLeagueById(a.leagueId);
+    const lb = getLeagueById(b.leagueId);
+    const score = (c: Club, lg: League) => {
+      let s = Math.random() * 6;
+      if (player.ovr < 73 && !hasIntlCap) {
+        if (lg.countryCode === currentLeague.countryCode && lg.tier === 1) s += 16;
+        else if (lg.continent === currentLeague.continent) s += 9;
+      } else {
+        if (c.prestige >= currentClub.prestige) s += 5;
+        if (lg.continent === currentLeague.continent) s += 2;
+      }
+      if (c.prestige > currentClub.prestige && c.prestige <= player.ovr + 6) s += 4;
+      return s;
+    };
+    return score(b, lb) - score(a, la);
   });
 
   const picked: Club[] = [];
   const pickedIds = new Set<string>();
-  const shuffled = [...candidates].sort(() => Math.random() - 0.5);
-  for (const club of shuffled) {
+  for (const club of prioritized) {
     if (picked.length >= 4) break;
     if (pickedIds.has(club.id)) continue;
     if (!picked.some((p) => p.leagueId === club.leagueId) || picked.length >= 2) {
@@ -3866,13 +4787,35 @@ export function generateTransferOffers(save: CareerSave, reason?: TransferReason
     }
   }
 
+  // Safe closest-level fallback (never grab EPL giants from top of CLUBS)
   if (picked.length === 0) {
-    const fallback = CLUBS.filter((c) => c.id !== currentClub.id && !pickedIds.has(c.id)).slice(0, 3);
-    for (const club of fallback) {
-      if (!pickedIds.has(club.id)) {
-        pickedIds.add(club.id);
-        picked.push(club);
-      }
+    const safeFallback = CLUBS.filter((c) => {
+      if (c.id === currentClub.id || pickedIds.has(c.id)) return false;
+      const lg = getLeagueById(c.leagueId);
+      const wp = evaluateWorkPermit(
+        player.nationalityCode,
+        player.ovr,
+        contract.leagueId,
+        lg,
+        c.foreignSlotsUsed
+      );
+      if (!wp.eligible) return false;
+      if (player.ovr < 73 && !hasIntlCap && lg.prestige >= 74) return false;
+      return c.prestige <= player.ovr + 7;
+    }).sort((a, b) => {
+      const la = getLeagueById(a.leagueId);
+      const lb = getLeagueById(b.leagueId);
+      const contA = la.continent === currentLeague.continent ? -6 : 0;
+      const contB = lb.continent === currentLeague.continent ? -6 : 0;
+      return (
+        Math.abs(a.prestige - player.ovr) +
+        contA -
+        (Math.abs(b.prestige - player.ovr) + contB)
+      );
+    });
+    for (const club of safeFallback.slice(0, 2)) {
+      pickedIds.add(club.id);
+      picked.push(club);
     }
   }
 
@@ -3996,9 +4939,15 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     text: `เซ็นสัญญาย้ายร่วมทีม ${club.name} (${league.name}) สัญญา ${offer.contractYears} ปี · ค่าเหนื่อย €${offer.wageWeekly.toLocaleString()}/สัปดาห์`,
   };
 
+  const prevClubsPlayed = save.player.careerClubsPlayed ?? [resolveClubId(save.contract.clubId)];
+  const nextClubsPlayed = prevClubsPlayed.includes(club.id)
+    ? prevClubsPlayed
+    : [...prevClubsPlayed, club.id];
+
   const nextPlayer: PlayerProfile = {
     ...save.player,
     morale: clamp(save.player.morale + 14, 0, 100),
+    careerClubsPlayed: nextClubsPlayed,
     avatar: {
       ...save.player.avatar,
       kitPrimary: club.primaryColor,
@@ -4008,9 +4957,34 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
   };
   const newStartingChance = calculateStartingChance(save.player.ovr, club.prestige, offer.role, 80);
   const newSquad = generateClubSquad(club.id, nextPlayer, newStartingChance);
+  const newTotalWeeksInSeason = getLeagueTotalMatches(league.id);
+  const nextWeekClamped = Math.min(save.week, newTotalWeeksInSeason);
+
+  const euroNote =
+    save.europeanCompetitions && tournamentContainsClub(save.europeanCompetitions.championsCup, club.id)
+      ? `${club.name} กำลังแข่งขัน European Champions Cup ในฤดูกาลนี้`
+      : save.europeanCompetitions && tournamentContainsClub(save.europeanCompetitions.europaCup, club.id)
+      ? `${club.name} กำลังแข่งขัน European Europa Cup ในฤดูกาลนี้`
+      : null;
+
+  const transferLogs = euroNote
+    ? [
+        {
+          id: `tr_euro_${Date.now()}`,
+          season: save.season,
+          week: nextWeekClamped,
+          type: 'EURO' as const,
+          text: euroNote,
+        },
+        newLog,
+        ...save.careerLogs,
+      ].slice(0, 60)
+    : [newLog, ...save.careerLogs].slice(0, 60);
 
   const transferredSave: CareerSave = {
     ...save,
+    week: nextWeekClamped,
+    totalWeeksInSeason: newTotalWeeksInSeason,
     player: nextPlayer,
     contract: {
       clubId: club.id,
@@ -4027,19 +5001,1050 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
       boardRelation: 80,
     },
     pendingOffers: [],
+    transferRumors: [],
+    pendingInterview: null,
+    pendingEuropeanMatch: null,
+    europeanQualificationNote: euroNote,
     bankBalance: save.bankBalance + offer.signingBonus,
-    careerLogs: [newLog, ...save.careerLogs].slice(0, 60),
+    careerLogs: transferLogs,
     clubSquad: newSquad,
     weeklyBondUsed: false,
   };
 
-  return {
+  let readySave: CareerSave = {
     ...transferredSave,
     weeklyEvents: generateWeeklyOffPitchEvents(transferredSave),
+  };
+
+  readySave = syncEuropeanCompetitionsToWeek(readySave, nextWeekClamped);
+
+  return evaluateCareerMilestones(readySave);
+}
+
+const RUMOR_SOURCES = [
+  'Sky Transfer Desk',
+  'EuroScout Insider',
+  'Global Pitch Wire',
+  'Mercato Daily',
+  'Football Pulse HQ',
+];
+
+function pickTargetClubsForMarket(save: CareerSave, excludeClubIds: Set<string>): Club[] {
+  const { player, contract } = save;
+  const currentClub = getClubById(contract.clubId);
+  const currentLeague = getLeagueById(contract.leagueId);
+  const hasIntlCap = (player.intlCareer?.totalCaps ?? 0) > 0;
+
+  const eligiblePool = CLUBS.filter((c) => {
+    if (c.id === currentClub.id || excludeClubIds.has(c.id)) return false;
+    const targetLeague = getLeagueById(c.leagueId);
+    return evaluateClubTransferEligibility(save, c, targetLeague).eligible;
+  });
+
+  if (eligiblePool.length > 0) {
+    return [...eligiblePool].sort((a, b) => {
+      const la = getLeagueById(a.leagueId);
+      const lb = getLeagueById(b.leagueId);
+      const rankClub = (c: Club, lg: League) => {
+        let r = Math.random() * 4;
+        if (player.ovr < 73 && !hasIntlCap) {
+          if (lg.countryCode === currentLeague.countryCode && lg.tier === 1) r += 12;
+          else if (lg.continent === currentLeague.continent) r += 6;
+        } else {
+          if (c.prestige >= currentClub.prestige) r += 5;
+        }
+        return r;
+      };
+      return rankClub(b, lb) - rankClub(a, la);
+    });
+  }
+
+  return [];
+}
+
+function createRumorForClub(
+  save: CareerSave,
+  club: Club,
+  trigger: TransferRumorTrigger,
+  interestLevel: TransferInterestLevel,
+  idx = 0
+): TransferRumor {
+  const { player } = save;
+  const league = getLeagueById(club.leagueId);
+  const role: SquadRole =
+    player.ovr >= club.prestige + 4
+      ? 'Key Player'
+      : player.ovr >= club.prestige - 4
+      ? 'Rotation'
+      : 'Prospect';
+  const wageBase =
+    league.avgWeeklyWage *
+    club.wageBudgetTier *
+    (role === 'Key Player' ? 1.25 : role === 'Rotation' ? 0.95 : 0.72);
+  const estimatedWageWeekly = Math.max(950, Math.round(wageBase / 50) * 50);
+
+  const avgRating =
+    player.seasonRatings.length > 0
+      ? (player.seasonRatings.reduce((a, b) => a + b, 0) / player.seasonRatings.length).toFixed(1)
+      : '7.2';
+
+  let headline = `${club.name} ส่งแมวมองติดตามฟอร์ม ${player.name}`;
+  let reasonText = `สโมสรจาก ${league.name} ประเมินศักยภาพของคุณเข้ากับแผนการเล่น`;
+
+  if (trigger === 'ovr_up') {
+    headline = `พัฒนาการพุ่งทะยาน! ${club.name} ล็อกเป้า ${player.name} (OVR ${player.ovr})`;
+    reasonText = `ค่าพลัง OVR เพิ่มขึ้นแตะ ${player.ovr} ทำให้แมวมองของ ${club.name} เสนอชื่อให้บอร์ดพิจารณา`;
+  } else if (trigger === 'form') {
+    headline = `ฟอร์มร้อนแรงเข้าตา! ${club.name} สนใจคว้าตัว ${player.name}`;
+    reasonText = `ผลงานโดดเด่นช่วงหลัง (เรตติ้งเฉลี่ย ${avgRating}) ดึงดูดความสนใจจาก ${league.name}`;
+  } else if (trigger === 'late_season') {
+    headline = `โค้งสุดท้ายฤดูกาล! ${club.name} เตรียมยื่นทาบทาม ${player.name}`;
+    reasonText = `เข้าสู่ช่วงท้ายฤดูกาล ${club.name} กำลังเร่งปิดดีลเสริมทัพรับซีซั่นใหม่`;
+  }
+
+  return {
+    id: `rumor_${club.id}_${Date.now()}_${idx}`,
+    clubId: club.id,
+    leagueId: league.id,
+    season: save.season,
+    week: save.week,
+    headline,
+    reasonText,
+    sourceName: RUMOR_SOURCES[(save.week + idx + club.prestige) % RUMOR_SOURCES.length],
+    trigger,
+    interestLevel,
+    estimatedWageWeekly,
+    estimatedRole: role,
+    convertedToOffer: false,
+  };
+}
+
+export function evaluateTransferMarketActivity(
+  save: CareerSave,
+  context: {
+    ovrIncreased?: boolean;
+    strongForm?: boolean;
+    matchRating?: number;
+    motm?: boolean;
+    lateSeason?: boolean;
+    endOfSeason?: boolean;
+  } = {}
+): CareerSave {
+  const { player, contract } = save;
+  const currentClubId = resolveClubId(contract.clubId);
+  const currentClub = getClubById(currentClubId);
+  const seasonAvg =
+    player.seasonRatings.length >= 3
+      ? player.seasonRatings.reduce((a, b) => a + b, 0) / player.seasonRatings.length
+      : 0;
+
+  const isOvrUp = Boolean(context.ovrIncreased);
+  const isStrongForm =
+    Boolean(context.strongForm) ||
+    Boolean(context.motm) ||
+    (context.matchRating ?? 0) >= 7.6 ||
+    seasonAvg >= 7.35;
+  const isLateSeason =
+    Boolean(context.lateSeason) || save.week >= Math.round(save.totalWeeksInSeason * 0.72);
+
+  if (!isOvrUp && !isStrongForm && !isLateSeason) {
+    return save;
+  }
+
+  const existingOffers = (save.pendingOffers || []).filter(
+    (o) => resolveClubId(o.clubId) !== currentClubId
+  );
+  const existingRumors = (save.transferRumors || []).filter(
+    (r) => resolveClubId(r.clubId) !== currentClubId
+  );
+
+  const usedClubIds = new Set<string>([
+    currentClubId,
+    ...existingOffers.map((o) => resolveClubId(o.clubId)),
+    ...existingRumors.map((r) => resolveClubId(r.clubId)),
+  ]);
+
+  let nextOffers = [...existingOffers];
+  let nextRumors = [...existingRumors];
+  let nextLogs = [...save.careerLogs];
+  let openWindow = save.transferWindowOpen;
+
+  const trigger: TransferRumorTrigger = isOvrUp
+    ? 'ovr_up'
+    : isStrongForm
+    ? 'form'
+    : 'late_season';
+
+  // Escalate an existing rumor into a concrete offer when form/OVR/late season aligns
+  const unlinkedRumor = nextRumors.find(
+    (r) => !r.convertedToOffer && !nextOffers.some((o) => resolveClubId(o.clubId) === resolveClubId(r.clubId))
+  );
+  const shouldSpawnOffer =
+    isOvrUp ||
+    Boolean(context.endOfSeason) ||
+    (isLateSeason && Math.random() < 0.55) ||
+    (isStrongForm && ((context.matchRating ?? 0) >= 8.1 || Boolean(context.motm) || Math.random() < 0.42));
+
+  if (shouldSpawnOffer && nextOffers.length < 4) {
+    if (unlinkedRumor) {
+      const club = getClubById(unlinkedRumor.clubId);
+      const offer = buildOfferForClub(save, club, contract.requestReason, nextOffers.length + 1);
+      nextOffers = [offer, ...nextOffers];
+      nextRumors = nextRumors.map((r) =>
+        r.id === unlinkedRumor.id
+          ? { ...r, convertedToOffer: true, interestLevel: 'imminent_bid' }
+          : r
+      );
+      openWindow = true;
+      nextLogs.unshift({
+        id: `offer_esc_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'TRANSFER',
+        text: `${club.name} ยื่นข้อเสนออย่างเป็นทางการ! ค่าเหนื่อย €${offer.wageWeekly.toLocaleString()}/สัปดาห์ (${offer.role})`,
+      });
+    } else {
+      const candidates = pickTargetClubsForMarket(save, usedClubIds);
+      const chosen = candidates[0];
+      if (chosen) {
+        usedClubIds.add(chosen.id);
+        const offer = buildOfferForClub(save, chosen, contract.requestReason, nextOffers.length + 1);
+        nextOffers = [offer, ...nextOffers];
+        openWindow = true;
+        const rumor = createRumorForClub(save, chosen, trigger, 'imminent_bid', 0);
+        rumor.convertedToOffer = true;
+        nextRumors = [rumor, ...nextRumors].slice(0, 4);
+        nextLogs.unshift({
+          id: `offer_new_${Date.now()}`,
+          season: save.season,
+          week: save.week,
+          type: 'TRANSFER',
+          text: `ข้อเสนอใหม่เข้า! ${chosen.name} ยื่นสัญญา €${offer.wageWeekly.toLocaleString()}/สัปดาห์ (${offer.role})`,
+        });
+      }
+    }
+  }
+
+  // Generate fresh transfer rumor when triggered (or OVR > club prestige)
+  const rumorChance = isOvrUp ? 0.95 : isLateSeason ? 0.72 : isStrongForm ? 0.6 : 0;
+  const ovrOutgrewClub = player.ovr >= currentClub.prestige + 4;
+  if ((Math.random() < rumorChance || ovrOutgrewClub) && nextRumors.length < 4) {
+    const candidates = pickTargetClubsForMarket(save, usedClubIds);
+    const chosen = candidates[0];
+    if (chosen) {
+      usedClubIds.add(chosen.id);
+      const interestLevel: TransferInterestLevel =
+        isOvrUp || isLateSeason ? 'strong_interest' : 'monitoring';
+      const newRumor = createRumorForClub(save, chosen, trigger, interestLevel, nextRumors.length);
+      nextRumors = [newRumor, ...nextRumors].slice(0, 4);
+      nextLogs.unshift({
+        id: `rumor_log_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'TRANSFER',
+        text: `ข่าวลือย้ายทีม: ${newRumor.headline}`,
+      });
+    }
+  }
+
+  return {
+    ...save,
+    transferWindowOpen: openWindow,
+    pendingOffers: nextOffers.slice(0, 4),
+    transferRumors: nextRumors.slice(0, 4),
+    careerLogs: nextLogs.slice(0, 60),
+  };
+}
+
+export function convertRumorToOffer(
+  save: CareerSave,
+  rumorId: string
+): { nextSave: CareerSave; offer: TransferOffer | null } {
+  const rumor = (save.transferRumors || []).find((r) => r.id === rumorId);
+  if (!rumor) return { nextSave: save, offer: null };
+  const club = getClubById(rumor.clubId);
+  const existing = save.pendingOffers.find((o) => resolveClubId(o.clubId) === club.id);
+  if (existing) {
+    return {
+      nextSave: {
+        ...save,
+        transferWindowOpen: true,
+        transferRumors: (save.transferRumors || []).map((r) =>
+          r.id === rumorId ? { ...r, convertedToOffer: true, interestLevel: 'imminent_bid' } : r
+        ),
+      },
+      offer: existing,
+    };
+  }
+
+  const offer = buildOfferForClub(save, club, save.contract.requestReason, 77);
+  const nextSave: CareerSave = {
+    ...save,
+    transferWindowOpen: true,
+    pendingOffers: [offer, ...save.pendingOffers].slice(0, 5),
+    transferRumors: (save.transferRumors || []).map((r) =>
+      r.id === rumorId ? { ...r, convertedToOffer: true, interestLevel: 'imminent_bid' } : r
+    ),
+    careerLogs: [
+      {
+        id: `rumor_offer_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'TRANSFER' as const,
+        text: `ติดต่อเอเยนต์เจรจากับ ${club.name} สำเร็จ — ได้รับข้อเสนอ €${offer.wageWeekly.toLocaleString()}/สัปดาห์`,
+      },
+      ...save.careerLogs,
+    ].slice(0, 60),
+  };
+  return { nextSave, offer };
+}
+
+export function dismissTransferRumor(save: CareerSave, rumorId: string): CareerSave {
+  return {
+    ...save,
+    transferRumors: (save.transferRumors || []).filter((r) => r.id !== rumorId),
+  };
+}
+
+export const CAREER_MILESTONES: CareerMilestoneDef[] = [
+  {
+    id: 'first_app',
+    category: 'consistency',
+    title: 'ก้าวแรกสู่อาชีพ',
+    description: 'ลงสนามในเกมลีกอย่างเป็นทางการนัดแรก',
+    badgeTone: 'sky',
+    targetValue: 1,
+    unitLabel: 'นัด',
+  },
+  {
+    id: 'first_goal',
+    category: 'scoring',
+    title: 'ประตูแรกในลีก',
+    description: 'ประเดิมทำประตูแรกในเส้นทางค้าแข้งอาชีพ',
+    badgeTone: 'emerald',
+    targetValue: 1,
+    unitLabel: 'ประตู',
+  },
+  {
+    id: 'first_assist',
+    category: 'scoring',
+    title: 'จ่ายปลดล็อก',
+    description: 'ทำแอสซิสต์ให้เพื่อนร่วมทีมยิงประตูครั้งแรก',
+    badgeTone: 'sky',
+    targetValue: 1,
+    unitLabel: 'แอสซิสต์',
+  },
+  {
+    id: 'first_motm',
+    category: 'consistency',
+    title: 'ดาวเด่นประจำสนาม',
+    description: 'คว้ารางวัล Man of the Match ครั้งแรก',
+    badgeTone: 'gold',
+    targetValue: 1,
+    unitLabel: 'MOTM',
+  },
+  {
+    id: 'goals_10',
+    category: 'scoring',
+    title: 'ดาวยิงสองหลัก',
+    description: 'ยิงประตูสะสมในอาชีพครบ 10 ประตู',
+    badgeTone: 'emerald',
+    targetValue: 10,
+    unitLabel: 'ประตู',
+  },
+  {
+    id: 'goals_25',
+    category: 'scoring',
+    title: 'เพชฌฆาตประจำลีก',
+    description: 'ยิงประตูสะสมในอาชีพครบ 25 ประตู',
+    badgeTone: 'amber',
+    targetValue: 25,
+    unitLabel: 'ประตู',
+  },
+  {
+    id: 'goals_50',
+    category: 'scoring',
+    title: 'ตำนานจอมถล่มประตู',
+    description: 'ยิงประตูสะสมในอาชีพครบ 50 ประตู',
+    badgeTone: 'gold',
+    targetValue: 50,
+    unitLabel: 'ประตู',
+  },
+  {
+    id: 'assists_15',
+    category: 'scoring',
+    title: 'จอมทัพนักปั้นเกม',
+    description: 'ทำแอสซิสต์สะสมในอาชีพครบ 15 ครั้ง',
+    badgeTone: 'sky',
+    targetValue: 15,
+    unitLabel: 'แอสซิสต์',
+  },
+  {
+    id: 'hat_trick',
+    category: 'scoring',
+    title: 'แฮตทริกฮีโร่',
+    description: 'ยิงอย่างน้อย 3 ประตูในแมตช์เดียว',
+    badgeTone: 'rose',
+    targetValue: 1,
+    unitLabel: 'ครั้ง',
+  },
+  {
+    id: 'apps_25',
+    category: 'consistency',
+    title: 'กำลังหลักของทีม',
+    description: 'ลงสนามในอาชีพครบ 25 นัด',
+    badgeTone: 'emerald',
+    targetValue: 25,
+    unitLabel: 'นัด',
+  },
+  {
+    id: 'apps_50',
+    category: 'consistency',
+    title: 'แข้งจอมเก๋า 50 นัด',
+    description: 'ลงสนามในอาชีพครบ 50 นัด',
+    badgeTone: 'amber',
+    targetValue: 50,
+    unitLabel: 'นัด',
+  },
+  {
+    id: 'motm_5',
+    category: 'consistency',
+    title: 'ขาประจำ MOTM',
+    description: 'คว้ารางวัล Man of the Match สะสมครบ 5 ครั้ง',
+    badgeTone: 'gold',
+    targetValue: 5,
+    unitLabel: 'MOTM',
+  },
+  {
+    id: 'avg_rating_75',
+    category: 'consistency',
+    title: 'เรตติ้งเฉลี่ยยอดเยี่ยม',
+    description: 'รักษาเรตติ้งเฉลี่ยตลอดอาชีพตั้งแต่ 7.50 ขึ้นไป (ลงเล่นอย่างน้อย 5 นัด)',
+    badgeTone: 'gold',
+    targetValue: 7.5,
+    unitLabel: 'เรตติ้ง',
+  },
+  {
+    id: 'perfect_nine',
+    category: 'consistency',
+    title: 'ฟอร์มระดับมาสเตอร์',
+    description: 'ทำเรตติ้งในแมตช์เดียวตั้งแต่ 9.0 ขึ้นไป',
+    badgeTone: 'rose',
+    targetValue: 9.0,
+    unitLabel: 'เรตติ้ง',
+  },
+  {
+    id: 'ovr_80',
+    category: 'development',
+    title: 'สตาร์ระดับ 80+',
+    description: 'พัฒนาค่าพลังรวม OVR จนถึงระดับ 80 ขึ้นไป',
+    badgeTone: 'emerald',
+    targetValue: 80,
+    unitLabel: 'OVR',
+  },
+  {
+    id: 'big_match_hero',
+    category: 'honors',
+    title: 'ราชันเกมใหญ่',
+    description: 'ทำภารกิจแมตช์สำคัญระดับบิ๊กแมตช์สำเร็จ',
+    badgeTone: 'amber',
+    targetValue: 1,
+    unitLabel: 'แมตช์',
+  },
+  {
+    id: 'globetrotter',
+    category: 'honors',
+    title: 'ก้าวใหม่ต่างสังกัด',
+    description: 'ย้ายทีมและลงเล่นให้สโมสรต่างกันอย่างน้อย 2 แห่ง',
+    badgeTone: 'sky',
+    targetValue: 2,
+    unitLabel: 'สโมสร',
+  },
+  {
+    id: 'first_trophy',
+    category: 'honors',
+    title: 'แชมเปียนส์สมัยแรก',
+    description: 'คว้าแชมป์ลีกสูงสุดร่วมกับสโมสร',
+    badgeTone: 'gold',
+    targetValue: 1,
+    unitLabel: 'แชมป์',
+  },
+  {
+    id: 'intl_debut',
+    category: 'honors',
+    title: 'ติดธงรับใช้ชาติ',
+    description: 'ประเดิมลงสนามในนามทีมชาติอย่างเป็นทางการครั้งแรก',
+    badgeTone: 'sky',
+    targetValue: 1,
+    unitLabel: 'นัดทีมชาติ',
+  },
+  {
+    id: 'intl_trophy',
+    category: 'honors',
+    title: 'ฮีโร่แชมป์ทีมชาติ',
+    description: 'คว้าแชมป์ทัวร์นาเมนต์ระดับทีมชาติร่วมกับบ้านเกิด',
+    badgeTone: 'gold',
+    targetValue: 1,
+    unitLabel: 'แชมป์ทีมชาติ',
+  },
+  {
+    id: 'world_cup_stage',
+    category: 'honors',
+    title: 'เวทีฟุตบอลโลก',
+    description: 'ลงเล่นในศึกฟุตบอลโลก รอบสุดท้าย หรือผ่านรอบคัดเลือกสู่เวิลด์คัพ',
+    badgeTone: 'amber',
+    targetValue: 1,
+    unitLabel: 'สมัย',
+  },
+  {
+    id: 'euro_debut',
+    category: 'honors',
+    title: 'คืนค่ำฟุตบอลยุโรป',
+    description: 'ลงสนามในรายการ European Champions Cup หรือ Europa Cup อย่างน้อย 1 นัด',
+    badgeTone: 'sky',
+    targetValue: 1,
+    unitLabel: 'นัด',
+  },
+  {
+    id: 'euro_goals_5',
+    category: 'scoring',
+    title: 'ดาวซัลโวเวทียุโรป',
+    description: 'ยิงประตูในฟุตบอลถ้วยสโมสรยุโรปรวมครบ 5 ประตู',
+    badgeTone: 'emerald',
+    targetValue: 5,
+    unitLabel: 'ประตู',
+  },
+  {
+    id: 'euro_champions_title',
+    category: 'honors',
+    title: 'เจ้าแห่งสโมสรยุโรป',
+    description: 'คว้าแชมป์ European Champions Cup หรือ European Europa Cup',
+    badgeTone: 'gold',
+    targetValue: 1,
+    unitLabel: 'สมัย',
+  },
+];
+
+export function getMilestoneProgress(
+  save: CareerSave,
+  def: CareerMilestoneDef
+): {
+  current: number;
+  target: number;
+  unlocked: boolean;
+  unlockedMeta?: UnlockedMilestone;
+} {
+  const p = save.player;
+  const unlockedMeta = (save.unlockedMilestones || []).find((m) => m.id === def.id);
+  const ratedApps = p.careerRatedApps ?? 0;
+  const careerAvg = ratedApps > 0 ? Number(((p.careerRatingSum ?? 0) / ratedApps).toFixed(2)) : 0;
+
+  let current = 0;
+  switch (def.id) {
+    case 'first_app':
+    case 'apps_25':
+    case 'apps_50':
+      current = p.careerApps;
+      break;
+    case 'first_goal':
+    case 'goals_10':
+    case 'goals_25':
+    case 'goals_50':
+      current = p.careerGoals;
+      break;
+    case 'first_assist':
+    case 'assists_15':
+      current = p.careerAssists;
+      break;
+    case 'first_motm':
+    case 'motm_5':
+      current = p.careerMotm ?? 0;
+      break;
+    case 'hat_trick':
+      current = p.careerHatTricks ?? 0;
+      break;
+    case 'avg_rating_75':
+      current = ratedApps >= 5 ? careerAvg : 0;
+      break;
+    case 'perfect_nine':
+      current = p.careerBestRating ?? 0;
+      break;
+    case 'ovr_80':
+      current = p.ovr;
+      break;
+    case 'big_match_hero':
+      current = p.careerBigMatchWins ?? 0;
+      break;
+    case 'globetrotter':
+      current = (p.careerClubsPlayed ?? [save.contract.clubId]).length;
+      break;
+    case 'first_trophy':
+      current = p.careerTrophies;
+      break;
+    case 'intl_debut':
+      current = p.intlCareer?.totalCaps ?? 0;
+      break;
+    case 'intl_trophy':
+      current = p.intlCareer?.intlTrophies ?? 0;
+      break;
+    case 'world_cup_stage': {
+      const playedWc = (p.intlCareer?.tournamentsPlayed ?? []).some((t) =>
+        t.includes('FIFA World Cup')
+      );
+      current = playedWc || p.intlCareer?.worldCupQualified ? 1 : 0;
+      break;
+    }
+    case 'euro_debut': {
+      const ec = p.europeanCareer;
+      current = (ec?.championsCupApps ?? 0) + (ec?.europaCupApps ?? 0);
+      break;
+    }
+    case 'euro_goals_5': {
+      const ec = p.europeanCareer;
+      current = (ec?.championsCupGoals ?? 0) + (ec?.europaCupGoals ?? 0);
+      break;
+    }
+    case 'euro_champions_title': {
+      const ec = p.europeanCareer;
+      current = (ec?.championsCupTitles ?? 0) + (ec?.europaCupTitles ?? 0);
+      break;
+    }
+    default:
+      current = 0;
+  }
+
+  const meetsCondition =
+    def.id === 'avg_rating_75'
+      ? ratedApps >= 5 && careerAvg >= def.targetValue
+      : current >= def.targetValue;
+
+  return {
+    current,
+    target: def.targetValue,
+    unlocked: Boolean(unlockedMeta) || meetsCondition,
+    unlockedMeta,
+  };
+}
+
+export function evaluateCareerMilestones(
+  save: CareerSave,
+  options?: { silent?: boolean }
+): CareerSave {
+  const existing = [...(save.unlockedMilestones || [])];
+  const existingIds = new Set(existing.map((m) => m.id));
+  const clubId = resolveClubId(save.contract.clubId);
+  const newLogs: CareerLogEntry[] = [];
+  let changed = false;
+
+  for (const def of CAREER_MILESTONES) {
+    if (existingIds.has(def.id)) continue;
+    const { unlocked } = getMilestoneProgress(save, def);
+    if (unlocked) {
+      changed = true;
+      existingIds.add(def.id);
+      existing.push({
+        id: def.id,
+        unlockedSeason: save.season,
+        unlockedWeek: save.week,
+        clubId,
+      });
+      if (!options?.silent) {
+        newLogs.push({
+          id: `ms_${def.id}_${Date.now()}`,
+          season: save.season,
+          week: save.week,
+          type: def.category === 'honors' ? 'TROPHY' : 'OBJECTIVE',
+          text: `ปลดล็อกเกียรติประวัติ: "${def.title}" — ${def.description}`,
+        });
+      }
+    }
+  }
+
+  if (!changed) return save;
+
+  return {
+    ...save,
+    unlockedMilestones: existing,
+    careerLogs:
+      newLogs.length > 0
+        ? [...newLogs, ...save.careerLogs].slice(0, 60)
+        : save.careerLogs,
+  };
+}
+
+export const PLAYER_TRAITS: PlayerTraitDef[] = [
+  {
+    id: 'clinical_finisher',
+    nameTh: 'เพชฌฆาตหน้ากรอบ',
+    nameEn: 'Clinical Finisher',
+    conditionText: 'SHO >= 75 และยิงประตูครบ 10 ลูก',
+    effectText: 'เพิ่มโอกาสสำเร็จ +10% เมื่อเลือกตัวเลือกยิงประตูในจังหวะสำคัญ',
+    bonusPct: 10,
+    category: 'attack',
+  },
+  {
+    id: 'killer_pass',
+    nameTh: 'จอมจ่ายทะลุช่อง',
+    nameEn: 'Killer Pass',
+    conditionText: 'PAS >= 70 และทำแอสซิสต์ครบ 5 ครั้ง',
+    effectText: 'เพิ่มโอกาสสำเร็จ +10% เมื่อเลือกจ่ายบอลให้เพื่อนในจังหวะสำคัญ',
+    bonusPct: 10,
+    category: 'playmaking',
+  },
+  {
+    id: 'speedster',
+    nameTh: 'จรวดทางเรียบ',
+    nameEn: 'Speedster',
+    conditionText: 'PAC >= 78',
+    effectText: 'เพิ่มโอกาสหลุดเดี่ยว +10% และเพิ่มโอกาสจบสกอร์ในจังหวะสวนกลับ',
+    bonusPct: 10,
+    category: 'physical',
+  },
+  {
+    id: 'team_leader',
+    nameTh: 'ผู้นำในห้องแต่งตัว',
+    nameEn: 'Team Leader',
+    conditionText: 'ความสัมพันธ์เพื่อนร่วมทีม >= 95',
+    effectText: 'เพิ่มโบนัสเคมีทีม +5% และลดความขัดแย้งหลังเกม',
+    bonusPct: 5,
+    category: 'mental',
+  },
+  {
+    id: 'pressing_machine',
+    nameTh: 'จอมขยันไล่บี้',
+    nameEn: 'Pressing Machine',
+    conditionText: 'PHY >= 70 และ DEF >= 45',
+    effectText: 'เพิ่มโอกาสสำเร็จ +15% ในจังหวะตัดสินใจเกมรับ (เพรสซิ่ง / เข้าสกัด)',
+    bonusPct: 15,
+    category: 'defense',
+  },
+  {
+    id: 'shot_stopper',
+    nameTh: 'กำแพงเหล็กหน้าปากประตู',
+    nameEn: 'Shot Stopper',
+    conditionText: 'DEF >= 72 และ PHY >= 68 (หรือ GK OVR >= 72)',
+    effectText: 'เพิ่มโอกาสสำเร็จ +12% ในจังหวะเซฟหรือปัดป้องลูกยิงจ่อๆ',
+    bonusPct: 12,
+    category: 'defense',
+  },
+];
+
+export interface TraitRequirementItem {
+  label: string;
+  met: boolean;
+  currentText: string;
+}
+
+export function getTraitProgress(
+  save: CareerSave,
+  def: PlayerTraitDef
+): {
+  unlocked: boolean;
+  pct: number;
+  requirements: TraitRequirementItem[];
+  unlockedMeta?: UnlockedTrait;
+} {
+  const { player } = save;
+  const unlockedList = save.unlockedTraits || [];
+  const unlockedMeta = unlockedList.find((t) => t.id === def.id);
+  const alreadyUnlocked =
+    Boolean(unlockedMeta) || Boolean(player.unlockedTraitIds?.includes(def.id));
+  const teammateRel = player.teammateRelation ?? 75;
+
+  let requirements: TraitRequirementItem[] = [];
+  switch (def.id) {
+    case 'clinical_finisher':
+      requirements = [
+        {
+          label: 'พลังยิง (SHO >= 75)',
+          met: player.stats.shooting >= 75,
+          currentText: `${player.stats.shooting}/75`,
+        },
+        {
+          label: 'ประตูรวม (ครบ 10 ลูก)',
+          met: player.careerGoals >= 10,
+          currentText: `${Math.min(player.careerGoals, 10)}/10`,
+        },
+      ];
+      break;
+    case 'killer_pass':
+      requirements = [
+        {
+          label: 'พลังจ่ายบอล (PAS >= 70)',
+          met: player.stats.passing >= 70,
+          currentText: `${player.stats.passing}/70`,
+        },
+        {
+          label: 'แอสซิสต์รวม (ครบ 5 ครั้ง)',
+          met: player.careerAssists >= 5,
+          currentText: `${Math.min(player.careerAssists, 5)}/5`,
+        },
+      ];
+      break;
+    case 'speedster':
+      requirements = [
+        {
+          label: 'ความเร็ว (PAC >= 78)',
+          met: player.stats.pace >= 78,
+          currentText: `${player.stats.pace}/78`,
+        },
+      ];
+      break;
+    case 'team_leader':
+      requirements = [
+        {
+          label: 'ความสัมพันธ์เพื่อนร่วมทีม (>= 95)',
+          met: teammateRel >= 95,
+          currentText: `${teammateRel}/95`,
+        },
+      ];
+      break;
+    case 'pressing_machine':
+      requirements = [
+        {
+          label: 'กายภาพ (PHY >= 70)',
+          met: player.stats.physical >= 70,
+          currentText: `${player.stats.physical}/70`,
+        },
+        {
+          label: 'เกมรับ (DEF >= 45)',
+          met: player.stats.defending >= 45,
+          currentText: `${player.stats.defending}/45`,
+        },
+      ];
+      break;
+    case 'shot_stopper':
+      if (player.primaryPos === 'GK') {
+        requirements = [
+          {
+            label: 'ผู้รักษาประตู OVR >= 72',
+            met: player.ovr >= 72,
+            currentText: `${player.ovr}/72`,
+          },
+        ];
+      } else {
+        requirements = [
+          {
+            label: 'เกมรับ (DEF >= 72)',
+            met: player.stats.defending >= 72,
+            currentText: `${player.stats.defending}/72`,
+          },
+          {
+            label: 'กายภาพ (PHY >= 68)',
+            met: player.stats.physical >= 68,
+            currentText: `${player.stats.physical}/68`,
+          },
+        ];
+      }
+      break;
+  }
+
+  const conditionsMet = requirements.every((r) => r.met);
+  const unlocked = alreadyUnlocked || conditionsMet;
+  const pct = unlocked
+    ? 100
+    : Math.round(
+        (requirements.filter((r) => r.met).length / Math.max(1, requirements.length)) * 100
+      );
+
+  return { unlocked, pct, requirements, unlockedMeta };
+}
+
+export function getUnlockedPlayerTraits(save: CareerSave): PlayerTraitDef[] {
+  const ids = new Set<PlayerTraitId>(
+    save.player.unlockedTraitIds ?? (save.unlockedTraits || []).map((t) => t.id)
+  );
+  return PLAYER_TRAITS.filter((t) => ids.has(t.id));
+}
+
+export function evaluatePlayerTraits(
+  save: CareerSave,
+  options?: { silent?: boolean }
+): CareerSave {
+  const existing = [...(save.unlockedTraits || [])];
+  const existingIds = new Set<PlayerTraitId>([
+    ...existing.map((t) => t.id),
+    ...(save.player.unlockedTraitIds ?? []),
+  ]);
+  const clubId = resolveClubId(save.contract.clubId);
+  const newLogs: CareerLogEntry[] = [];
+  let changed = false;
+
+  for (const def of PLAYER_TRAITS) {
+    if (existingIds.has(def.id)) {
+      if (!existing.some((t) => t.id === def.id)) {
+        existing.push({
+          id: def.id,
+          unlockedSeason: save.season,
+          unlockedWeek: save.week,
+          clubId,
+        });
+        changed = true;
+      }
+      continue;
+    }
+
+    const { unlocked } = getTraitProgress(save, def);
+    if (unlocked) {
+      changed = true;
+      existingIds.add(def.id);
+      existing.push({
+        id: def.id,
+        unlockedSeason: save.season,
+        unlockedWeek: save.week,
+        clubId,
+      });
+      if (!options?.silent) {
+        newLogs.push({
+          id: `trait_${def.id}_${Date.now()}`,
+          season: save.season,
+          week: save.week,
+          type: 'OBJECTIVE',
+          text: `ปลดล็อกสกิลติดตัวใหม่: "${def.nameTh} (${def.nameEn})" — ${def.effectText}`,
+        });
+      }
+    }
+  }
+
+  const syncedIds = Array.from(existingIds);
+  const prevPlayerIds = save.player.unlockedTraitIds ?? [];
+  const needPlayerSync =
+    syncedIds.length !== prevPlayerIds.length ||
+    syncedIds.some((id) => !prevPlayerIds.includes(id));
+
+  if (!changed && !needPlayerSync) return save;
+
+  return {
+    ...save,
+    player: {
+      ...save.player,
+      unlockedTraitIds: syncedIds,
+    },
+    unlockedTraits: existing,
+    careerLogs:
+      newLogs.length > 0 ? [...newLogs, ...save.careerLogs].slice(0, 60) : save.careerLogs,
   };
 }
 
 export const LIFESTYLE_SHOP_ITEMS: LifestyleShopItem[] = [
+  // 1. Sports Equipment (Temporary Stat Boosts)
+  {
+    id: 'pro_speed_boots',
+    category: 'equipment',
+    name: 'รองเท้าสตั๊ดคาร์บอนโปร (Pro Speed Boots)',
+    subtitle: 'พื้นคาร์บอนน้ำหนักเบาพิเศษ เพิ่มสปีดออกตัวและความเฉียบคมหน้าประตู',
+    price: 4500,
+    effectSummary: 'PAC +2 · SHO +2 (ใช้งานได้ 6 นัด)',
+    gearSlot: 'boots',
+    statBonuses: { pace: 2, shooting: 2 },
+    durationMatches: 6,
+  },
+  {
+    id: 'playmaker_boots',
+    category: 'equipment',
+    name: 'รองเท้าสตั๊ดสายคอนโทรล (Maestro Boots)',
+    subtitle: 'หนังจิงโจ้สัมผัสบอลนุ่มเท้า เสริมความแม่นยำในการจ่ายบอลและเลี้ยงบอล',
+    price: 4500,
+    effectSummary: 'PAS +2 · DRI +2 (ใช้งานได้ 6 นัด)',
+    gearSlot: 'boots',
+    statBonuses: { passing: 2, dribbling: 2 },
+    durationMatches: 6,
+  },
+  {
+    id: 'carbon_protectors',
+    category: 'equipment',
+    name: 'เกราะคาร์บอน & ชุดเสริมแกร่ง Pro Kit',
+    subtitle: 'สนับแข้งคาร์บอนและชุดรัดกล้ามเนื้อ ช่วยปะทะหนักและคุมเกมรับได้แน่นขึ้น',
+    price: 5200,
+    effectSummary: 'DEF +2 · PHY +2 · DRI +1 (ใช้งานได้ 6 นัด)',
+    gearSlot: 'pro_kit',
+    statBonuses: { defending: 2, physical: 2, dribbling: 1 },
+    durationMatches: 6,
+  },
+
+  // 2. Personal Staff (Post-match recovery & weekly training efficiency)
+  {
+    id: 'staff_fitness_coach',
+    category: 'staff',
+    name: 'โค้ชฟิตเนสส่วนตัว (Personal Fitness Coach)',
+    subtitle: 'ดูแลคูลดาวน์หลังแข่งและวางโปรแกรมซ้อม ลดอาการล้าสะสมอย่างต่อเนื่อง',
+    price: 9500,
+    effectSummary: 'ลดล้าหลังแข่ง -4%/นัด · ลดล้าซ้อม -3%/สัปดาห์ (10 สัปดาห์)',
+    staffRole: 'fitness',
+    durationWeeks: 10,
+    postMatchFatigueReduction: 4,
+    trainingFatigueReduction: 3,
+    trainingInjuryReductionPct: 15,
+    trainingBonusStatChance: 0.1,
+  },
+  {
+    id: 'staff_private_physio',
+    category: 'staff',
+    name: 'ทีมนักกายภาพส่วนตัว (Private Physio Team)',
+    subtitle: 'บำบัดกล้ามเนื้อหลังจบแมตช์และซ้อมทุกสัปดาห์ ลดเสี่ยงอาการบาดเจ็บหนัก',
+    price: 12000,
+    effectSummary: 'ลดล้าหลังแข่ง -4%/นัด · ลดเสี่ยงเจ็บซ้อม -45% (10 สัปดาห์)',
+    staffRole: 'physio',
+    durationWeeks: 10,
+    postMatchFatigueReduction: 4,
+    trainingFatigueReduction: 2,
+    trainingInjuryReductionPct: 45,
+    trainingBonusStatChance: 0.08,
+  },
+  {
+    id: 'staff_skill_mentor',
+    category: 'staff',
+    name: 'โค้ชพัฒนาทักษะ & โภชนาการส่วนตัว',
+    subtitle: 'วิเคราะห์วิดีโอการเล่นรายสัปดาห์ เพิ่มโอกาสพัฒนาค่าพลังโบนัสระหว่างซ้อม',
+    price: 14000,
+    effectSummary: 'ลุ้น +1 พลังโบนัสซ้อม (38%) · ลดล้าหลังแข่ง -2%/นัด (10 สัปดาห์)',
+    staffRole: 'performance',
+    durationWeeks: 10,
+    postMatchFatigueReduction: 2,
+    trainingFatigueReduction: 2,
+    trainingInjuryReductionPct: 12,
+    trainingBonusStatChance: 0.38,
+  },
+
+  // 3. Real Estate & Vehicles (Weekly Reputation + Exclusive Off-Pitch Events)
+  {
+    id: 'asset_luxury_condo',
+    category: 'assets',
+    name: 'คอนโดหรูใจกลางเมือง (Luxury City Condo)',
+    subtitle: 'ที่พักระดับพรีเมียม เพิ่มภาพลักษณ์มืออาชีพและปลดล็อกอีเวนต์ปาร์ตี้ทีมที่คอนโด',
+    price: 25000,
+    effectSummary: 'ชื่อเสียง +1/สัปดาห์ · ปลดล็อกอีเวนต์คอนโดหรู (ถาวร)',
+    assetTier: 'condo',
+    weeklyReputationGain: 1,
+    reputationDelta: 4,
+    moraleDelta: 5,
+  },
+  {
+    id: 'asset_sports_car',
+    category: 'assets',
+    name: 'รถสปอร์ตสมรรถนะสูง (Performance Sports Car)',
+    subtitle: 'รถสปอร์ตคู่ใจดึงดูดแสงแฟลชสื่อ เพิ่มชื่อเสียงรายสัปดาห์และอีเวนต์สปอนเซอร์',
+    price: 60000,
+    effectSummary: 'ชื่อเสียง +1/สัปดาห์ · ปลดล็อกอีเวนต์รถสปอร์ต & สื่อ (ถาวร)',
+    assetTier: 'sportscar',
+    weeklyReputationGain: 1,
+    reputationDelta: 6,
+    moraleDelta: 6,
+  },
+  {
+    id: 'asset_penthouse_villa',
+    category: 'assets',
+    name: 'เพนต์เฮาส์ & ซูเปอร์คาร์ระดับไอคอน',
+    subtitle: 'การลงทุนระดับซูเปอร์สตาร์ ยกระดับชื่อเสียงทุกสัปดาห์และปลดล็อกงานกาล่า VIP',
+    price: 140000,
+    effectSummary: 'ชื่อเสียง +2/สัปดาห์ · ปลดล็อกอีเวนต์งานกาล่า VIP (ถาวร)',
+    assetTier: 'villa',
+    weeklyReputationGain: 2,
+    reputationDelta: 10,
+    moraleDelta: 8,
+  },
+
+  // 4. Quick Recovery & Match Prep Consumables
   {
     id: 'cryo_session',
     category: 'recovery',
@@ -4053,8 +6058,8 @@ export const LIFESTYLE_SHOP_ITEMS: LifestyleShopItem[] = [
   {
     id: 'private_physio',
     category: 'recovery',
-    name: 'นักกายภาพบำบัดส่วนตัว',
-    subtitle: 'คอร์สนวดคลายพังผืดและฟื้นฟูระดับมืออาชีพ ช่วยร่นระยะเวลาพักรักษาอาการบาดเจ็บ',
+    name: 'คอร์สกายภาพเร่งด่วน (ลดสัปดาห์พักเจ็บ)',
+    subtitle: 'ฟื้นฟูอาการบาดเจ็บเฉพาะจุด ช่วยร่นระยะเวลาพักรักษาตัวทันที 1 สัปดาห์',
     price: 4200,
     effectSummary: 'ความล้า -32% · ขวัญ +6 · ลดเวลาพักเจ็บ 1 สัปดาห์',
     fatigueDelta: -32,
@@ -4063,37 +6068,17 @@ export const LIFESTYLE_SHOP_ITEMS: LifestyleShopItem[] = [
   },
   {
     id: 'nutrition_pack',
-    category: 'training',
-    name: 'โปรโภชนาการ & สปอร์ตซายน์',
-    subtitle: 'อาหารเสริมเฉพาะทางและแผนฟื้นพลังงานสำหรับการฝึกซ้อมทักษะครั้งถัดไป',
+    category: 'recovery',
+    name: 'โปรโภชนาการ & สปอร์ตซายน์ (1 สัปดาห์)',
+    subtitle: 'อาหารเสริมเฉพาะทางสำหรับการฝึกซ้อมทักษะครั้งถัดไป',
     price: 2500,
     effectSummary: 'การซ้อมทักษะถัดไป +1 พลังพิเศษ · ความล้าจากการซ้อม -4% · ขวัญ +3',
     moraleDelta: 3,
     grantTrainingBoost: true,
   },
   {
-    id: 'injury_shield',
-    category: 'training',
-    name: 'โปรแกรมป้องกันบาดเจ็บ (Prehab)',
-    subtitle: 'วอร์มอัพเฉพาะจุดและเทปพยุงกล้ามเนื้อ ลดโอกาสเจ็บระหว่างฝึกซ้อมหนักถึง 75%',
-    price: 3200,
-    effectSummary: 'ลดเสี่ยงบาดเจ็บการซ้อมถัดไป 75% · ความล้า -6%',
-    fatigueDelta: -6,
-    grantInjuryShield: true,
-  },
-  {
-    id: 'mental_coach',
-    category: 'lifestyle',
-    name: 'โค้ชจิตวิทยาการกีฬาส่วนตัว',
-    subtitle: 'เซสชันเสริมสมาธิ รับมือแรงกดดันสื่อ และปลุกความมั่นใจก่อนเกมใหญ่',
-    price: 2800,
-    effectSummary: 'ขวัญกำลังใจ +14 · ชื่อเสียง +2',
-    moraleDelta: 14,
-    reputationDelta: 2,
-  },
-  {
     id: 'team_dinner',
-    category: 'lifestyle',
+    category: 'recovery',
     name: 'เลี้ยงมื้อค่ำกระชับมิตรห้องแต่งตัว',
     subtitle: 'เหมาปิดร้านอาหารต้อนรับเพื่อนร่วมทีมทั้งสโมสร สร้างสปิริตและภาพลักษณ์ผู้นำ',
     price: 5500,
@@ -4144,6 +6129,12 @@ export function purchaseLifestyleItem(
       error: 'ร่างกายฟิตสมบูรณ์ 100% และไม่มีอาการบาดเจ็บอยู่แล้ว',
     };
   }
+  if (item.assetTier && (player.ownedAssets || []).some((a) => a.id === item.id)) {
+    return {
+      ok: false,
+      error: 'คุณเป็นเจ้าของทรัพย์สินรายการนี้แล้ว',
+    };
+  }
 
   const nextFatigue = clamp(player.fatigue + (item.fatigueDelta ?? 0), 0, 100);
   const nextMorale = clamp(player.morale + (item.moraleDelta ?? 0), 10, 100);
@@ -4160,6 +6151,54 @@ export function purchaseLifestyleItem(
   const activatedBoost = Boolean(item.grantTrainingBoost);
   const activatedShield = Boolean(item.grantInjuryShield);
 
+  let nextEquippedGear = [...(player.equippedGear || [])];
+  let equippedGear: EquippedGearBuff | undefined;
+  if (item.gearSlot && item.statBonuses && item.durationMatches) {
+    equippedGear = {
+      id: item.id,
+      name: item.name,
+      slot: item.gearSlot,
+      statBonuses: item.statBonuses,
+      remainingMatches: item.durationMatches,
+      maxMatches: item.durationMatches,
+    };
+    nextEquippedGear = [
+      ...nextEquippedGear.filter((g) => g.slot !== item.gearSlot),
+      equippedGear,
+    ];
+  }
+
+  let nextStaff = [...(player.personalStaff || [])];
+  let hiredStaff: PersonalStaffContract | undefined;
+  if (item.staffRole && item.durationWeeks) {
+    hiredStaff = {
+      id: item.id,
+      name: item.name,
+      role: item.staffRole,
+      remainingWeeks: item.durationWeeks,
+      totalWeeks: item.durationWeeks,
+      postMatchFatigueReduction: item.postMatchFatigueReduction ?? 0,
+      trainingFatigueReduction: item.trainingFatigueReduction ?? 0,
+      trainingInjuryReductionPct: item.trainingInjuryReductionPct ?? 0,
+      trainingBonusStatChance: item.trainingBonusStatChance ?? 0,
+    };
+    nextStaff = [...nextStaff.filter((s) => s.role !== item.staffRole), hiredStaff];
+  }
+
+  let nextAssets = [...(player.ownedAssets || [])];
+  let purchasedAsset: OwnedLifestyleAsset | undefined;
+  if (item.assetTier && item.weeklyReputationGain) {
+    purchasedAsset = {
+      id: item.id,
+      name: item.name,
+      tier: item.assetTier,
+      weeklyReputationGain: item.weeklyReputationGain,
+      purchasedSeason: save.season,
+      purchasedWeek: save.week,
+    };
+    nextAssets = [...nextAssets, purchasedAsset];
+  }
+
   const nextPlayer: PlayerProfile = {
     ...player,
     fatigue: nextFatigue,
@@ -4169,6 +6208,9 @@ export function purchaseLifestyleItem(
     injuryWeeks: nextInjuryWeeks,
     trainingBoostActive: activatedBoost ? true : player.trainingBoostActive,
     injuryShieldActive: activatedShield ? true : player.injuryShieldActive,
+    equippedGear: nextEquippedGear,
+    personalStaff: nextStaff,
+    ownedAssets: nextAssets,
   };
 
   const logEntry: CareerLogEntry = {
@@ -4176,7 +6218,7 @@ export function purchaseLifestyleItem(
     season: save.season,
     week: save.week,
     type: 'TRAINING',
-    text: `ใช้จ่าย €${item.price.toLocaleString()} ซื้อ "${item.name}" (${item.effectSummary})`,
+    text: `ลงทุนส่วนตัว €${item.price.toLocaleString()} กับ "${item.name}" (${item.effectSummary})`,
   };
 
   const nextSquad =
@@ -4187,15 +6229,17 @@ export function purchaseLifestyleItem(
         }))
       : save.clubSquad;
 
-  const nextSave = evaluateObjectiveProgress(
-    {
-      ...save,
-      player: nextPlayer,
-      clubSquad: nextSquad,
-      bankBalance: save.bankBalance - item.price,
-      careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
-    },
-    { kind: 'OFF_PITCH' }
+  const nextSave = evaluatePlayerTraits(
+    evaluateObjectiveProgress(
+      {
+        ...save,
+        player: nextPlayer,
+        clubSquad: nextSquad,
+        bankBalance: save.bankBalance - item.price,
+        careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
+      },
+      { kind: 'OFF_PITCH' }
+    )
   );
 
   return {
@@ -4210,7 +6254,10 @@ export function purchaseLifestyleItem(
       injuryWeeksDelta,
       activatedBoost,
       activatedShield,
-      message: `เปิดใช้งาน "${item.name}" สำเร็จ!`,
+      equippedGear,
+      hiredStaff,
+      purchasedAsset,
+      message: `อัปเกรด "${item.name}" สำเร็จ!`,
     },
   };
 }
@@ -4513,19 +6560,33 @@ export function resolvePostMatchInterview(
 
   const chosen = interview.options.find((o) => o.id === optionId) ?? interview.options[0];
   const { player, contract } = save;
+  const hasTeamLeader =
+    Boolean(player.unlockedTraitIds?.includes('team_leader')) ||
+    (player.teammateRelation ?? 75) >= 95;
+
+  const effectiveTeammateDelta =
+    hasTeamLeader && chosen.teammateDelta < 0 ? 0 : chosen.teammateDelta;
+  const effectiveManagerDelta =
+    hasTeamLeader && chosen.managerDelta < 0
+      ? Math.ceil(chosen.managerDelta / 2)
+      : chosen.managerDelta;
+  const leaderProtected =
+    hasTeamLeader && (chosen.teammateDelta < 0 || chosen.managerDelta < 0);
 
   const nextMorale = clamp(player.morale + chosen.moraleDelta, 10, 100);
   const nextFatigue = clamp(player.fatigue + chosen.fatigueDelta, 0, 100);
   const nextReputation = clamp((player.reputation ?? 40) + chosen.reputationDelta, 0, 100);
-  const nextTeammate = clamp((player.teammateRelation ?? 75) + chosen.teammateDelta, 0, 100);
-  const nextManager = clamp((contract.managerRelation ?? 75) + chosen.managerDelta, 0, 100);
+  const nextTeammate = clamp((player.teammateRelation ?? 75) + effectiveTeammateDelta, 0, 100);
+  const nextManager = clamp((contract.managerRelation ?? 75) + effectiveManagerDelta, 0, 100);
   const nextBoard = clamp((contract.boardRelation ?? 75) + chosen.boardDelta, 0, 100);
 
   const outcome: PostMatchInterviewOutcome = {
     chosenOptionId: chosen.id,
     styleLabel: chosen.styleLabel,
     quote: chosen.quote,
-    summaryText: chosen.responseText,
+    summaryText: leaderProtected
+      ? `${chosen.responseText} (สกิลผู้นำในห้องแต่งตัวช่วยลดความตึงเครียดหลังเกม)`
+      : chosen.responseText,
     moraleDelta: nextMorale - player.morale,
     fatigueDelta: nextFatigue - player.fatigue,
     reputationDelta: nextReputation - (player.reputation ?? 40),
@@ -4542,28 +6603,30 @@ export function resolvePostMatchInterview(
     text: `สัมภาษณ์หลังเกม (${chosen.styleLabel}): "${chosen.quote}"`,
   };
 
-  const nextSave = evaluateObjectiveProgress(
-    {
-      ...save,
-      player: {
-        ...player,
-        morale: nextMorale,
-        fatigue: nextFatigue,
-        reputation: nextReputation,
-        teammateRelation: nextTeammate,
+  const nextSave = evaluatePlayerTraits(
+    evaluateObjectiveProgress(
+      {
+        ...save,
+        player: {
+          ...player,
+          morale: nextMorale,
+          fatigue: nextFatigue,
+          reputation: nextReputation,
+          teammateRelation: nextTeammate,
+        },
+        contract: {
+          ...contract,
+          managerRelation: nextManager,
+          boardRelation: nextBoard,
+        },
+        pendingInterview: {
+          ...interview,
+          outcome,
+        },
+        careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
       },
-      contract: {
-        ...contract,
-        managerRelation: nextManager,
-        boardRelation: nextBoard,
-      },
-      pendingInterview: {
-        ...interview,
-        outcome,
-      },
-      careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
-    },
-    { kind: 'OFF_PITCH' }
+      { kind: 'OFF_PITCH' }
+    )
   );
 
   return { nextSave, outcome };
@@ -4676,7 +6739,13 @@ export function detectMatchSpotlight(
     };
   }
 
-  if (save.week >= 16 && clubRank > 0 && oppRank > 0 && clubRank <= 3 && oppRank <= 3) {
+  if (
+    save.week >= Math.round(save.totalWeeksInSeason * 0.65) &&
+    clubRank > 0 &&
+    oppRank > 0 &&
+    clubRank <= 3 &&
+    oppRank <= 3
+  ) {
     return {
       kind: 'title_decider',
       title: 'นัดชี้ชะตาแชมป์ (6 แต้มสำคัญ)',
@@ -4703,7 +6772,7 @@ export function detectMatchSpotlight(
   }
 
   if (
-    save.week >= 15 &&
+    save.week >= Math.round(save.totalWeeksInSeason * 0.6) &&
     totalTeams >= 8 &&
     clubRank >= totalTeams - 3 &&
     oppRank >= totalTeams - 3
@@ -4950,20 +7019,22 @@ export function interactWithTeammate(
     text: `${config.label}กับ ${target.name} (${target.position}): ความสนิท +${bondDelta} (ปัจจุบัน ${nextBond}/100)`,
   };
 
-  const nextSave = evaluateObjectiveProgress(
-    {
-      ...save,
-      player: {
-        ...save.player,
-        morale: nextMorale,
-        fatigue: nextFatigue,
-        teammateRelation: nextTeammateRel,
+  const nextSave = evaluatePlayerTraits(
+    evaluateObjectiveProgress(
+      {
+        ...save,
+        player: {
+          ...save.player,
+          morale: nextMorale,
+          fatigue: nextFatigue,
+          teammateRelation: nextTeammateRel,
+        },
+        clubSquad: nextSquad,
+        weeklyBondUsed: true,
+        careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
       },
-      clubSquad: nextSquad,
-      weeklyBondUsed: true,
-      careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
-    },
-    { kind: 'OFF_PITCH' }
+      { kind: 'OFF_PITCH' }
+    )
   );
 
   return {
@@ -4974,6 +7045,2425 @@ export function interactWithTeammate(
     moraleDelta: nextMorale - save.player.morale,
     fatigueDelta: nextFatigue - save.player.fatigue,
   };
+}
+
+const NATIONAL_TEAM_COLORS: Record<string, { primary: string; secondary: string }> = {
+  THA: { primary: '#0F2B6B', secondary: '#DC2626' },
+  JPN: { primary: '#002C77', secondary: '#FFFFFF' },
+  KOR: { primary: '#C60C30', secondary: '#003478' },
+  SAU: { primary: '#006C35', secondary: '#FFFFFF' },
+  IRN: { primary: '#FFFFFF', secondary: '#DA0000' },
+  VNM: { primary: '#DA251D', secondary: '#FFFF00' },
+  IDN: { primary: '#CE1126', secondary: '#FFFFFF' },
+  ENG: { primary: '#F8FAFC', secondary: '#1D4ED8' },
+  ESP: { primary: '#AA151B', secondary: '#F1BF00' },
+  GER: { primary: '#F8FAFC', secondary: '#111827' },
+  FRA: { primary: '#002654', secondary: '#FFFFFF' },
+  ITA: { primary: '#0066B2', secondary: '#FFFFFF' },
+  POR: { primary: '#B91C1C', secondary: '#15803D' },
+  NED: { primary: '#F97316', secondary: '#111827' },
+  BEL: { primary: '#DC2626', secondary: '#FACC15' },
+  CRO: { primary: '#FFFFFF', secondary: '#DC2626' },
+  BRA: { primary: '#FACC15', secondary: '#15803D' },
+  ARG: { primary: '#75AADB', secondary: '#FFFFFF' },
+  COL: { primary: '#FACC15', secondary: '#1D4ED8' },
+  URU: { primary: '#38BDF8', secondary: '#111827' },
+  CHI: { primary: '#DC2626', secondary: '#1D4ED8' },
+  USA: { primary: '#F8FAFC', secondary: '#1E3A8A' },
+  MEX: { primary: '#006847', secondary: '#CE1126' },
+  CAN: { primary: '#DC2626', secondary: '#FFFFFF' },
+  MAR: { primary: '#C1272D', secondary: '#006233' },
+  SEN: { primary: '#FFFFFF', secondary: '#00853F' },
+  NGA: { primary: '#008751', secondary: '#FFFFFF' },
+  EGY: { primary: '#CE1126', secondary: '#111827' },
+  CIV: { primary: '#F97316', secondary: '#15803D' },
+  RSA: { primary: '#FACC15', secondary: '#007A4D' },
+  AUS: { primary: '#FACC15', secondary: '#006847' },
+  NZL: { primary: '#111827', secondary: '#FFFFFF' },
+};
+
+const INTL_OPPONENTS_POOL: Record<
+  string,
+  { code: string; nameTh: string; rating: number }[]
+> = {
+  asean: [
+    { code: 'VNM', nameTh: 'ทีมชาติเวียดนาม', rating: 66 },
+    { code: 'IDN', nameTh: 'ทีมชาติอินโดนีเซีย', rating: 65 },
+    { code: 'MAS', nameTh: 'ทีมชาติมาเลเซีย', rating: 63 },
+    { code: 'SGP', nameTh: 'ทีมชาติสิงคโปร์', rating: 60 },
+    { code: 'PHI', nameTh: 'ทีมชาติฟิลิปปินส์', rating: 61 },
+  ],
+  asia: [
+    { code: 'JPN', nameTh: 'ทีมชาติญี่ปุ่น', rating: 81 },
+    { code: 'KOR', nameTh: 'ทีมชาติเกาหลีใต้', rating: 79 },
+    { code: 'IRN', nameTh: 'ทีมชาติอิหร่าน', rating: 77 },
+    { code: 'AUS', nameTh: 'ทีมชาติออสเตรเลีย', rating: 76 },
+    { code: 'SAU', nameTh: 'ทีมชาติซาอุดีอาระเบีย', rating: 74 },
+    { code: 'UZB', nameTh: 'ทีมชาติอุซเบกิสถาน', rating: 72 },
+    { code: 'IRQ', nameTh: 'ทีมชาติอิรัก', rating: 72 },
+    { code: 'VNM', nameTh: 'ทีมชาติเวียดนาม', rating: 68 },
+  ],
+  europe: [
+    { code: 'FRA', nameTh: 'ทีมชาติฝรั่งเศส', rating: 86 },
+    { code: 'ESP', nameTh: 'ทีมชาติสเปน', rating: 85 },
+    { code: 'ENG', nameTh: 'ทีมชาติอังกฤษ', rating: 85 },
+    { code: 'GER', nameTh: 'ทีมชาติเยอรมนี', rating: 84 },
+    { code: 'POR', nameTh: 'ทีมชาติโปรตุเกส', rating: 83 },
+    { code: 'NED', nameTh: 'ทีมชาติเนเธอร์แลนด์', rating: 82 },
+    { code: 'ITA', nameTh: 'ทีมชาติอิตาลี', rating: 81 },
+    { code: 'CRO', nameTh: 'ทีมชาติโครเอเชีย', rating: 79 },
+  ],
+  south_america: [
+    { code: 'ARG', nameTh: 'ทีมชาติอาร์เจนตินา', rating: 86 },
+    { code: 'BRA', nameTh: 'ทีมชาติบราซิล', rating: 85 },
+    { code: 'COL', nameTh: 'ทีมชาติโคลอมเบีย', rating: 80 },
+    { code: 'URU', nameTh: 'ทีมชาติอุรุกวัย', rating: 80 },
+    { code: 'CHI', nameTh: 'ทีมชาติชิลี', rating: 74 },
+    { code: 'ECU', nameTh: 'ทีมชาติเอกวาดอร์', rating: 75 },
+  ],
+  north_america: [
+    { code: 'USA', nameTh: 'ทีมชาติสหรัฐอเมริกา', rating: 78 },
+    { code: 'MEX', nameTh: 'ทีมชาติเม็กซิโก', rating: 77 },
+    { code: 'CAN', nameTh: 'ทีมชาติแคนาดา', rating: 75 },
+    { code: 'CRC', nameTh: 'ทีมชาติคอสตาริกา', rating: 70 },
+    { code: 'PAN', nameTh: 'ทีมชาติปานามา', rating: 70 },
+  ],
+  africa: [
+    { code: 'MAR', nameTh: 'ทีมชาติโมร็อกโก', rating: 81 },
+    { code: 'SEN', nameTh: 'ทีมชาติเซเนกัล', rating: 79 },
+    { code: 'CIV', nameTh: 'ทีมชาติไอวอรีโคสต์', rating: 78 },
+    { code: 'EGY', nameTh: 'ทีมชาติอียิปต์', rating: 77 },
+    { code: 'NGA', nameTh: 'ทีมชาติไนจีเรีย', rating: 77 },
+    { code: 'RSA', nameTh: 'ทีมชาติแอฟริกาใต้', rating: 71 },
+  ],
+  oceania: [
+    { code: 'AUS', nameTh: 'ทีมชาติออสเตรเลีย', rating: 76 },
+    { code: 'NZL', nameTh: 'ทีมชาตินิวซีแลนด์', rating: 69 },
+    { code: 'FIJ', nameTh: 'ทีมชาติฟิจิ', rating: 58 },
+    { code: 'PNG', nameTh: 'ทีมชาติปาปัวนิวกินี', rating: 57 },
+  ],
+};
+
+export function getNationalTeamColors(code: string): { primary: string; secondary: string } {
+  return NATIONAL_TEAM_COLORS[code] ?? { primary: '#0F766E', secondary: '#FACC15' };
+}
+
+export function getInternationalBreakWeeks(totalWeeks: number): number[] {
+  const safeTotal = Math.max(24, totalWeeks || 30);
+  return [
+    Math.max(4, Math.round(safeTotal * 0.25)),
+    Math.max(10, Math.round(safeTotal * 0.5)),
+    Math.max(16, Math.round(safeTotal * 0.75)),
+  ];
+}
+
+function getAllIntlOpponentsFlat(): { code: string; nameTh: string; rating: number }[] {
+  const map = new Map<string, { code: string; nameTh: string; rating: number }>();
+  for (const list of Object.values(INTL_OPPONENTS_POOL)) {
+    for (const item of list) {
+      if (!map.has(item.code)) {
+        map.set(item.code, item);
+      }
+    }
+  }
+  return Array.from(map.values());
+}
+
+function sortNationalGroupRows(rows: NationalTeamGroupRow[]): NationalTeamGroupRow[] {
+  return [...rows].sort((a, b) => {
+    if (b.points !== a.points) return b.points - a.points;
+    const gdA = a.gf - a.ga;
+    const gdB = b.gf - b.ga;
+    if (gdB !== gdA) return gdB - gdA;
+    if (b.gf !== a.gf) return b.gf - a.gf;
+    return b.rating - a.rating;
+  });
+}
+
+function simulateNationalNeutralScore(
+  ratingA: number,
+  ratingB: number,
+  mustHaveWinner = false
+): { scoreA: number; scoreB: number; winnerIsA: boolean; decidedByPenalties: boolean } {
+  const diff = (ratingA - ratingB) / 14;
+  const lambdaA = clamp(1.25 + diff * 0.65, 0.35, 3.2);
+  const lambdaB = clamp(1.25 - diff * 0.65, 0.35, 3.2);
+  const sampleGoals = (lam: number) => {
+    let g = 0;
+    for (let i = 0; i < 4; i++) {
+      if (Math.random() < lam / 4) g++;
+    }
+    return g;
+  };
+  const scoreA = sampleGoals(lambdaA);
+  const scoreB = sampleGoals(lambdaB);
+  if (scoreA !== scoreB) {
+    return { scoreA, scoreB, winnerIsA: scoreA > scoreB, decidedByPenalties: false };
+  }
+  const winProbA = clamp(0.5 + (ratingA - ratingB) * 0.015, 0.28, 0.72);
+  const winnerIsA = Math.random() < winProbA;
+  return {
+    scoreA,
+    scoreB,
+    winnerIsA,
+    decidedByPenalties: mustHaveWinner,
+  };
+}
+
+function applyMatchToGroupMap(
+  map: Map<string, NationalTeamGroupRow>,
+  homeCode: string,
+  awayCode: string,
+  homeGoals: number,
+  awayGoals: number
+) {
+  const h = map.get(homeCode);
+  const a = map.get(awayCode);
+  if (!h || !a) return;
+  h.played += 1;
+  a.played += 1;
+  h.gf += homeGoals;
+  h.ga += awayGoals;
+  a.gf += awayGoals;
+  a.ga += homeGoals;
+  if (homeGoals > awayGoals) {
+    h.won += 1;
+    h.points += 3;
+    a.lost += 1;
+  } else if (homeGoals < awayGoals) {
+    a.won += 1;
+    a.points += 3;
+    h.lost += 1;
+  } else {
+    h.drawn += 1;
+    a.drawn += 1;
+    h.points += 1;
+    a.points += 1;
+  }
+}
+
+export function getNationalTeamEligibilitySummary(player: PlayerProfile): {
+  u23Eligible: boolean;
+  seniorEligible: boolean;
+  u23OvrReq: number;
+  seniorOvrReq: number;
+  currentAvgRating: number;
+  minRatingReq: number;
+  tierLabel: string;
+} {
+  const seasonAvg =
+    player.seasonRatings.length > 0
+      ? player.seasonRatings.reduce((a, b) => a + b, 0) / player.seasonRatings.length
+      : 0;
+  const careerAvg =
+    (player.careerRatedApps ?? 0) > 0
+      ? (player.careerRatingSum ?? 0) / (player.careerRatedApps ?? 1)
+      : 0;
+  const currentAvgRating = Number(Math.max(seasonAvg, careerAvg).toFixed(2));
+
+  const seniorFormOk = currentAvgRating >= 6.95 || player.ovr >= 78;
+  const u23FormOk = currentAvgRating >= 6.8 || player.seasonApps >= 3 || player.ovr >= 72;
+
+  const seniorEligible = player.ovr >= 74 && seniorFormOk;
+  const u23Eligible = player.age <= 23 && player.ovr >= 70 && u23FormOk;
+
+  const tierLabel = seniorEligible
+    ? 'ผ่านเกณฑ์ทีมชาติชุดใหญ่'
+    : u23Eligible
+    ? 'ผ่านเกณฑ์ทีมชาติชุด U23'
+    : player.age <= 23
+    ? `ต้องการ OVR 70+ (U23) หรือ 74+ (ชุดใหญ่) & ฟอร์ม ≥ 6.8`
+    : `ต้องการ OVR 74+ & เรตติ้งเฉลี่ย ≥ 6.95 เพื่อติดชุดใหญ่`;
+
+  return {
+    u23Eligible,
+    seniorEligible,
+    u23OvrReq: 70,
+    seniorOvrReq: 74,
+    currentAvgRating,
+    minRatingReq: player.age <= 23 && player.ovr < 74 ? 6.8 : 6.95,
+    tierLabel,
+  };
+}
+
+function getOpponentPoolForTournament(
+  countryContinent: string,
+  tournamentId: NationalTeamTournamentId,
+  excludeCodes: string[]
+): { code: string; nameTh: string; rating: number }[] {
+  const poolKey =
+    tournamentId === 'sea_games'
+      ? 'asean'
+      : tournamentId === 'world_cup'
+      ? 'world'
+      : countryContinent === 'Asia'
+      ? 'asia'
+      : countryContinent === 'Europe'
+      ? 'europe'
+      : countryContinent === 'South America'
+      ? 'south_america'
+      : countryContinent === 'North & Central America'
+      ? 'north_america'
+      : countryContinent === 'Africa'
+      ? 'africa'
+      : 'oceania';
+
+  const base =
+    poolKey === 'world'
+      ? getAllIntlOpponentsFlat().filter((o) => o.rating >= 72)
+      : INTL_OPPONENTS_POOL[poolKey] || INTL_OPPONENTS_POOL.asia;
+
+  const excluded = new Set(excludeCodes);
+  const filtered = base.filter((o) => !excluded.has(o.code));
+  if (filtered.length >= 6) return filtered;
+  const fallback = getAllIntlOpponentsFlat().filter((o) => !excluded.has(o.code));
+  return [...filtered, ...fallback.filter((f) => !filtered.some((x) => x.code === f.code))];
+}
+
+export function evaluateNationalTeamCallup(
+  save: CareerSave,
+  triggerMode: 'break' | 'season_end',
+  overrideSeasonAvg?: number
+): CareerSave {
+  if (save.activeIntlCallup || save.player.injuryWeeks > 0) {
+    return save;
+  }
+
+  const { player } = save;
+  const country = getCountryByCode(player.nationalityCode);
+  const seasonAvg =
+    overrideSeasonAvg && overrideSeasonAvg > 0
+      ? overrideSeasonAvg
+      : player.seasonRatings.length > 0
+      ? player.seasonRatings.reduce((a, b) => a + b, 0) / player.seasonRatings.length
+      : 0;
+  const careerAvg =
+    (player.careerRatedApps ?? 0) > 0
+      ? (player.careerRatingSum ?? 0) / (player.careerRatedApps ?? 1)
+      : 0;
+  const bestAvg = Math.max(seasonAvg, careerAvg);
+
+  const seniorQualifies =
+    player.ovr >= 74 && (bestAvg >= 6.95 || player.ovr >= 78);
+  const u23Qualifies =
+    player.age <= 23 &&
+    player.ovr >= 70 &&
+    (bestAvg >= 6.8 || player.seasonApps >= 3 || player.ovr >= 72);
+
+  if (!seniorQualifies && !u23Qualifies) {
+    return save;
+  }
+
+  let tier: NationalTeamTier = seniorQualifies ? 'SENIOR' : 'U23';
+  if (
+    triggerMode === 'season_end' &&
+    country.isASEAN &&
+    player.age <= 23 &&
+    player.ovr < 76 &&
+    !(player.intlCareer?.tournamentsPlayed || []).includes('ซีเกมส์ (SEA Games Football)')
+  ) {
+    tier = 'U23';
+  }
+
+  let tournamentId: NationalTeamTournamentId = 'world_cup_qual';
+  let tournamentNameTh = 'ฟุตบอลโลก รอบคัดเลือก (World Cup Qualifiers)';
+  let tournamentSubtitle = 'รอบแบ่งกลุ่ม 4 ทีม · คัด 2 ทีมหัวตารางสู่รอบสุดท้ายฟุตบอลโลก';
+  let hasKnockoutStage = false;
+
+  if (tier === 'U23') {
+    const seaGamesBreakWeek = Math.round((save.totalWeeksInSeason || 30) * 0.75);
+    if (country.isASEAN && (triggerMode === 'season_end' || save.week >= seaGamesBreakWeek)) {
+      tournamentId = 'sea_games';
+      tournamentNameTh = 'ซีเกมส์ (SEA Games Football)';
+      tournamentSubtitle = 'รอบแบ่งกลุ่ม 3 นัด -> รอบ 8 ทีม -> รอบรองฯ -> ชิงเหรียญทอง';
+      hasKnockoutStage = true;
+    } else if (country.continent === 'Asia') {
+      tournamentId = 'u23_continental';
+      tournamentNameTh = 'AFC U23 Asian Cup';
+      tournamentSubtitle = 'ชิงแชมป์เอเชีย U23 (รอบแบ่งกลุ่ม 3 นัด + รอบน็อกเอาต์)';
+      hasKnockoutStage = true;
+    } else {
+      tournamentId = 'u23_continental';
+      tournamentNameTh = 'ศึก U23 ชิงแชมป์ทวีป';
+      tournamentSubtitle = 'ทัวร์นาเมนต์เยาวชนระดับทวีป (รอบแบ่งกลุ่ม + รอบน็อกเอาต์)';
+      hasKnockoutStage = true;
+    }
+  } else if (triggerMode === 'season_end') {
+    const shouldPlayWorldCup =
+      Boolean(player.intlCareer?.worldCupQualified) ||
+      (save.season >= 2 && save.season % 2 === 0 && player.ovr >= 78);
+
+    if (shouldPlayWorldCup) {
+      tournamentId = 'world_cup';
+      tournamentNameTh = 'ฟุตบอลโลก รอบสุดท้าย (FIFA World Cup)';
+      tournamentSubtitle = 'มหกรรมลูกหนังโลก (รอบแบ่งกลุ่ม 4 ทีม + รอบน็อกเอาต์)';
+      hasKnockoutStage = true;
+    } else if (country.continent === 'Asia') {
+      tournamentId = 'asian_cup';
+      tournamentNameTh = 'เอเชียนคัพ (AFC Asian Cup)';
+      tournamentSubtitle = 'ชิงแชมป์เอเชีย (รอบแบ่งกลุ่ม 3 นัด -> รอบ 8 ทีม -> ชิงชนะเลิศ)';
+      hasKnockoutStage = true;
+    } else {
+      tournamentId = 'continental_cup';
+      tournamentNameTh =
+        country.continent === 'Europe'
+          ? 'ยูโร (UEFA Euro Championship)'
+          : country.continent === 'South America'
+          ? 'โคปา อเมริกา (Copa América)'
+          : country.continent === 'North & Central America'
+          ? 'คอนคาเคฟ โกลด์ คัพ'
+          : country.continent === 'Africa'
+          ? 'แอฟริกา คัพ ออฟ เนชันส์ (AFCON)'
+          : 'OFC Nations Cup';
+      tournamentSubtitle = 'ชิงแชมป์ระดับทวีป (รอบแบ่งกลุ่ม 3 นัด + รอบน็อกเอาต์)';
+      hasKnockoutStage = true;
+    }
+  } else {
+    tournamentId = 'world_cup_qual';
+    tournamentNameTh = 'คัดบอลโลก (World Cup Qualifiers)';
+    tournamentSubtitle = 'รอบแบ่งกลุ่ม 4 ทีม (3 นัด) · ติด Top 2 เพื่อคว้าตั๋วสู่ฟุตบอลโลก';
+    hasKnockoutStage = false;
+  }
+
+  const pool = getOpponentPoolForTournament(country.continent, tournamentId, [country.code]);
+  const shuffled = [...pool].sort(() => Math.random() - 0.5);
+  const groupOpponents = [
+    shuffled[0] ?? { code: 'VNM', nameTh: 'ทีมชาติเวียดนาม', rating: 67 },
+    shuffled[1] ?? { code: 'IDN', nameTh: 'ทีมชาติอินโดนีเซีย', rating: 66 },
+    shuffled[2] ?? { code: 'AUS', nameTh: 'ทีมชาติออสเตรเลีย', rating: 76 },
+  ];
+
+  const tierRatingShift = tier === 'U23' ? -6 : 0;
+  const teamNameTh =
+    tier === 'U23' ? `ทีมชาติ${country.nameTh} U23` : `ทีมชาติ${country.nameTh}`;
+  const playerTeamRating = clamp(
+    Math.round((country.footballRank + player.ovr) / 2) + tierRatingShift,
+    56,
+    89
+  );
+
+  const fixtures: NationalTeamMatchFixture[] = groupOpponents.map((opp, idx) => ({
+    matchIndex: idx,
+    roundLabel:
+      tournamentId === 'world_cup_qual'
+        ? `รอบคัดเลือก กลุ่ม · นัดที่ ${idx + 1}`
+        : `รอบแบ่งกลุ่ม · นัดที่ ${idx + 1}`,
+    opponentCountryCode: opp.code,
+    opponentNameTh: tier === 'U23' ? `${opp.nameTh} U23` : opp.nameTh,
+    opponentRating: clamp(opp.rating + tierRatingShift, 55, 89),
+    isNeutralOrHome: idx % 2 === 0,
+  }));
+
+  const groupStandings: NationalTeamGroupRow[] = [
+    {
+      countryCode: country.code,
+      teamNameTh,
+      rating: playerTeamRating,
+      played: 0,
+      won: 0,
+      drawn: 0,
+      lost: 0,
+      gf: 0,
+      ga: 0,
+      points: 0,
+      isPlayerTeam: true,
+    },
+    ...groupOpponents.map((opp) => ({
+      countryCode: opp.code,
+      teamNameTh: tier === 'U23' ? `${opp.nameTh} U23` : opp.nameTh,
+      rating: clamp(opp.rating + tierRatingShift, 55, 89),
+      played: 0,
+      won: 0,
+      drawn: 0,
+      lost: 0,
+      gf: 0,
+      ga: 0,
+      points: 0,
+      isPlayerTeam: false,
+    })),
+  ];
+
+  const groupLetters = ['กลุ่ม A', 'กลุ่ม B', 'กลุ่ม C', 'กลุ่ม D'];
+  const groupName = groupLetters[(save.season + save.week) % groupLetters.length];
+  const triggerLabel =
+    triggerMode === 'season_end' ? 'ทัวร์นาเมนต์ปิดฤดูกาล' : 'ฟีฟ่าเดย์ พักเบรกทีมชาติ';
+
+  const callup: NationalTeamCallup = {
+    id: `intl_${save.season}_${save.week}_${Date.now()}`,
+    season: save.season,
+    week: save.week,
+    triggerLabel,
+    countryCode: country.code,
+    teamNameTh,
+    tier,
+    tournamentId,
+    tournamentNameTh,
+    tournamentSubtitle,
+    status: 'pending',
+    isKnockout: hasKnockoutStage,
+    hasKnockoutStage,
+    currentStage: 'group',
+    groupName,
+    groupStandings,
+    knockoutBracket: hasKnockoutStage ? { qf: [], sf: [], final: null } : undefined,
+    fixtures,
+    currentFixtureIndex: 0,
+  };
+
+  return {
+    ...save,
+    activeIntlCallup: callup,
+    lastIntlTournamentSnapshot: callup,
+    careerLogs: [
+      {
+        id: `intl_call_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'NATIONAL' as const,
+        text: `ติดโผรายชื่อทีมชาติ! ${teamNameTh} เรียกตัวลุยศึก ${tournamentNameTh} (${groupName})`,
+      },
+      ...save.careerLogs,
+    ].slice(0, 60),
+  };
+}
+
+export function acceptNationalTeamCallup(save: CareerSave): CareerSave {
+  if (!save.activeIntlCallup) return save;
+  const acceptedCamp: NationalTeamCallup = {
+    ...save.activeIntlCallup,
+    status: 'accepted',
+  };
+  const prevIntl = save.player.intlCareer ?? createEmptyIntlCareer();
+  const nextTrust = clamp((prevIntl.coachTrust ?? 70) + 3, 10, 100);
+  return {
+    ...save,
+    player: {
+      ...save.player,
+      intlCareer: {
+        ...prevIntl,
+        coachTrust: nextTrust,
+      },
+    },
+    activeIntlCallup: acceptedCamp,
+    lastIntlTournamentSnapshot: acceptedCamp,
+    lastIntlCampResult: null,
+  };
+}
+
+export function declineNationalTeamCallup(save: CareerSave): CareerSave {
+  if (!save.activeIntlCallup) return save;
+  const camp = save.activeIntlCallup;
+  const prevIntl = save.player.intlCareer ?? createEmptyIntlCareer();
+  const nextTrust = clamp((prevIntl.coachTrust ?? 70) - 8, 10, 100);
+  return {
+    ...save,
+    player: {
+      ...save.player,
+      reputation: clamp((save.player.reputation ?? 40) - 2, 0, 100),
+      intlCareer: {
+        ...prevIntl,
+        coachTrust: nextTrust,
+      },
+    },
+    activeIntlCallup: null,
+    careerLogs: [
+      {
+        id: `intl_dec_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'NATIONAL' as const,
+        text: `ขอถอนตัวจาก ${camp.teamNameTh} (${camp.tournamentNameTh}) เพื่อพักฟื้นร่างกายให้สโมสร`,
+      },
+      ...save.careerLogs,
+    ].slice(0, 60),
+  };
+}
+
+export function prepareNationalTeamLiveMatch(save: CareerSave): LiveMatchPlan | null {
+  const camp = save.activeIntlCallup;
+  if (!camp || camp.status !== 'accepted') return null;
+  const fixture = camp.fixtures[camp.currentFixtureIndex];
+  if (!fixture) return null;
+
+  const { player } = save;
+  const country = getCountryByCode(camp.countryCode);
+  const myColors = getNationalTeamColors(camp.countryCode);
+  const oppColors = getNationalTeamColors(fixture.opponentCountryCode);
+  const effectiveProfile = getEffectivePlayerStats(player);
+
+  const ntTeamRating = clamp(
+    Math.round((country.footballRank + effectiveProfile.effectiveOvr) / 2),
+    58,
+    88
+  );
+
+  const ntClub: Club = {
+    id: `nt_${camp.countryCode}`,
+    name: camp.teamNameTh,
+    shortCode: camp.countryCode,
+    leagueId: save.contract.leagueId,
+    prestige: ntTeamRating,
+    attack: ntTeamRating + 1,
+    defense: ntTeamRating,
+    wageBudgetTier: 1,
+    primaryColor: myColors.primary,
+    secondaryColor: myColors.secondary,
+    kitPattern: 'solid',
+    foreignSlotsUsed: 0,
+  };
+
+  const oppClub: Club = {
+    id: `nt_${fixture.opponentCountryCode}`,
+    name: fixture.opponentNameTh,
+    shortCode: fixture.opponentCountryCode,
+    leagueId: save.contract.leagueId,
+    prestige: fixture.opponentRating,
+    attack: fixture.opponentRating + 1,
+    defense: fixture.opponentRating,
+    wageBudgetTier: 1,
+    primaryColor: oppColors.primary,
+    secondaryColor: oppColors.secondary,
+    kitPattern: 'solid',
+    foreignSlotsUsed: 0,
+  };
+
+  const virtualLeague: League = {
+    ...getLeagueById(save.contract.leagueId),
+    id: `intl_${camp.tournamentId}`,
+    name: camp.tournamentNameTh,
+    prestige: camp.tier === 'SENIOR' ? 88 : 74,
+    difficulty: fixture.opponentRating,
+  };
+
+  const basePlan = createLiveMatchPlan({
+    ...save,
+    teamFormation: save.teamFormation ?? '4-3-3',
+    teamTactic: save.teamTactic ?? 'possession',
+  });
+
+  const teamFormation: FormationType = save.teamFormation ?? '4-3-3';
+  const teamTactic: TacticalStyle = save.teamTactic ?? 'possession';
+  const oppTactics = getOpponentClubTactics(oppClub);
+  const roleFit = resolvePlayerSlotInFormation(teamFormation, player.primaryPos, player.secondaryPos);
+
+  const isAtk = ['ST', 'LW', 'RW', 'CAM'].includes(player.primaryPos);
+  const isMid = ['CM', 'CDM'].includes(player.primaryPos);
+  const isGk = player.primaryPos === 'GK';
+  const pool: MatchDecisionCategory[] = isGk
+    ? ['GK_SAVE', 'GK_SAVE', 'DEFEND_DUEL', 'FINAL_PASS', 'FREE_KICK']
+    : isAtk
+    ? ['DRIBBLE_1V1', 'PENALTY', 'FINAL_PASS', 'FREE_KICK', 'FINAL_PASS']
+    : isMid
+    ? ['FINAL_PASS', 'DRIBBLE_1V1', 'DEFEND_DUEL', 'FREE_KICK', 'PENALTY']
+    : ['DEFEND_DUEL', 'FINAL_PASS', 'FREE_KICK', 'DEFEND_DUEL', 'PENALTY'];
+  const minutes = [15, 34, 53, 71, 84];
+  const decisions = minutes.map((m, idx) =>
+    buildDecisionPrompt(pool[idx % pool.length], m, idx, oppClub.name)
+  );
+
+  const sim = simulateClubMatch(ntClub, oppClub);
+  const ambientEvents: AmbientMatchEvent[] = [];
+  if (sim.homeGoals > 0) {
+    ambientEvents.push({
+      minute: 23,
+      side: 'user_team',
+      teamGoalDelta: 1,
+      opponentGoalDelta: 0,
+      event: {
+        minute: 23,
+        type: 'GOAL',
+        text: `${camp.teamNameTh} ต่อบอลเฉียบคมยิงขึ้นนำ ${oppClub.name}!`,
+        isPlayerHighlight: false,
+      },
+    });
+  }
+  if (sim.awayGoals > 0) {
+    ambientEvents.push({
+      minute: 62,
+      side: 'opponent',
+      teamGoalDelta: 0,
+      opponentGoalDelta: 1,
+      event: {
+        minute: 62,
+        type: 'CHANCE',
+        text: `${oppClub.name} ฉวยโอกาสสวนกลับยิงประตูได้สำเร็จ`,
+        isPlayerHighlight: false,
+      },
+    });
+  }
+
+  return {
+    ...basePlan,
+    club: ntClub,
+    opponent: oppClub,
+    league: virtualLeague,
+    isHome: fixture.isNeutralOrHome,
+    startingChance: 92,
+    teamFormation,
+    teamTactic,
+    opponentFormation: oppTactics.formation,
+    opponentTactic: oppTactics.tactic,
+    playerRoleLabel: roleFit.slot.roleTitleTh,
+    decisions,
+    ambientEvents,
+    initialRating: 6.5,
+    spotlight: {
+      kind: 'title_decider',
+      title: `${camp.tournamentNameTh} · ${fixture.roundLabel}`,
+      subtitle: `ลงสนามในนาม ${camp.teamNameTh}`,
+      expectationText:
+        camp.currentStage && camp.currentStage !== 'group'
+          ? 'เกมน็อกเอาต์ตัดสินเข้ารอบ — ห้ามพลาด!'
+          : 'เก็บแต้มสำคัญในรอบแบ่งกลุ่มให้ทีมชาติ',
+      moraleBonus: 6,
+      reputationBonus: 5,
+      moneyBonus: 0,
+      accentTone: 'gold',
+    },
+    isInternational: true,
+    intlTournamentName: camp.tournamentNameTh,
+    intlRoundLabel: fixture.roundLabel,
+    intlTier: camp.tier,
+  };
+}
+
+export function commitNationalTeamMatch(
+  save: CareerSave,
+  summary: InteractiveMatchSummary
+): CareerSave {
+  const camp = save.activeIntlCallup;
+  if (!camp) return save;
+
+  const { player } = save;
+  const country = getCountryByCode(camp.countryCode);
+  const { plan, teamScore, opponentScore, playerGoals, playerAssists, rating } = summary;
+  const finalRating = Number(Math.max(5.0, Math.min(10.0, rating)).toFixed(1));
+  const idx = camp.currentFixtureIndex;
+  const currentFx = camp.fixtures[idx];
+  if (!currentFx) return save;
+
+  const currentStage = camp.currentStage ?? (camp.isKnockout && !camp.groupStandings ? 'sf' : 'group');
+  const isKnockoutMatch = currentStage !== 'group';
+
+  let wonMatch = teamScore > opponentScore;
+  let decidedByPenalties = false;
+  if (isKnockoutMatch && teamScore === opponentScore) {
+    decidedByPenalties = true;
+    const penWinProb = clamp(0.5 + (finalRating - 6.8) * 0.12, 0.3, 0.8);
+    wonMatch = Math.random() < penWinProb;
+  }
+
+  let updatedFixtures = camp.fixtures.map((fx, i) =>
+    i === idx
+      ? {
+          ...fx,
+          played: true,
+          teamScore,
+          opponentScore,
+          playerGoals,
+          playerAssists,
+          rating: finalRating,
+          decidedByPenalties,
+        }
+      : fx
+  );
+
+  // Decrement equipped gear matches on international match too
+  const nextEquippedGear: EquippedGearBuff[] = [];
+  for (const gear of player.equippedGear || []) {
+    const rem = gear.remainingMatches - 1;
+    if (rem > 0) nextEquippedGear.push({ ...gear, remainingMatches: rem });
+  }
+
+  const staffSummary = getPersonalStaffSummary(player);
+  const prevIntl = player.intlCareer ?? createEmptyIntlCareer();
+  const isSenior = camp.tier === 'SENIOR';
+
+  let nextGroupStandings = camp.groupStandings
+    ? camp.groupStandings.map((r) => ({ ...r }))
+    : undefined;
+  let nextKnockoutBracket: NationalTeamKnockoutBracket | undefined = camp.knockoutBracket
+    ? {
+        qf: camp.knockoutBracket.qf.map((m) => ({ ...m })),
+        sf: camp.knockoutBracket.sf.map((m) => ({ ...m })),
+        final: camp.knockoutBracket.final ? { ...camp.knockoutBracket.final } : null,
+      }
+    : undefined;
+  let nextStage: 'group' | 'qf' | 'sf' | 'final' = currentStage;
+  let nextFixtureIndex = idx + 1;
+  let campFinished = false;
+  let wonTournament = false;
+  let trophyGain = 0;
+  let repBonus = finalRating >= 7.5 ? 2 : 1;
+  let worldCupQualifiedGain = Boolean(prevIntl.worldCupQualified);
+  let eliminatedInStage = camp.eliminatedInStage;
+  let finalSummaryText = '';
+  let finishLabel = camp.tournamentNameTh;
+
+  const lookupRating = (code: string): number => {
+    const found =
+      nextGroupStandings?.find((r) => r.countryCode === code)?.rating ??
+      getAllIntlOpponentsFlat().find((o) => o.code === code)?.rating ??
+      74;
+    return camp.tier === 'U23' ? clamp(found - 6, 55, 86) : found;
+  };
+
+  if (currentStage === 'group' && nextGroupStandings) {
+    const rowMap = new Map<string, NationalTeamGroupRow>(
+      nextGroupStandings.map((r) => [r.countryCode, r])
+    );
+    applyMatchToGroupMap(
+      rowMap,
+      camp.countryCode,
+      currentFx.opponentCountryCode,
+      teamScore,
+      opponentScore
+    );
+
+    // Simulate the parallel match in the 4-team group so all 4 teams stay synced
+    const opponentsInOrder = updatedFixtures.slice(0, 3).map((f) => f.opponentCountryCode);
+    const otherOppCodes = opponentsInOrder.filter((c) => c !== currentFx.opponentCountryCode);
+    if (otherOppCodes.length === 2) {
+      const [cA, cB] = otherOppCodes;
+      const rA = rowMap.get(cA)?.rating ?? 72;
+      const rB = rowMap.get(cB)?.rating ?? 72;
+      const simOther = simulateNationalNeutralScore(rA, rB, false);
+      applyMatchToGroupMap(rowMap, cA, cB, simOther.scoreA, simOther.scoreB);
+    }
+
+    nextGroupStandings = sortNationalGroupRows(Array.from(rowMap.values()));
+
+    if (idx < 2) {
+      campFinished = false;
+      nextStage = 'group';
+      nextFixtureIndex = idx + 1;
+    } else {
+      // Group stage finished! Determine placement (1..4)
+      const rankIdx = nextGroupStandings.findIndex((r) => r.countryCode === camp.countryCode);
+      const groupRank = rankIdx >= 0 ? rankIdx + 1 : 1;
+
+      if (!camp.hasKnockoutStage) {
+        campFinished = true;
+        if (groupRank <= 2) {
+          worldCupQualifiedGain = true;
+          repBonus += 4;
+          finishLabel = `ผ่านรอบคัดเลือก (อันดับ #${groupRank} ${camp.groupName ?? 'กลุ่ม'})`;
+          finalSummaryText = `${camp.teamNameTh} คว้าอันดับ #${groupRank} ${camp.groupName ?? ''} ผ่านเข้าสู่ศึกฟุตบอลโลก รอบสุดท้ายสำเร็จ!`;
+        } else {
+          finishLabel = `อันดับ #${groupRank} รอบคัดเลือก`;
+          finalSummaryText = `จบภารกิจ ${camp.tournamentNameTh}: ${camp.teamNameTh} จบอันดับ #${groupRank} ใน${camp.groupName ?? 'กลุ่ม'} พลาดตั๋วรอบสุดท้ายอย่างน่าเสียดาย`;
+        }
+      } else if (groupRank > 2) {
+        campFinished = true;
+        eliminatedInStage = 'รอบแบ่งกลุ่ม';
+        finishLabel = `ตกรอบแบ่งกลุ่ม (อันดับ #${groupRank})`;
+        finalSummaryText = `${camp.teamNameTh} จบอันดับ #${groupRank} ${camp.groupName ?? 'รอบแบ่งกลุ่ม'} (${nextGroupStandings[rankIdx]?.points ?? 0} คะแนน) หยุดเส้นทางไว้ที่รอบแบ่งกลุ่ม`;
+      } else {
+        // Qualified Top 2 -> Build 8-team Quarter-Finals!
+        const otherQualifier =
+          nextGroupStandings.find((r, rIdx) => rIdx < 2 && r.countryCode !== camp.countryCode) ??
+          nextGroupStandings[1];
+        const excludeCodes = nextGroupStandings.map((r) => r.countryCode);
+        const extraPool = [...getOpponentPoolForTournament(country.continent, camp.tournamentId, excludeCodes)].sort(
+          () => Math.random() - 0.5
+        );
+        const qOpps = Array.from({ length: 6 }, (_, i) => {
+          const picked = extraPool[i] ?? getAllIntlOpponentsFlat()[i % 8];
+          return {
+            code: picked.code,
+            nameTh: camp.tier === 'U23' ? `${picked.nameTh} U23` : picked.nameTh,
+            rating: clamp(picked.rating + (camp.tier === 'U23' ? -6 : 0), 55, 89),
+          };
+        });
+
+        const qfOpp = qOpps[0];
+        const qfMatches: NationalTeamBracketMatch[] = [
+          {
+            id: 'qf_1',
+            round: 'qf',
+            label: 'รอบ 8 ทีม คู่ที่ 1',
+            homeCode: camp.countryCode,
+            homeNameTh: camp.teamNameTh,
+            awayCode: qfOpp.code,
+            awayNameTh: qfOpp.nameTh,
+            isPlayerMatch: true,
+            played: false,
+          },
+          {
+            id: 'qf_2',
+            round: 'qf',
+            label: 'รอบ 8 ทีม คู่ที่ 2',
+            homeCode: qOpps[1].code,
+            homeNameTh: qOpps[1].nameTh,
+            awayCode: qOpps[2].code,
+            awayNameTh: qOpps[2].nameTh,
+            played: false,
+          },
+          {
+            id: 'qf_3',
+            round: 'qf',
+            label: 'รอบ 8 ทีม คู่ที่ 3',
+            homeCode: otherQualifier.countryCode,
+            homeNameTh: otherQualifier.teamNameTh,
+            awayCode: qOpps[3].code,
+            awayNameTh: qOpps[3].nameTh,
+            played: false,
+          },
+          {
+            id: 'qf_4',
+            round: 'qf',
+            label: 'รอบ 8 ทีม คู่ที่ 4',
+            homeCode: qOpps[4].code,
+            homeNameTh: qOpps[4].nameTh,
+            awayCode: qOpps[5].code,
+            awayNameTh: qOpps[5].nameTh,
+            played: false,
+          },
+        ];
+
+        nextKnockoutBracket = { qf: qfMatches, sf: [], final: null };
+        updatedFixtures = [
+          ...updatedFixtures,
+          {
+            matchIndex: 3,
+            roundLabel: 'รอบ 8 ทีมสุดท้าย (Quarter-Final)',
+            opponentCountryCode: qfOpp.code,
+            opponentNameTh: qfOpp.nameTh,
+            opponentRating: qfOpp.rating,
+            isNeutralOrHome: true,
+          },
+        ];
+        nextStage = 'qf';
+        nextFixtureIndex = 3;
+        campFinished = false;
+      }
+    }
+  } else if (currentStage === 'qf' && nextKnockoutBracket) {
+    const resolvedQf = nextKnockoutBracket.qf.map((m) => {
+      if (m.isPlayerMatch) {
+        return {
+          ...m,
+          homeScore: teamScore,
+          awayScore: opponentScore,
+          winnerCode: wonMatch ? m.homeCode : m.awayCode,
+          played: true,
+          decidedByPenalties,
+        };
+      }
+      const sim = simulateNationalNeutralScore(lookupRating(m.homeCode), lookupRating(m.awayCode), true);
+      return {
+        ...m,
+        homeScore: sim.scoreA,
+        awayScore: sim.scoreB,
+        winnerCode: sim.winnerIsA ? m.homeCode : m.awayCode,
+        played: true,
+        decidedByPenalties: sim.decidedByPenalties,
+      };
+    });
+
+    const getWinnerInfo = (m: NationalTeamBracketMatch) =>
+      m.winnerCode === m.homeCode
+        ? { code: m.homeCode, nameTh: m.homeNameTh }
+        : { code: m.awayCode, nameTh: m.awayNameTh };
+
+    const w1 = getWinnerInfo(resolvedQf[0]);
+    const w2 = getWinnerInfo(resolvedQf[1]);
+    const w3 = getWinnerInfo(resolvedQf[2]);
+    const w4 = getWinnerInfo(resolvedQf[3]);
+
+    const sfMatches: NationalTeamBracketMatch[] = [
+      {
+        id: 'sf_1',
+        round: 'sf',
+        label: 'รอบรองชนะเลิศ คู่ที่ 1',
+        homeCode: w1.code,
+        homeNameTh: w1.nameTh,
+        awayCode: w2.code,
+        awayNameTh: w2.nameTh,
+        isPlayerMatch: wonMatch,
+        played: false,
+      },
+      {
+        id: 'sf_2',
+        round: 'sf',
+        label: 'รอบรองชนะเลิศ คู่ที่ 2',
+        homeCode: w3.code,
+        homeNameTh: w3.nameTh,
+        awayCode: w4.code,
+        awayNameTh: w4.nameTh,
+        played: false,
+      },
+    ];
+
+    nextKnockoutBracket = {
+      ...nextKnockoutBracket,
+      qf: resolvedQf,
+      sf: sfMatches,
+    };
+
+    if (!wonMatch) {
+      campFinished = true;
+      eliminatedInStage = 'รอบ 8 ทีมสุดท้าย';
+      finishLabel = 'รอบ 8 ทีมสุดท้าย (Quarter-Finalist)';
+      finalSummaryText = `${camp.teamNameTh} หยุดเส้นทาง ${camp.tournamentNameTh} ที่รอบ 8 ทีมสุดท้าย หลังพ่าย ${currentFx.opponentNameTh} ${teamScore}-${opponentScore}${decidedByPenalties ? ' (ดวลจุดโทษ)' : ''}`;
+    } else {
+      updatedFixtures = [
+        ...updatedFixtures,
+        {
+          matchIndex: 4,
+          roundLabel: 'รอบรองชนะเลิศ (Semi-Final)',
+          opponentCountryCode: w2.code,
+          opponentNameTh: w2.nameTh,
+          opponentRating: lookupRating(w2.code),
+          isNeutralOrHome: true,
+        },
+      ];
+      nextStage = 'sf';
+      nextFixtureIndex = 4;
+      campFinished = false;
+    }
+  } else if (currentStage === 'sf' && nextKnockoutBracket && nextKnockoutBracket.sf.length >= 2) {
+    const resolvedSf = nextKnockoutBracket.sf.map((m) => {
+      if (m.isPlayerMatch) {
+        return {
+          ...m,
+          homeScore: teamScore,
+          awayScore: opponentScore,
+          winnerCode: wonMatch ? m.homeCode : m.awayCode,
+          played: true,
+          decidedByPenalties,
+        };
+      }
+      const sim = simulateNationalNeutralScore(lookupRating(m.homeCode), lookupRating(m.awayCode), true);
+      return {
+        ...m,
+        homeScore: sim.scoreA,
+        awayScore: sim.scoreB,
+        winnerCode: sim.winnerIsA ? m.homeCode : m.awayCode,
+        played: true,
+        decidedByPenalties: sim.decidedByPenalties,
+      };
+    });
+
+    const w1 =
+      resolvedSf[0].winnerCode === resolvedSf[0].homeCode
+        ? { code: resolvedSf[0].homeCode, nameTh: resolvedSf[0].homeNameTh }
+        : { code: resolvedSf[0].awayCode, nameTh: resolvedSf[0].awayNameTh };
+    const w2 =
+      resolvedSf[1].winnerCode === resolvedSf[1].homeCode
+        ? { code: resolvedSf[1].homeCode, nameTh: resolvedSf[1].homeNameTh }
+        : { code: resolvedSf[1].awayCode, nameTh: resolvedSf[1].awayNameTh };
+
+    nextKnockoutBracket = {
+      ...nextKnockoutBracket,
+      sf: resolvedSf,
+      final: {
+        id: 'final_1',
+        round: 'final',
+        label: 'รอบชิงชนะเลิศ (Grand Final)',
+        homeCode: w1.code,
+        homeNameTh: w1.nameTh,
+        awayCode: w2.code,
+        awayNameTh: w2.nameTh,
+        isPlayerMatch: wonMatch,
+        played: false,
+      },
+    };
+
+    if (!wonMatch) {
+      campFinished = true;
+      eliminatedInStage = 'รอบรองชนะเลิศ';
+      repBonus += 2;
+      finishLabel = 'รอบรองชนะเลิศ (Top 4)';
+      finalSummaryText = `${camp.teamNameTh} เข้าถึงรอบรองชนะเลิศ ${camp.tournamentNameTh} ก่อนพ่าย ${currentFx.opponentNameTh} ${teamScore}-${opponentScore}${decidedByPenalties ? ' (ดวลจุดโทษ)' : ''}`;
+    } else {
+      updatedFixtures = [
+        ...updatedFixtures,
+        {
+          matchIndex: 5,
+          roundLabel: 'รอบชิงชนะเลิศ (Grand Final)',
+          opponentCountryCode: w2.code,
+          opponentNameTh: w2.nameTh,
+          opponentRating: lookupRating(w2.code),
+          isNeutralOrHome: true,
+        },
+      ];
+      nextStage = 'final';
+      nextFixtureIndex = 5;
+      campFinished = false;
+    }
+  } else {
+    // Final match OR legacy 2-match knockout fallback
+    if (nextKnockoutBracket?.final) {
+      nextKnockoutBracket = {
+        ...nextKnockoutBracket,
+        final: {
+          ...nextKnockoutBracket.final,
+          homeScore: teamScore,
+          awayScore: opponentScore,
+          winnerCode: wonMatch
+            ? nextKnockoutBracket.final.homeCode
+            : nextKnockoutBracket.final.awayCode,
+          played: true,
+          decidedByPenalties,
+        },
+      };
+    }
+
+    const isLegacyEarlyLoss = !camp.groupStandings && camp.isKnockout && idx === 0 && !wonMatch;
+    if (!camp.groupStandings && idx + 1 < updatedFixtures.length && !isLegacyEarlyLoss) {
+      campFinished = false;
+      nextFixtureIndex = idx + 1;
+    } else {
+      campFinished = true;
+      if (isLegacyEarlyLoss) {
+        wonTournament = false;
+        finishLabel = 'รอบรองชนะเลิศ';
+        finalSummaryText = `${camp.teamNameTh} หยุดเส้นทาง ${camp.tournamentNameTh} ไว้ที่รอบรองชนะเลิศ`;
+      } else if (camp.isKnockout) {
+        if (wonMatch) {
+          wonTournament = true;
+          trophyGain = 1;
+          repBonus += camp.tournamentId === 'world_cup' ? 10 : 6;
+          finishLabel = `แชมป์ ${camp.tournamentNameTh}`;
+          finalSummaryText = `คว้าแชมป์ ${camp.tournamentNameTh}! ${camp.teamNameTh} เอาชนะ ${currentFx.opponentNameTh} ${teamScore}-${opponentScore}${decidedByPenalties ? ' (ชนะดวลจุดโทษ)' : ''} ในรอบชิงชนะเลิศ!`;
+        } else {
+          wonTournament = false;
+          repBonus += 3;
+          finishLabel = `รองแชมป์ ${camp.tournamentNameTh}`;
+          finalSummaryText = `${camp.teamNameTh} คว้ารองแชมป์ ${camp.tournamentNameTh} หลังพ่ายรอบชิง ${teamScore}-${opponentScore}${decidedByPenalties ? ' (แพ้ดวลจุดโทษ)' : ''}`;
+        }
+      } else {
+        const totalWins = updatedFixtures.filter((f) => (f.teamScore ?? 0) > (f.opponentScore ?? 0)).length;
+        finishLabel = `จบรอบคัดเลือก (ชนะ ${totalWins}/${updatedFixtures.length} นัด)`;
+        finalSummaryText = `จบโปรแกรม ${camp.tournamentNameTh}: ชนะ ${totalWins}/${updatedFixtures.length} นัด`;
+      }
+    }
+  }
+
+  const trustGain =
+    (wonMatch ? 4 : teamScore === opponentScore ? 2 : -1) +
+    (finalRating >= 7.8 ? 3 : finalRating < 6.0 ? -3 : 0) +
+    (wonTournament ? 5 : 0);
+  const nextTrust = clamp((prevIntl.coachTrust ?? 70) + trustGain, 10, 100);
+
+  const tournamentsPlayed = prevIntl.tournamentsPlayed.includes(camp.tournamentNameTh)
+    ? prevIntl.tournamentsPlayed
+    : [...prevIntl.tournamentsPlayed, camp.tournamentNameTh];
+
+  const prevHonors = Array.isArray(prevIntl.honorsHistory) ? prevIntl.honorsHistory : [];
+  let nextHonors = prevHonors;
+  if (campFinished) {
+    const playedFixtures = updatedFixtures.filter((f) => f.played);
+    const honorEntry: NationalTeamHonorRecord = {
+      id: `nth_${camp.id}`,
+      season: save.season,
+      tournamentId: camp.tournamentId,
+      tournamentNameTh: camp.tournamentNameTh,
+      tier: camp.tier,
+      finishLabel,
+      wonTitle: wonTournament,
+      capsInTournament: playedFixtures.length,
+      goalsInTournament: playedFixtures.reduce((s, f) => s + (f.playerGoals ?? 0), 0),
+      assistsInTournament: playedFixtures.reduce((s, f) => s + (f.playerAssists ?? 0), 0),
+    };
+    nextHonors = [honorEntry, ...prevHonors.filter((h) => h.id !== honorEntry.id)];
+  }
+
+  const nextIntl: InternationalCareerRecord = {
+    seniorCaps: prevIntl.seniorCaps + (isSenior ? 1 : 0),
+    seniorGoals: prevIntl.seniorGoals + (isSenior ? playerGoals : 0),
+    seniorAssists: prevIntl.seniorAssists + (isSenior ? playerAssists : 0),
+    u23Caps: prevIntl.u23Caps + (!isSenior ? 1 : 0),
+    u23Goals: prevIntl.u23Goals + (!isSenior ? playerGoals : 0),
+    u23Assists: prevIntl.u23Assists + (!isSenior ? playerAssists : 0),
+    totalCaps: prevIntl.totalCaps + 1,
+    totalGoals: prevIntl.totalGoals + playerGoals,
+    totalAssists: prevIntl.totalAssists + playerAssists,
+    intlTrophies: prevIntl.intlTrophies + trophyGain,
+    tournamentsPlayed,
+    bestTournamentResult: wonTournament
+      ? `แชมป์ ${camp.tournamentNameTh}`
+      : prevIntl.bestTournamentResult ?? finishLabel,
+    coachTrust: nextTrust,
+    worldCupQualified: worldCupQualifiedGain,
+    honorsHistory: nextHonors,
+  };
+
+  const nextFatigue = clamp(
+    player.fatigue + 9 - staffSummary.postMatchFatigueReduction,
+    0,
+    100
+  );
+  const nextMorale = clamp(
+    player.morale + (wonMatch ? 5 : 1) + (wonTournament ? 8 : 0),
+    15,
+    100
+  );
+  const nextReputation = clamp((player.reputation ?? 40) + repBonus, 0, 100);
+
+  const matchLog: CareerLogEntry = {
+    id: `nt_m_${save.season}_${save.week}_${idx}_${Date.now()}`,
+    season: save.season,
+    week: save.week,
+    type: 'NATIONAL',
+    text: `${camp.tournamentNameTh} (${currentFx.roundLabel}): ${camp.teamNameTh} ${teamScore}-${opponentScore}${decidedByPenalties ? (wonMatch ? ' (ชนะจุดโทษ)' : ' (แพ้จุดโทษ)') : ''} ${currentFx.opponentNameTh} | ยิง ${playerGoals} จ่าย ${playerAssists} (เรต ${finalRating})`,
+  };
+
+  const logs = [matchLog, ...save.careerLogs];
+  if (campFinished && finalSummaryText) {
+    logs.unshift({
+      id: `nt_end_${Date.now()}`,
+      season: save.season,
+      week: save.week,
+      type: wonTournament ? 'TROPHY' : 'NATIONAL',
+      text: finalSummaryText,
+    });
+  }
+
+  const completedCampSnapshot: NationalTeamCallup = {
+    ...camp,
+    status: campFinished ? 'completed' : 'accepted',
+    currentStage: nextStage,
+    groupStandings: nextGroupStandings,
+    knockoutBracket: nextKnockoutBracket,
+    eliminatedInStage,
+    fixtures: updatedFixtures,
+    currentFixtureIndex: campFinished ? idx : nextFixtureIndex,
+    wonTournament: campFinished ? wonTournament : undefined,
+    finalSummaryText: campFinished ? finalSummaryText : undefined,
+  };
+
+  const intlMatchResult: MatchResult = {
+    week: save.week,
+    season: save.season,
+    clubId: plan.club.id,
+    opponentId: plan.opponent.id,
+    opponentName: plan.opponent.name,
+    isHome: plan.isHome,
+    teamScore,
+    opponentScore,
+    playerGoals,
+    playerAssists,
+    rating: finalRating,
+    motm: finalRating >= 8.3 || playerGoals >= 2,
+    events: summary.events,
+    statGrowth: {},
+    ovrBefore: player.ovr,
+    ovrAfter: player.ovr,
+    fatigueAfter: nextFatigue,
+    moraleAfter: nextMorale,
+    spotlightTitle: `${camp.tournamentNameTh} · ${currentFx.roundLabel}`,
+    spotlightMetExpectation: wonMatch,
+  };
+
+  let nextSave: CareerSave = {
+    ...save,
+    player: {
+      ...player,
+      fatigue: nextFatigue,
+      morale: nextMorale,
+      reputation: nextReputation,
+      careerTrophies: player.careerTrophies + trophyGain,
+      careerMotm: (player.careerMotm ?? 0) + (intlMatchResult.motm ? 1 : 0),
+      equippedGear: nextEquippedGear,
+      intlCareer: nextIntl,
+    },
+    lastMatch: intlMatchResult,
+    activeIntlCallup: campFinished ? null : completedCampSnapshot,
+    lastIntlCampResult: campFinished ? completedCampSnapshot : save.lastIntlCampResult,
+    lastIntlTournamentSnapshot: completedCampSnapshot,
+    careerLogs: logs.slice(0, 60),
+  };
+
+  nextSave = evaluateCareerMilestones(nextSave);
+  nextSave = evaluatePlayerTraits(nextSave);
+  nextSave = evaluateTransferMarketActivity(nextSave, {
+    strongForm: finalRating >= 7.5 || wonTournament || playerGoals >= 1,
+    matchRating: finalRating,
+    motm: intlMatchResult.motm,
+  });
+
+  return nextSave;
+}
+
+// ============================================================
+// EUROPEAN CLUB COMPETITIONS ENGINE (UEFA Champions Cup / Europa Cup)
+// ============================================================
+
+const EURO_TIER1_LEAGUES = ['eng_t1', 'esp_t1', 'ger_t1', 'ita_t1', 'fra_t1', 'ned_t1'] as const;
+const EURO_GROUP_NAMES = [
+  'กลุ่ม A',
+  'กลุ่ม B',
+  'กลุ่ม C',
+  'กลุ่ม D',
+  'กลุ่ม E',
+  'กลุ่ม F',
+  'กลุ่ม G',
+  'กลุ่ม H',
+] as const;
+
+// Double round-robin matchdays for a 4-club group (indices 0..3)
+const EURO_GROUP_MD_PAIRINGS: readonly (readonly [[number, number], [number, number]])[] = [
+  [[0, 1], [2, 3]],
+  [[3, 0], [1, 2]],
+  [[0, 2], [1, 3]],
+  [[1, 0], [3, 2]],
+  [[0, 3], [2, 1]],
+  [[2, 0], [3, 1]],
+];
+
+export function getEuropeanScheduleWeeks(totalWeeks: number): number[] {
+  const safeTotal = Math.max(24, totalWeeks || 34);
+  const breaks = new Set(getInternationalBreakWeeks(safeTotal));
+  const ratios = [0.08, 0.17, 0.28, 0.37, 0.47, 0.58, 0.69, 0.79, 0.88, 0.96];
+  const weeks: number[] = [];
+  let prev = 1;
+  for (let i = 0; i < ratios.length; i++) {
+    const remainingSlots = ratios.length - 1 - i;
+    let w = Math.max(prev + 1, Math.round(safeTotal * ratios[i]));
+    while ((breaks.has(w) || w <= prev) && w < safeTotal - remainingSlots) {
+      w++;
+    }
+    w = Math.min(safeTotal - remainingSlots, Math.max(prev + 1, w));
+    weeks.push(w);
+    prev = w;
+  }
+  return weeks;
+}
+
+function getRankedClubIdsForEuroLeague(
+  leagueId: string,
+  standingsByLeague: Record<string, LeagueStandingRow[]>
+): string[] {
+  const rows = normalizeLeagueStandings(leagueId, standingsByLeague?.[leagueId]);
+  const hasPlayed = rows.some((r) => r.played > 0);
+  if (hasPlayed) {
+    return sortStandingsRows(rows).map((r) => r.clubId);
+  }
+  const clubs = getClubsInLeague(leagueId);
+  return [...clubs]
+    .sort((a, b) => {
+      const scoreA = a.prestige * 0.72 + (a.attack + a.defense) * 0.14;
+      const scoreB = b.prestige * 0.72 + (b.attack + b.defense) * 0.14;
+      return scoreB - scoreA;
+    })
+    .map((c) => c.id);
+}
+
+function isEuroTier1Club(clubId: string): boolean {
+  const c = getClubById(resolveClubId(clubId));
+  return (EURO_TIER1_LEAGUES as readonly string[]).includes(c.leagueId);
+}
+
+function selectEuropeanQualifiers(
+  standingsByLeague: Record<string, LeagueStandingRow[]>,
+  options?: { prevChampionsWinnerId?: string; prevEuropaWinnerId?: string }
+): { championsIds: string[]; europaIds: string[] } {
+  const rankedByLeague = new Map<string, string[]>();
+  for (const lgId of EURO_TIER1_LEAGUES) {
+    rankedByLeague.set(lgId, getRankedClubIdsForEuroLeague(lgId, standingsByLeague));
+  }
+
+  const championsSet = new Set<string>();
+  const addToChampions = (clubId?: string) => {
+    if (!clubId) return;
+    const resolved = resolveClubId(clubId);
+    if (!isEuroTier1Club(resolved) || championsSet.has(resolved) || championsSet.size >= 32) return;
+    championsSet.add(resolved);
+  };
+
+  // Title holders auto-berth if valid Euro Tier-1 club
+  addToChampions(options?.prevChampionsWinnerId);
+  addToChampions(options?.prevEuropaWinnerId);
+
+  // Top 4 from eng_t1, esp_t1, ger_t1, ita_t1
+  for (const lgId of ['eng_t1', 'esp_t1', 'ger_t1', 'ita_t1'] as const) {
+    const list = rankedByLeague.get(lgId) || [];
+    for (let r = 0; r < 4; r++) addToChampions(list[r]);
+  }
+  // Top 3 from fra_t1, ned_t1
+  for (const lgId of ['fra_t1', 'ned_t1'] as const) {
+    const list = rankedByLeague.get(lgId) || [];
+    for (let r = 0; r < 3; r++) addToChampions(list[r]);
+  }
+  // Coefficient & extra top spots (5th from top-4, 4th from fra/ned, 6th from top-4)
+  for (const lgId of ['eng_t1', 'esp_t1', 'ger_t1', 'ita_t1'] as const) {
+    addToChampions((rankedByLeague.get(lgId) || [])[4]);
+  }
+  for (const lgId of ['fra_t1', 'ned_t1'] as const) {
+    addToChampions((rankedByLeague.get(lgId) || [])[3]);
+  }
+  for (const lgId of ['eng_t1', 'esp_t1', 'ger_t1', 'ita_t1'] as const) {
+    addToChampions((rankedByLeague.get(lgId) || [])[5]);
+  }
+  // Safety fill up to 32
+  for (let rankIdx = 0; rankIdx < 20 && championsSet.size < 32; rankIdx++) {
+    for (const lgId of EURO_TIER1_LEAGUES) {
+      addToChampions((rankedByLeague.get(lgId) || [])[rankIdx]);
+    }
+  }
+
+  // Europa Cup: next 32 highest-ranked European Tier-1 clubs not in Champions Cup
+  const europaSet = new Set<string>();
+  for (let rankIdx = 3; rankIdx < 20 && europaSet.size < 32; rankIdx++) {
+    for (const lgId of EURO_TIER1_LEAGUES) {
+      if (europaSet.size >= 32) break;
+      const cid = (rankedByLeague.get(lgId) || [])[rankIdx];
+      if (!cid || championsSet.has(cid) || europaSet.has(cid)) continue;
+      europaSet.add(cid);
+    }
+  }
+
+  return {
+    championsIds: Array.from(championsSet).slice(0, 32),
+    europaIds: Array.from(europaSet).slice(0, 32),
+  };
+}
+
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function createSeededEuropeanGroups(clubIds: string[]): EuropeanGroup[] {
+  const sorted = [...clubIds].sort(
+    (a, b) => getClubById(b).prestige - getClubById(a).prestige
+  );
+  const pots = [
+    shuffleArray(sorted.slice(0, 8)),
+    shuffleArray(sorted.slice(8, 16)),
+    shuffleArray(sorted.slice(16, 24)),
+    shuffleArray(sorted.slice(24, 32)),
+  ];
+
+  return EURO_GROUP_NAMES.map((name, gIdx) => {
+    const memberIds = [pots[0][gIdx], pots[1][gIdx], pots[2][gIdx], pots[3][gIdx]].filter(Boolean);
+    return {
+      name,
+      rows: memberIds.map((clubId) => ({
+        clubId,
+        played: 0,
+        won: 0,
+        drawn: 0,
+        lost: 0,
+        gf: 0,
+        ga: 0,
+        points: 0,
+      })),
+    };
+  });
+}
+
+export function sortEuropeanGroupRows(rows: EuropeanGroupRow[]): EuropeanGroupRow[] {
+  return [...rows].sort((a, b) => {
+    if (b.points !== a.points) return b.points - a.points;
+    const gdA = a.gf - a.ga;
+    const gdB = b.gf - b.ga;
+    if (gdB !== gdA) return gdB - gdA;
+    if (b.gf !== a.gf) return b.gf - a.gf;
+    return getClubById(b.clubId).prestige - getClubById(a.clubId).prestige;
+  });
+}
+
+function buildSingleEuropeanTournament(
+  id: EuropeanCompetitionId,
+  season: number,
+  clubIds: string[],
+  scheduleWeeks: number[]
+): EuropeanTournamentState {
+  const isChamp = id === 'champions_cup';
+  return {
+    id,
+    nameTh: isChamp ? 'European Champions Cup' : 'European Europa Cup',
+    nameEn: isChamp ? 'European Champions Cup' : 'European Europa Cup',
+    season,
+    completedRounds: 0,
+    scheduleWeeks,
+    groups: createSeededEuropeanGroups(clubIds),
+    knockout: {
+      r16: [],
+      qf: [],
+      sf: [],
+      final: null,
+    },
+  };
+}
+
+export function createEuropeanSeasonState(
+  season: number,
+  standingsByLeague: Record<string, LeagueStandingRow[]>,
+  totalWeeks: number,
+  options?: { prevChampionsWinnerId?: string; prevEuropaWinnerId?: string }
+): {
+  season: number;
+  championsCup: EuropeanTournamentState;
+  europaCup: EuropeanTournamentState;
+} {
+  const { championsIds, europaIds } = selectEuropeanQualifiers(standingsByLeague, options);
+  const scheduleWeeks = getEuropeanScheduleWeeks(totalWeeks);
+  return {
+    season,
+    championsCup: buildSingleEuropeanTournament('champions_cup', season, championsIds, scheduleWeeks),
+    europaCup: buildSingleEuropeanTournament('europa_cup', season, europaIds, scheduleWeeks),
+  };
+}
+
+export function tournamentContainsClub(t: EuropeanTournamentState, clubId: string): boolean {
+  const resolved = resolveClubId(clubId);
+  return t.groups.some((g) => g.rows.some((r) => resolveClubId(r.clubId) === resolved));
+}
+
+function simulateEuroKnockoutDecider(
+  home: Club,
+  away: Club
+): { homeScore: number; awayScore: number; winnerClubId: string; decidedByPenalties: boolean } {
+  const sim = simulateClubMatch(home, away);
+  if (sim.homeGoals !== sim.awayGoals) {
+    return {
+      homeScore: sim.homeGoals,
+      awayScore: sim.awayGoals,
+      winnerClubId: sim.homeGoals > sim.awayGoals ? home.id : away.id,
+      decidedByPenalties: false,
+    };
+  }
+  const homePenProb = Math.max(0.32, Math.min(0.68, 0.5 + (home.prestige - away.prestige) * 0.012));
+  const homeWinsPen = Math.random() < homePenProb;
+  return {
+    homeScore: sim.homeGoals,
+    awayScore: sim.awayGoals,
+    winnerClubId: homeWinsPen ? home.id : away.id,
+    decidedByPenalties: true,
+  };
+}
+
+function buildR16MatchesFromGroups(groups: EuropeanGroup[]): EuropeanKnockoutMatch[] {
+  const sortedGroups = groups.map((g) => sortEuropeanGroupRows(g.rows));
+  const first = (idx: number) => sortedGroups[idx]?.[0]?.clubId || groups[0].rows[0].clubId;
+  const second = (idx: number) => sortedGroups[idx]?.[1]?.clubId || groups[0].rows[1].clubId;
+
+  const pairs: [string, string, string][] = [
+    ['r16_1', first(0), second(1)],
+    ['r16_2', first(2), second(3)],
+    ['r16_3', first(4), second(5)],
+    ['r16_4', first(6), second(7)],
+    ['r16_5', first(1), second(0)],
+    ['r16_6', first(3), second(2)],
+    ['r16_7', first(5), second(4)],
+    ['r16_8', first(7), second(6)],
+  ];
+
+  return pairs.map(([id, homeClubId, awayClubId], idx) => ({
+    id,
+    round: 'r16',
+    label: `รอบ 16 ทีม คู่ที่ ${idx + 1}`,
+    homeClubId,
+    awayClubId,
+    played: false,
+  }));
+}
+
+function buildNextKnockoutRound(
+  matches: EuropeanKnockoutMatch[],
+  nextRound: 'qf' | 'sf' | 'final'
+): EuropeanKnockoutMatch[] {
+  const nextMatches: EuropeanKnockoutMatch[] = [];
+  for (let i = 0; i + 1 < matches.length; i += 2) {
+    const w1 = matches[i].winnerClubId || matches[i].homeClubId;
+    const w2 = matches[i + 1].winnerClubId || matches[i + 1].homeClubId;
+    const pairIdx = Math.floor(i / 2) + 1;
+    nextMatches.push({
+      id: nextRound === 'final' ? 'final_1' : `${nextRound}_${pairIdx}`,
+      round: nextRound,
+      label:
+        nextRound === 'qf'
+          ? `รอบ 8 ทีม คู่ที่ ${pairIdx}`
+          : nextRound === 'sf'
+          ? `รอบรองชนะเลิศ คู่ที่ ${pairIdx}`
+          : 'รอบชิงชนะเลิศ (Grand Final)',
+      homeClubId: w1,
+      awayClubId: w2,
+      played: false,
+    });
+  }
+  return nextMatches;
+}
+
+function getEuroRoundMeta(
+  compId: EuropeanCompetitionId,
+  roundIndex: number,
+  groupName?: string
+): {
+  round: 'group' | EuropeanKnockoutRound;
+  roundLabel: string;
+  bonusMoney: number;
+  reputationBonus: number;
+} {
+  const isChamp = compId === 'champions_cup';
+  if (roundIndex <= 5) {
+    return {
+      round: 'group',
+      roundLabel: `รอบแบ่งกลุ่ม นัดที่ ${roundIndex + 1}/6${groupName ? ` (${groupName})` : ''}`,
+      bonusMoney: isChamp ? 22000 : 14000,
+      reputationBonus: isChamp ? 2 : 1,
+    };
+  }
+  if (roundIndex === 6) {
+    return {
+      round: 'r16',
+      roundLabel: 'รอบ 16 ทีมสุดท้าย (Round of 16)',
+      bonusMoney: isChamp ? 36000 : 22000,
+      reputationBonus: isChamp ? 3 : 2,
+    };
+  }
+  if (roundIndex === 7) {
+    return {
+      round: 'qf',
+      roundLabel: 'รอบ 8 ทีมสุดท้าย (Quarter-Final)',
+      bonusMoney: isChamp ? 52000 : 32000,
+      reputationBonus: isChamp ? 3 : 2,
+    };
+  }
+  if (roundIndex === 8) {
+    return {
+      round: 'sf',
+      roundLabel: 'รอบรองชนะเลิศ (Semi-Final)',
+      bonusMoney: isChamp ? 78000 : 48000,
+      reputationBonus: isChamp ? 4 : 3,
+    };
+  }
+  return {
+    round: 'final',
+    roundLabel: 'รอบชิงชนะเลิศ (European Final)',
+    bonusMoney: isChamp ? 130000 : 85000,
+    reputationBonus: isChamp ? 6 : 5,
+  };
+}
+
+function findPlayerMatchInEuropeanRound(
+  tournament: EuropeanTournamentState,
+  playerClubId: string,
+  roundIndex: number
+): {
+  opponentClubId: string;
+  isHome: boolean;
+  groupName?: string;
+} | null {
+  const resolved = resolveClubId(playerClubId);
+  if (roundIndex <= 5) {
+    const pairings = EURO_GROUP_MD_PAIRINGS[roundIndex];
+    for (const grp of tournament.groups) {
+      const idx = grp.rows.findIndex((r) => resolveClubId(r.clubId) === resolved);
+      if (idx === -1) continue;
+      for (const [hIdx, aIdx] of pairings) {
+        if (hIdx === idx) {
+          return {
+            opponentClubId: grp.rows[aIdx].clubId,
+            isHome: true,
+            groupName: grp.name,
+          };
+        }
+        if (aIdx === idx) {
+          return {
+            opponentClubId: grp.rows[hIdx].clubId,
+            isHome: false,
+            groupName: grp.name,
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  const list: EuropeanKnockoutMatch[] =
+    roundIndex === 6
+      ? tournament.knockout.r16
+      : roundIndex === 7
+      ? tournament.knockout.qf
+      : roundIndex === 8
+      ? tournament.knockout.sf
+      : tournament.knockout.final
+      ? [tournament.knockout.final]
+      : [];
+
+  for (const m of list) {
+    if (resolveClubId(m.homeClubId) === resolved) {
+      return { opponentClubId: m.awayClubId, isHome: true };
+    }
+    if (resolveClubId(m.awayClubId) === resolved) {
+      return { opponentClubId: m.homeClubId, isHome: false };
+    }
+  }
+  return null;
+}
+
+function simulateEuropeanRound(
+  tournament: EuropeanTournamentState,
+  roundIndex: number,
+  playerOverride?: {
+    clubId: string;
+    opponentClubId: string;
+    teamScore: number;
+    opponentScore: number;
+    decidedByPenalties?: boolean;
+    playerWon?: boolean;
+  }
+): EuropeanTournamentState {
+  if (roundIndex >= 10 || roundIndex < tournament.completedRounds) return tournament;
+
+  const pClub = playerOverride ? resolveClubId(playerOverride.clubId) : null;
+  const pOpp = playerOverride ? resolveClubId(playerOverride.opponentClubId) : null;
+
+  if (roundIndex <= 5) {
+    const pairings = EURO_GROUP_MD_PAIRINGS[roundIndex];
+    const nextGroups: EuropeanGroup[] = tournament.groups.map((grp) => {
+      const clonedRows = grp.rows.map((r) => ({ ...r }));
+      for (const [hIdx, aIdx] of pairings) {
+        const homeRow = clonedRows[hIdx];
+        const awayRow = clonedRows[aIdx];
+        if (!homeRow || !awayRow) continue;
+
+        let homeGoals: number;
+        let awayGoals: number;
+        if (
+          playerOverride &&
+          resolveClubId(homeRow.clubId) === pClub &&
+          resolveClubId(awayRow.clubId) === pOpp
+        ) {
+          homeGoals = playerOverride.teamScore;
+          awayGoals = playerOverride.opponentScore;
+        } else if (
+          playerOverride &&
+          resolveClubId(awayRow.clubId) === pClub &&
+          resolveClubId(homeRow.clubId) === pOpp
+        ) {
+          homeGoals = playerOverride.opponentScore;
+          awayGoals = playerOverride.teamScore;
+        } else {
+          const sim = simulateClubMatch(getClubById(homeRow.clubId), getClubById(awayRow.clubId));
+          homeGoals = sim.homeGoals;
+          awayGoals = sim.awayGoals;
+        }
+
+        homeRow.played += 1;
+        awayRow.played += 1;
+        homeRow.gf += homeGoals;
+        homeRow.ga += awayGoals;
+        awayRow.gf += awayGoals;
+        awayRow.ga += homeGoals;
+        if (homeGoals > awayGoals) {
+          homeRow.won += 1;
+          homeRow.points += 3;
+          awayRow.lost += 1;
+        } else if (awayGoals > homeGoals) {
+          awayRow.won += 1;
+          awayRow.points += 3;
+          homeRow.lost += 1;
+        } else {
+          homeRow.drawn += 1;
+          awayRow.drawn += 1;
+          homeRow.points += 1;
+          awayRow.points += 1;
+        }
+      }
+      return {
+        ...grp,
+        rows: roundIndex === 5 ? sortEuropeanGroupRows(clonedRows) : clonedRows,
+      };
+    });
+
+    return {
+      ...tournament,
+      completedRounds: roundIndex + 1,
+      groups: nextGroups,
+      knockout:
+        roundIndex === 5
+          ? {
+              ...tournament.knockout,
+              r16: buildR16MatchesFromGroups(nextGroups),
+            }
+          : tournament.knockout,
+    };
+  }
+
+  const resolveKoMatch = (m: EuropeanKnockoutMatch): EuropeanKnockoutMatch => {
+    const hId = resolveClubId(m.homeClubId);
+    const aId = resolveClubId(m.awayClubId);
+    if (playerOverride && (hId === pClub || aId === pClub)) {
+      const playerIsHome = hId === pClub;
+      const homeScore = playerIsHome ? playerOverride.teamScore : playerOverride.opponentScore;
+      const awayScore = playerIsHome ? playerOverride.opponentScore : playerOverride.teamScore;
+      let winnerClubId: string;
+      let decidedByPenalties = Boolean(playerOverride.decidedByPenalties);
+      if (homeScore !== awayScore) {
+        winnerClubId = homeScore > awayScore ? m.homeClubId : m.awayClubId;
+      } else {
+        decidedByPenalties = true;
+        const pWon =
+          typeof playerOverride.playerWon === 'boolean'
+            ? playerOverride.playerWon
+            : Math.random() < 0.54;
+        winnerClubId = pWon
+          ? playerIsHome
+            ? m.homeClubId
+            : m.awayClubId
+          : playerIsHome
+          ? m.awayClubId
+          : m.homeClubId;
+      }
+      return {
+        ...m,
+        homeScore,
+        awayScore,
+        winnerClubId,
+        decidedByPenalties,
+        played: true,
+      };
+    }
+
+    const res = simulateEuroKnockoutDecider(getClubById(m.homeClubId), getClubById(m.awayClubId));
+    return {
+      ...m,
+      homeScore: res.homeScore,
+      awayScore: res.awayScore,
+      winnerClubId: res.winnerClubId,
+      decidedByPenalties: res.decidedByPenalties,
+      played: true,
+    };
+  };
+
+  if (roundIndex === 6) {
+    const r16 = tournament.knockout.r16.map(resolveKoMatch);
+    return {
+      ...tournament,
+      completedRounds: 7,
+      knockout: {
+        ...tournament.knockout,
+        r16,
+        qf: buildNextKnockoutRound(r16, 'qf'),
+      },
+    };
+  }
+
+  if (roundIndex === 7) {
+    const qf = tournament.knockout.qf.map(resolveKoMatch);
+    return {
+      ...tournament,
+      completedRounds: 8,
+      knockout: {
+        ...tournament.knockout,
+        qf,
+        sf: buildNextKnockoutRound(qf, 'sf'),
+      },
+    };
+  }
+
+  if (roundIndex === 8) {
+    const sf = tournament.knockout.sf.map(resolveKoMatch);
+    const finalArr = buildNextKnockoutRound(sf, 'final');
+    return {
+      ...tournament,
+      completedRounds: 9,
+      knockout: {
+        ...tournament.knockout,
+        sf,
+        final: finalArr[0] ?? null,
+      },
+    };
+  }
+
+  // roundIndex === 9 (Final)
+  const finalMatch = tournament.knockout.final ? resolveKoMatch(tournament.knockout.final) : null;
+  const champId = finalMatch?.winnerClubId;
+  const runnerUpId =
+    finalMatch && champId
+      ? champId === finalMatch.homeClubId
+        ? finalMatch.awayClubId
+        : finalMatch.homeClubId
+      : undefined;
+
+  return {
+    ...tournament,
+    completedRounds: 10,
+    knockout: {
+      ...tournament.knockout,
+      final: finalMatch,
+    },
+    championClubId: champId,
+    runnerUpClubId: runnerUpId,
+  };
+}
+
+function finalizeEuropeanSeasonAtYearEnd(
+  euroState: CareerSave['europeanCompetitions'],
+  season: number,
+  standingsByLeague: Record<string, LeagueStandingRow[]>,
+  totalWeeks: number
+): {
+  season: number;
+  championsCup: EuropeanTournamentState;
+  europaCup: EuropeanTournamentState;
+} {
+  let state = euroState
+    ? {
+        season: euroState.season,
+        championsCup: euroState.championsCup,
+        europaCup: euroState.europaCup,
+      }
+    : createEuropeanSeasonState(season, standingsByLeague, totalWeeks);
+
+  let cCup = state.championsCup;
+  while (cCup.completedRounds < 10) {
+    cCup = simulateEuropeanRound(cCup, cCup.completedRounds);
+  }
+  let eCup = state.europaCup;
+  while (eCup.completedRounds < 10) {
+    eCup = simulateEuropeanRound(eCup, eCup.completedRounds);
+  }
+  return {
+    season: state.season,
+    championsCup: cCup,
+    europaCup: eCup,
+  };
+}
+
+function syncEuropeanCompetitionsToWeek(
+  save: CareerSave,
+  targetWeek: number,
+  skipPlayerPending = false
+): CareerSave {
+  const playerClubId = resolveClubId(save.contract.clubId);
+  const euroState =
+    save.europeanCompetitions && save.europeanCompetitions.season === save.season
+      ? { ...save.europeanCompetitions }
+      : createEuropeanSeasonState(save.season, save.standingsByLeague, save.totalWeeksInSeason || 34);
+
+  let champs = euroState.championsCup;
+  let europa = euroState.europaCup;
+  let pendingEuro = save.pendingEuropeanMatch ?? null;
+
+  const advanceOneTournament = (
+    t: EuropeanTournamentState
+  ): { next: EuropeanTournamentState; pending: PendingEuropeanMatch | null } => {
+    let curr = t;
+    while (
+      curr.completedRounds < 10 &&
+      targetWeek >= (curr.scheduleWeeks[curr.completedRounds] ?? 999)
+    ) {
+      const r = curr.completedRounds;
+      const pMatch = findPlayerMatchInEuropeanRound(curr, playerClubId, r);
+      if (!skipPlayerPending && pMatch && (!pendingEuro || pendingEuro.competitionId === curr.id)) {
+        const meta = getEuroRoundMeta(curr.id, r, pMatch.groupName);
+        return {
+          next: curr,
+          pending: {
+            id: `eu_${curr.id}_s${save.season}_r${r}`,
+            competitionId: curr.id,
+            competitionNameTh: curr.nameTh,
+            roundIndex: r,
+            round: meta.round,
+            roundLabel: meta.roundLabel,
+            groupName: pMatch.groupName,
+            week: targetWeek,
+            opponentClubId: pMatch.opponentClubId,
+            isHome: pMatch.isHome,
+            bonusMoney: meta.bonusMoney,
+            reputationBonus: meta.reputationBonus,
+          },
+        };
+      }
+      curr = simulateEuropeanRound(curr, r);
+    }
+    return { next: curr, pending: null };
+  };
+
+  const resChamps = advanceOneTournament(champs);
+  champs = resChamps.next;
+  if (resChamps.pending && !pendingEuro) {
+    pendingEuro = resChamps.pending;
+  }
+
+  const resEuropa = advanceOneTournament(europa);
+  europa = resEuropa.next;
+  if (resEuropa.pending && !pendingEuro) {
+    pendingEuro = resEuropa.pending;
+  }
+
+  return {
+    ...save,
+    europeanCompetitions: {
+      season: save.season,
+      championsCup: champs,
+      europaCup: europa,
+    },
+    pendingEuropeanMatch: pendingEuro,
+  };
+}
+
+export function prepareEuropeanLiveMatch(save: CareerSave): LiveMatchPlan | null {
+  const pending = save.pendingEuropeanMatch;
+  if (!pending) return null;
+
+  const club = getClubById(save.contract.clubId);
+  const opponent = getClubById(pending.opponentClubId);
+  const oppLeague = getLeagueById(opponent.leagueId);
+  const effectiveProfile = getEffectivePlayerStats(save.player);
+  const startingChance = calculateStartingChance(
+    effectiveProfile.effectiveOvr,
+    club.prestige,
+    save.contract.role,
+    save.contract.managerRelation ?? 75
+  );
+
+  const virtualLeague: League = {
+    ...oppLeague,
+    id: pending.competitionId,
+    name: pending.competitionNameTh,
+    prestige: pending.competitionId === 'champions_cup' ? 96 : 86,
+    difficulty: Math.max(76, opponent.prestige),
+  };
+
+  const teamFormation: FormationType = save.teamFormation ?? '4-3-3';
+  const teamTactic: TacticalStyle = save.teamTactic ?? 'possession';
+  const oppTactics = getOpponentClubTactics(opponent);
+  const roleFit = resolvePlayerSlotInFormation(
+    teamFormation,
+    save.player.primaryPos,
+    save.player.secondaryPos
+  );
+
+  const isAtk = ['ST', 'LW', 'RW', 'CAM'].includes(save.player.primaryPos);
+  const isMid = ['CM', 'CDM'].includes(save.player.primaryPos);
+  const isGk = save.player.primaryPos === 'GK';
+  const pool: MatchDecisionCategory[] = isGk
+    ? ['GK_SAVE', 'GK_SAVE', 'DEFEND_DUEL', 'FINAL_PASS', 'FREE_KICK']
+    : isAtk
+    ? ['DRIBBLE_1V1', 'PENALTY', 'FINAL_PASS', 'FREE_KICK', 'DRIBBLE_1V1']
+    : isMid
+    ? ['FINAL_PASS', 'DRIBBLE_1V1', 'DEFEND_DUEL', 'FREE_KICK', 'PENALTY']
+    : ['DEFEND_DUEL', 'FINAL_PASS', 'FREE_KICK', 'DEFEND_DUEL', 'PENALTY'];
+  const minutes = [14, 33, 52, 70, 84];
+  const decisions = minutes.map((m, idx) =>
+    buildDecisionPrompt(pool[idx % pool.length], m, idx, opponent.name)
+  );
+
+  const sim = simulateClubMatch(pending.isHome ? club : opponent, pending.isHome ? opponent : club);
+  const teamBase = pending.isHome ? sim.homeGoals : sim.awayGoals;
+  const oppBase = pending.isHome ? sim.awayGoals : sim.homeGoals;
+  const ambientEvents: AmbientMatchEvent[] = [];
+  if (teamBase > 0) {
+    ambientEvents.push({
+      minute: 22,
+      side: 'user_team',
+      teamGoalDelta: 1,
+      opponentGoalDelta: 0,
+      event: {
+        minute: 22,
+        type: 'GOAL',
+        text: `${club.name} เปิดฉากบุกคมในเกมยุโรป ยิงประตูใส่ ${opponent.name}!`,
+        isPlayerHighlight: false,
+      },
+    });
+  }
+  if (oppBase > 0) {
+    ambientEvents.push({
+      minute: 63,
+      side: 'opponent',
+      teamGoalDelta: 0,
+      opponentGoalDelta: 1,
+      event: {
+        minute: 63,
+        type: 'CHANCE',
+        text: `${opponent.name} โต้กลับอันตรายและจบสกอร์ได้สำเร็จ`,
+        isPlayerHighlight: false,
+      },
+    });
+  }
+
+  const chemistry = getTeamChemistrySummary(save.player, save.clubSquad ?? []);
+
+  return {
+    week: save.week,
+    season: save.season,
+    club,
+    opponent,
+    league: virtualLeague,
+    isHome: pending.isHome,
+    startingChance,
+    teamFormation,
+    teamTactic,
+    opponentFormation: oppTactics.formation,
+    opponentTactic: oppTactics.tactic,
+    playerRoleLabel: roleFit.slot.roleTitleTh,
+    decisions,
+    ambientEvents,
+    initialRating: 6.5,
+    chemistryBonusPct: Math.round(chemistry.decisionSuccessBonus * 100),
+    spotlight: {
+      kind: pending.round === 'final' ? 'title_decider' : 'top_clash',
+      title: `${pending.competitionNameTh} · ${pending.roundLabel}`,
+      subtitle: pending.isHome ? `เปิดรังต้อนรับ ${opponent.name}` : `บุกเยือนรัง ${opponent.name}`,
+      expectationText: `ชื่อเสียงทวีป +${pending.reputationBonus} · โบนัสยุโรป €${pending.bonusMoney.toLocaleString()}`,
+      moraleBonus: 5,
+      reputationBonus: pending.reputationBonus,
+      moneyBonus: pending.bonusMoney,
+      accentTone: 'gold',
+    },
+    isEuropeanCup: true,
+    euroCompetitionId: pending.competitionId,
+    euroCompetitionName: pending.competitionNameTh,
+    euroRoundLabel: pending.roundLabel,
+    euroBonusMoney: pending.bonusMoney,
+    euroReputationBonus: pending.reputationBonus,
+  };
+}
+
+export function resolveInjuredEuropeanMatch(save: CareerSave): CareerSave {
+  const pending = save.pendingEuropeanMatch;
+  if (!pending || !save.europeanCompetitions) return save;
+
+  const club = getClubById(save.contract.clubId);
+  const opponent = getClubById(pending.opponentClubId);
+  const sim = simulateClubMatch(pending.isHome ? club : opponent, pending.isHome ? opponent : club);
+  const teamScore = pending.isHome ? sim.homeGoals : sim.awayGoals;
+  const opponentScore = pending.isHome ? sim.awayGoals : sim.homeGoals;
+  const won = teamScore > opponentScore;
+
+  const targetComp =
+    pending.competitionId === 'champions_cup'
+      ? save.europeanCompetitions.championsCup
+      : save.europeanCompetitions.europaCup;
+  const updatedComp = simulateEuropeanRound(targetComp, pending.roundIndex, {
+    clubId: club.id,
+    opponentClubId: opponent.id,
+    teamScore,
+    opponentScore,
+  });
+
+  const nextEuro =
+    pending.competitionId === 'champions_cup'
+      ? { ...save.europeanCompetitions, championsCup: updatedComp }
+      : { ...save.europeanCompetitions, europaCup: updatedComp };
+
+  const injuredMatch: MatchResult = {
+    week: save.week,
+    season: save.season,
+    clubId: club.id,
+    opponentId: opponent.id,
+    opponentName: opponent.name,
+    isHome: pending.isHome,
+    teamScore,
+    opponentScore,
+    playerGoals: 0,
+    playerAssists: 0,
+    rating: 0,
+    motm: false,
+    events: [
+      {
+        minute: 1,
+        type: 'KICKOFF',
+        text: `พักรักษาอาการบาดเจ็บ (อดช่วยทีมใน ${pending.competitionNameTh} ${pending.roundLabel})`,
+        isPlayerHighlight: false,
+      },
+      {
+        minute: 90,
+        type: 'FULLTIME',
+        text: `จบเกม ${pending.competitionNameTh}: ${club.name} ${teamScore}-${opponentScore} ${opponent.name}`,
+        isPlayerHighlight: false,
+      },
+    ],
+    statGrowth: {},
+    ovrBefore: save.player.ovr,
+    ovrAfter: save.player.ovr,
+    fatigueAfter: save.player.fatigue,
+    moraleAfter: save.player.morale,
+    spotlightTitle: `${pending.competitionNameTh} · ${pending.roundLabel}`,
+    spotlightMetExpectation: won,
+  };
+
+  const log: CareerLogEntry = {
+    id: `eu_inj_${save.season}_${pending.roundIndex}_${Date.now()}`,
+    season: save.season,
+    week: save.week,
+    type: 'EURO',
+    text: `${pending.competitionNameTh} (${pending.roundLabel}): ${club.name} ${teamScore}-${opponentScore} ${opponent.name} (พักอาการบาดเจ็บ)`,
+  };
+
+  return {
+    ...save,
+    europeanCompetitions: nextEuro,
+    pendingEuropeanMatch: null,
+    lastMatch: injuredMatch,
+    careerLogs: [log, ...save.careerLogs].slice(0, 60),
+  };
+}
+
+export function commitEuropeanMatch(
+  save: CareerSave,
+  summary: InteractiveMatchSummary
+): CareerSave {
+  const pending = save.pendingEuropeanMatch;
+  if (!pending || !save.europeanCompetitions) {
+    return commitInteractiveMatch(save, summary);
+  }
+
+  const { player, contract } = save;
+  const { plan, teamScore, opponentScore, playerGoals, playerAssists, rating } = summary;
+  const finalRating = Number(Math.max(5.0, Math.min(10.0, rating)).toFixed(1));
+  const club = plan.club;
+  const opponent = plan.opponent;
+  const isKnockout = pending.round !== 'group';
+
+  let wonMatch = teamScore > opponentScore;
+  let decidedByPenalties = false;
+  if (isKnockout && teamScore === opponentScore) {
+    decidedByPenalties = true;
+    const penProb = Math.max(
+      0.34,
+      Math.min(0.72, 0.5 + (club.prestige - opponent.prestige) * 0.012 + (finalRating - 6.8) * 0.08)
+    );
+    wonMatch = Math.random() < penProb;
+  }
+
+  const isChampCup = pending.competitionId === 'champions_cup';
+  const targetComp = isChampCup
+    ? save.europeanCompetitions.championsCup
+    : save.europeanCompetitions.europaCup;
+
+  const updatedComp = simulateEuropeanRound(targetComp, pending.roundIndex, {
+    clubId: club.id,
+    opponentClubId: opponent.id,
+    teamScore,
+    opponentScore,
+    decidedByPenalties,
+    playerWon: wonMatch,
+  });
+
+  const nextEuroState = isChampCup
+    ? { ...save.europeanCompetitions, championsCup: updatedComp }
+    : { ...save.europeanCompetitions, europaCup: updatedComp };
+
+  // Check if player's club was eliminated or won the title in this round
+  const resolvedClubId = resolveClubId(club.id);
+  let wonEuropeanTitle = false;
+  let campaignEnded = false;
+  let finishLabel = '';
+
+  if (pending.round === 'final') {
+    campaignEnded = true;
+    wonEuropeanTitle = wonMatch;
+    finishLabel = wonMatch
+      ? `แชมป์ ${pending.competitionNameTh}!`
+      : `รองแชมป์ ${pending.competitionNameTh}`;
+  } else if (isKnockout && !wonMatch) {
+    campaignEnded = true;
+    finishLabel =
+      pending.round === 'r16'
+        ? 'รอบ 16 ทีมสุดท้าย'
+        : pending.round === 'qf'
+        ? 'รอบ 8 ทีมสุดท้าย'
+        : 'รอบรองชนะเลิศ';
+  } else if (pending.round === 'group' && pending.roundIndex === 5) {
+    // Check if club failed to finish Top 2 in its group
+    const groupAfter = updatedComp.groups.find((g) =>
+      g.rows.some((r) => resolveClubId(r.clubId) === resolvedClubId)
+    );
+    const sortedRows = groupAfter ? sortEuropeanGroupRows(groupAfter.rows) : [];
+    const posIdx = sortedRows.findIndex((r) => resolveClubId(r.clubId) === resolvedClubId);
+    if (posIdx >= 2) {
+      campaignEnded = true;
+      finishLabel = `รอบแบ่งกลุ่ม (อันดับ ${posIdx + 1} ${groupAfter?.name ?? ''})`;
+    }
+  }
+
+  const prevEuroCareer = player.europeanCareer ?? createEmptyEuropeanCareer();
+  const nextApps =
+    (isChampCup ? prevEuroCareer.championsCupApps : prevEuroCareer.europaCupApps) + 1;
+  const nextGoals =
+    (isChampCup ? prevEuroCareer.championsCupGoals : prevEuroCareer.europaCupGoals) + playerGoals;
+  const nextAssists =
+    (isChampCup ? prevEuroCareer.championsCupAssists : prevEuroCareer.europaCupAssists) +
+    playerAssists;
+  const nextTitles =
+    (isChampCup ? prevEuroCareer.championsCupTitles : prevEuroCareer.europaCupTitles) +
+    (wonEuropeanTitle ? 1 : 0);
+
+  let nextHonors = Array.isArray(prevEuroCareer.honorsHistory)
+    ? [...prevEuroCareer.honorsHistory]
+    : [];
+  if (campaignEnded) {
+    const honorEntry: EuropeanHonorRecord = {
+      id: `euh_${pending.competitionId}_s${save.season}_${resolvedClubId}`,
+      season: save.season,
+      competitionId: pending.competitionId,
+      competitionNameTh: pending.competitionNameTh,
+      clubId: resolvedClubId,
+      finishLabel,
+      wonTitle: wonEuropeanTitle,
+      apps: nextApps,
+      goals: playerGoals,
+      assists: playerAssists,
+    };
+    nextHonors = [honorEntry, ...nextHonors.filter((h) => h.id !== honorEntry.id)];
+  }
+
+  const nextEuroCareer: EuropeanCareerRecord = isChampCup
+    ? {
+        ...prevEuroCareer,
+        championsCupApps: nextApps,
+        championsCupGoals: nextGoals,
+        championsCupAssists: nextAssists,
+        championsCupTitles: nextTitles,
+        bestFinish: wonEuropeanTitle
+          ? `แชมป์ ${pending.competitionNameTh}`
+          : finishLabel || prevEuroCareer.bestFinish,
+        honorsHistory: nextHonors,
+      }
+    : {
+        ...prevEuroCareer,
+        europaCupApps: nextApps,
+        europaCupGoals: nextGoals,
+        europaCupAssists: nextAssists,
+        europaCupTitles: nextTitles,
+        bestFinish: wonEuropeanTitle
+          ? `แชมป์ ${pending.competitionNameTh}`
+          : prevEuroCareer.bestFinish || finishLabel || undefined,
+        honorsHistory: nextHonors,
+      };
+
+  const staffSummary = getPersonalStaffSummary(player);
+  const nextEquippedGear: EquippedGearBuff[] = [];
+  for (const gear of player.equippedGear || []) {
+    const rem = gear.remainingMatches - 1;
+    if (rem > 0) nextEquippedGear.push({ ...gear, remainingMatches: rem });
+  }
+
+  const motm = finalRating >= 8.4 || (playerGoals >= 2 && wonMatch);
+  const winPrizeBonus = wonMatch ? (isChampCup ? 10000 : 6000) : 0;
+  const totalEuroMoney =
+    pending.bonusMoney +
+    winPrizeBonus +
+    (contract.appearanceBonus ?? 0) +
+    playerGoals * (contract.goalBonus ?? 0);
+  const repGain =
+    pending.reputationBonus +
+    (wonMatch ? 1 : 0) +
+    (wonEuropeanTitle ? 4 : 0) +
+    (motm ? 1 : 0);
+
+  const nextFatigue = clamp(
+    player.fatigue + 7 - staffSummary.postMatchFatigueReduction,
+    0,
+    100
+  );
+  const nextMorale = clamp(
+    player.morale + (wonMatch ? 6 : teamScore === opponentScore ? 2 : -1) + (wonEuropeanTitle ? 10 : 0),
+    15,
+    100
+  );
+  const nextReputation = clamp((player.reputation ?? 40) + repGain, 0, 100);
+
+  const matchResult: MatchResult = {
+    week: save.week,
+    season: save.season,
+    clubId: club.id,
+    opponentId: opponent.id,
+    opponentName: opponent.name,
+    isHome: pending.isHome,
+    teamScore,
+    opponentScore,
+    playerGoals,
+    playerAssists,
+    rating: finalRating,
+    motm,
+    events: summary.events,
+    statGrowth: {},
+    ovrBefore: player.ovr,
+    ovrAfter: player.ovr,
+    fatigueAfter: nextFatigue,
+    moraleAfter: nextMorale,
+    bonusEarned: totalEuroMoney,
+    spotlightTitle: `${pending.competitionNameTh} · ${pending.roundLabel}`,
+    spotlightMetExpectation: wonMatch,
+    spotlightBonusEarned: pending.bonusMoney + winPrizeBonus,
+  };
+
+  const logs: CareerLogEntry[] = [
+    {
+      id: `eu_m_${save.season}_${pending.roundIndex}_${Date.now()}`,
+      season: save.season,
+      week: save.week,
+      type: wonEuropeanTitle ? 'TROPHY' : 'EURO',
+      text: `${pending.competitionNameTh} (${pending.roundLabel}): ${club.name} ${teamScore}-${opponentScore}${
+        decidedByPenalties ? (wonMatch ? ' (ชนะจุดโทษ)' : ' (แพ้จุดโทษ)') : ''
+      } ${opponent.name} | ยิง ${playerGoals} จ่าย ${playerAssists} (เรต ${finalRating}) +€${totalEuroMoney.toLocaleString()}`,
+    },
+    ...save.careerLogs,
+  ];
+  if (wonEuropeanTitle) {
+    logs.unshift({
+      id: `eu_champ_${save.season}_${Date.now()}`,
+      season: save.season,
+      week: save.week,
+      type: 'TROPHY',
+      text: `คว้าแชมป์ ${pending.competitionNameTh}! ร่วมกับ ${club.name} อย่างยิ่งใหญ่!`,
+    });
+  }
+
+  let nextSave: CareerSave = {
+    ...save,
+    player: {
+      ...player,
+      fatigue: nextFatigue,
+      morale: nextMorale,
+      reputation: nextReputation,
+      careerApps: player.careerApps + 1,
+      careerGoals: player.careerGoals + playerGoals,
+      careerAssists: player.careerAssists + playerAssists,
+      careerTrophies: player.careerTrophies + (wonEuropeanTitle ? 1 : 0),
+      careerMotm: (player.careerMotm ?? 0) + (motm ? 1 : 0),
+      careerWins: (player.careerWins ?? 0) + (wonMatch ? 1 : 0),
+      careerRatingSum: Number(((player.careerRatingSum ?? 0) + finalRating).toFixed(2)),
+      careerRatedApps: (player.careerRatedApps ?? 0) + 1,
+      careerBestRating: Math.max(player.careerBestRating ?? 0, finalRating),
+      careerHatTricks: (player.careerHatTricks ?? 0) + (playerGoals >= 3 ? 1 : 0),
+      careerBigMatchWins: (player.careerBigMatchWins ?? 0) + (wonMatch ? 1 : 0),
+      equippedGear: nextEquippedGear,
+      europeanCareer: nextEuroCareer,
+    },
+    contract: {
+      ...contract,
+      managerRelation: clamp(
+        (contract.managerRelation ?? 75) + (finalRating >= 7.5 ? 2 : wonMatch ? 1 : 0),
+        0,
+        100
+      ),
+      boardRelation: clamp(
+        (contract.boardRelation ?? 75) + (wonEuropeanTitle ? 8 : wonMatch ? 2 : 0),
+        0,
+        100
+      ),
+    },
+    bankBalance: save.bankBalance + totalEuroMoney,
+    lastMatch: matchResult,
+    europeanCompetitions: nextEuroState,
+    pendingEuropeanMatch: null,
+    careerLogs: logs.slice(0, 60),
+  };
+
+  nextSave = evaluateCareerMilestones(nextSave);
+  nextSave = evaluatePlayerTraits(nextSave);
+  nextSave = evaluateTransferMarketActivity(nextSave, {
+    strongForm: finalRating >= 7.5 || wonEuropeanTitle || playerGoals >= 2,
+    matchRating: finalRating,
+    motm,
+  });
+
+  return nextSave;
 }
 
 export function saveToLocalStorage(save: CareerSave) {

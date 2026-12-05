@@ -593,7 +593,7 @@ export function ensureSquadBonds(
 }
 
 export function getTeamChemistrySummary(
-  player: Pick<PlayerProfile, 'primaryPos' | 'secondaryPos' | 'ovr' | 'teammateRelation'>,
+  player: Pick<PlayerProfile, 'primaryPos' | 'secondaryPos' | 'ovr' | 'teammateRelation' | 'unlockedTraitIds'>,
   teammates: SquadTeammate[]
 ): TeamChemistrySummary {
   const bonded = ensureSquadBonds(player, teammates);
@@ -607,9 +607,13 @@ export function getTeamChemistrySummary(
       : player.teammateRelation ?? 75;
 
   const averageBond = Math.round(squadAvg * 0.65 + (player.teammateRelation ?? 75) * 0.35);
+  const hasTeamLeader =
+    Boolean(player.unlockedTraitIds?.includes('team_leader')) || (player.teammateRelation ?? 75) >= 95;
 
   const chemistryLabel =
-    averageBond >= 84
+    hasTeamLeader
+      ? 'ผู้นำห้องแต่งตัว · เคมีเต็มเปี่ยม'
+      : averageBond >= 84
       ? 'รู้ใจยอดเยี่ยม'
       : averageBond >= 72
       ? 'กลมเกลียวดี'
@@ -617,9 +621,11 @@ export function getTeamChemistrySummary(
       ? 'ปกติ'
       : 'ห้องแต่งตัวตึงเครียด';
 
-  const decisionSuccessBonus =
+  const baseDecisionBonus =
     averageBond >= 84 ? 0.035 : averageBond >= 72 ? 0.018 : averageBond >= 56 ? 0 : -0.025;
-  const moraleMatchBonus = averageBond >= 82 ? 2 : averageBond >= 70 ? 1 : averageBond < 48 ? -2 : 0;
+  const decisionSuccessBonus = baseDecisionBonus + (hasTeamLeader ? 0.05 : 0);
+  const moraleMatchBonus =
+    (averageBond >= 82 ? 2 : averageBond >= 70 ? 1 : averageBond < 48 ? -2 : 0) + (hasTeamLeader ? 1 : 0);
 
   const captain = bonded.find((t) => t.bondRole === 'captain');
   const zoneBuddy = bonded

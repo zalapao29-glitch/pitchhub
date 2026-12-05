@@ -33,129 +33,160 @@ import { getClubById } from '../data/worldData';
 import { TACTICS_META } from '../utils/engine';
 import { ClubBadge } from './ClubBadge';
 import { PlayerAvatar } from './PlayerAvatar';
+import { TrainingPitchArt } from './PlayerCard';
+import { PreMatchAtmosphereBanner } from './SceneArtBanners';
 import { TacticalMiniPitch } from './TacticalMiniPitch';
 
 interface StadiumHeroBackdropProps {
   homeColor: string;
   awayColor: string;
+  isSpotlight?: boolean;
 }
 
 export const StadiumHeroBackdrop: React.FC<StadiumHeroBackdropProps> = ({
   homeColor,
   awayColor,
+  isSpotlight = false,
 }) => {
   const uid = useId().replace(/:/g, '');
+  const centerGlowColor = isSpotlight ? '#FBBF24' : '#34D399';
+
   return (
     <svg
-      viewBox="0 0 1200 620"
+      viewBox="0 0 1440 760"
       preserveAspectRatio="xMidYMid slice"
       className="absolute inset-0 w-full h-full pointer-events-none select-none"
       aria-hidden="true"
     >
       <defs>
         <linearGradient id={`sky-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#060C13" />
-          <stop offset="48%" stopColor="#0B1824" />
-          <stop offset="100%" stopColor="#081C13" />
+          <stop offset="0%" stopColor="#050A10" />
+          <stop offset="44%" stopColor="#091522" />
+          <stop offset="100%" stopColor="#061710" />
         </linearGradient>
-        <radialGradient id={`beam-l-${uid}`} cx="22%" cy="22%" r="58%">
-          <stop offset="0%" stopColor={homeColor} stopOpacity="0.32" />
-          <stop offset="50%" stopColor={homeColor} stopOpacity="0.09" />
+        <radialGradient id={`beam-l-${uid}`} cx="18%" cy="22%" r="54%">
+          <stop offset="0%" stopColor={homeColor} stopOpacity="0.36" />
+          <stop offset="48%" stopColor={homeColor} stopOpacity="0.11" />
           <stop offset="100%" stopColor={homeColor} stopOpacity="0" />
         </radialGradient>
-        <radialGradient id={`beam-r-${uid}`} cx="78%" cy="22%" r="58%">
-          <stop offset="0%" stopColor={awayColor} stopOpacity="0.30" />
-          <stop offset="50%" stopColor={awayColor} stopOpacity="0.08" />
+        <radialGradient id={`beam-r-${uid}`} cx="82%" cy="22%" r="54%">
+          <stop offset="0%" stopColor={awayColor} stopOpacity="0.36" />
+          <stop offset="48%" stopColor={awayColor} stopOpacity="0.11" />
           <stop offset="100%" stopColor={awayColor} stopOpacity="0" />
         </radialGradient>
         <linearGradient id={`turf-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#124E32" stopOpacity="0.82" />
-          <stop offset="55%" stopColor="#0D3422" stopOpacity="0.94" />
-          <stop offset="100%" stopColor="#071710" stopOpacity="1" />
+          <stop offset="0%" stopColor="#145637" stopOpacity="0.88" />
+          <stop offset="50%" stopColor="#0C3522" stopOpacity="0.95" />
+          <stop offset="100%" stopColor="#06150E" stopOpacity="1" />
         </linearGradient>
         <linearGradient id={`flood-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#F8FAFC" stopOpacity="0.32" />
-          <stop offset="100%" stopColor="#34D399" stopOpacity="0" />
+          <stop offset="0%" stopColor="#F8FAFC" stopOpacity={isSpotlight ? '0.42' : '0.34'} />
+          <stop offset="55%" stopColor={centerGlowColor} stopOpacity="0.11" />
+          <stop offset="100%" stopColor={centerGlowColor} stopOpacity="0" />
         </linearGradient>
-        <radialGradient id={`center-spot-${uid}`} cx="50%" cy="66%" r="44%">
-          <stop offset="0%" stopColor="#34D399" stopOpacity="0.18" />
-          <stop offset="100%" stopColor="#34D399" stopOpacity="0" />
+        <radialGradient id={`center-spot-${uid}`} cx="50%" cy="62%" r="46%">
+          <stop offset="0%" stopColor={centerGlowColor} stopOpacity={isSpotlight ? '0.26' : '0.20'} />
+          <stop offset="60%" stopColor="#10B981" stopOpacity="0.06" />
+          <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
         </radialGradient>
       </defs>
 
-      {/* Deep Arena Sky & Club Tinted Atmosphere */}
-      <rect width="1200" height="620" fill={`url(#sky-${uid})`} />
-      <rect width="1200" height="620" fill={`url(#beam-l-${uid})`} />
-      <rect width="1200" height="620" fill={`url(#beam-r-${uid})`} />
+      {/* Deep Night Stadium Sky & Dual Club Spotlight Wash */}
+      <rect width="1440" height="760" fill={`url(#sky-${uid})`} />
+      <rect width="1440" height="760" fill={`url(#beam-l-${uid})`} />
+      <rect width="1440" height="760" fill={`url(#beam-r-${uid})`} />
 
-      {/* Upper & Lower Stadium Bowl Roof & Stands */}
+      {/* Distant Stadium Roof Truss & Bowl Seating Silhouette */}
       <path
-        d="M-30,275 Q600,150 1230,275 L1230,365 L-30,365 Z"
-        fill="#0D1621"
-        stroke="rgba(148,163,184,0.16)"
-        strokeWidth="1.8"
+        d="M-40,340 Q720,170 1480,340 L1480,445 L-40,445 Z"
+        fill="#0B131E"
+        stroke="rgba(148,163,184,0.18)"
+        strokeWidth="2"
       />
       <path
-        d="M-30,222 Q600,104 1230,222"
+        d="M-40,268 Q720,108 1480,268"
         fill="none"
-        stroke="rgba(226,232,240,0.15)"
-        strokeWidth="3.5"
+        stroke="rgba(226,232,240,0.16)"
+        strokeWidth="4"
       />
       <path
-        d="M-30,308 Q600,208 1230,308"
+        d="M-40,310 Q720,148 1480,310"
         fill="none"
-        stroke="rgba(16,185,129,0.14)"
+        stroke="rgba(148,163,184,0.10)"
         strokeWidth="1.5"
       />
+      <path
+        d="M-40,378 Q720,248 1480,378"
+        fill="none"
+        stroke={centerGlowColor}
+        strokeOpacity="0.18"
+        strokeWidth="1.6"
+      />
 
-      {/* Stadium Crowd Light Specks */}
-      <g fill="#E2E8F0" opacity="0.22">
-        <circle cx="110" cy="245" r="1.8" />
-        <circle cx="195" cy="228" r="1.5" />
-        <circle cx="290" cy="212" r="1.8" />
-        <circle cx="385" cy="200" r="1.6" />
-        <circle cx="490" cy="192" r="1.8" />
-        <circle cx="600" cy="189" r="2.0" />
-        <circle cx="710" cy="192" r="1.8" />
-        <circle cx="815" cy="200" r="1.6" />
-        <circle cx="910" cy="212" r="1.8" />
-        <circle cx="1005" cy="228" r="1.5" />
-        <circle cx="1090" cy="245" r="1.8" />
+      {/* Stadium Crowd Tier Ambient Lights */}
+      <g fill="#F1F5F9" opacity="0.26">
+        <circle cx="120" cy="312" r="2.0" />
+        <circle cx="215" cy="288" r="1.6" />
+        <circle cx="315" cy="268" r="2.1" />
+        <circle cx="425" cy="250" r="1.7" />
+        <circle cx="540" cy="238" r="2.0" />
+        <circle cx="655" cy="232" r="2.2" />
+        <circle cx="785" cy="232" r="2.2" />
+        <circle cx="900" cy="238" r="2.0" />
+        <circle cx="1015" cy="250" r="1.7" />
+        <circle cx="1125" cy="268" r="2.1" />
+        <circle cx="1225" cy="288" r="1.6" />
+        <circle cx="1320" cy="312" r="2.0" />
       </g>
 
-      {/* Dual Floodlight Pylons + Volumetric Cones */}
+      {/* Four Stadium Floodlight Towers + Intersecting Volumetric Light Cones */}
       <g>
-        <rect x="168" y="28" width="54" height="16" rx="2" fill="#F1F5F9" fillOpacity="0.86" />
-        <polygon points="172,44 218,44 480,410 20,410" fill={`url(#flood-${uid})`} opacity="0.46" />
-        <rect x="978" y="28" width="54" height="16" rx="2" fill="#F1F5F9" fillOpacity="0.86" />
-        <polygon points="982,44 1028,44 1180,410 720,410" fill={`url(#flood-${uid})`} opacity="0.46" />
+        {/* Far Left Tower */}
+        <rect x="132" y="34" width="66" height="18" rx="3" fill="#F8FAFC" fillOpacity="0.9" />
+        <polygon points="136,52 194,52 560,540 -30,540" fill={`url(#flood-${uid})`} opacity="0.52" />
+
+        {/* Inner Left Truss Spotlight */}
+        <rect x="430" y="62" width="44" height="12" rx="2" fill="#E2E8F0" fillOpacity="0.72" />
+        <polygon points="434,74 470,74 820,560 220,560" fill={`url(#flood-${uid})`} opacity="0.34" />
+
+        {/* Inner Right Truss Spotlight */}
+        <rect x="966" y="62" width="44" height="12" rx="2" fill="#E2E8F0" fillOpacity="0.72" />
+        <polygon points="970,74 1006,74 1220,560 620,560" fill={`url(#flood-${uid})`} opacity="0.34" />
+
+        {/* Far Right Tower */}
+        <rect x="1242" y="34" width="66" height="18" rx="3" fill="#F8FAFC" fillOpacity="0.9" />
+        <polygon points="1246,52 1304,52 1470,540 880,540" fill={`url(#flood-${uid})`} opacity="0.52" />
       </g>
 
       {/* Illuminated Pitch Turf Perspective Floor */}
-      <polygon points="0,342 1200,342 1200,620 0,620" fill={`url(#turf-${uid})`} />
-      <rect width="1200" height="620" fill={`url(#center-spot-${uid})`} />
+      <polygon points="0,420 1440,420 1440,760 0,760" fill={`url(#turf-${uid})`} />
+      <rect width="1440" height="760" fill={`url(#center-spot-${uid})`} />
 
-      {/* Mowed Turf Stripes */}
-      <polygon points="150,342 290,342 190,620 0,620" fill="rgba(255,255,255,0.032)" />
-      <polygon points="440,342 580,342 560,620 390,620" fill="rgba(255,255,255,0.032)" />
-      <polygon points="730,342 870,342 940,620 770,620" fill="rgba(255,255,255,0.032)" />
+      {/* Mowed Turf Alternating Perspective Stripes */}
+      <polygon points="120,420 270,420 140,760 -40,760" fill="rgba(255,255,255,0.036)" />
+      <polygon points="430,420 580,420 520,760 330,760" fill="rgba(255,255,255,0.036)" />
+      <polygon points="860,420 1010,420 1110,760 920,760" fill="rgba(255,255,255,0.036)" />
+      <polygon points="1170,420 1320,420 1480,760 1300,760" fill="rgba(255,255,255,0.036)" />
 
-      {/* Perspective Pitch Markings + Goal Silhouette */}
-      <g stroke="rgba(255,255,255,0.22)" strokeWidth="1.8" fill="none">
-        <line x1="0" y1="342" x2="1200" y2="342" />
-        <line x1="600" y1="342" x2="600" y2="620" />
-        <ellipse cx="600" cy="458" rx="165" ry="50" />
-        <circle cx="600" cy="458" r="3.5" fill="rgba(255,255,255,0.45)" />
-        {/* Penalty Arc Hints */}
-        <path d="M90,342 L30,455 L0,455" opacity="0.6" />
-        <path d="M1110,342 L1170,455 L1200,455" opacity="0.6" />
+      {/* Perspective Pitch Markings & Center Circle */}
+      <g stroke="rgba(255,255,255,0.24)" strokeWidth="2" fill="none">
+        <line x1="0" y1="420" x2="1440" y2="420" />
+        <line x1="720" y1="420" x2="720" y2="760" />
+        <ellipse cx="720" cy="562" rx="210" ry="64" />
+        <ellipse cx="720" cy="562" rx="204" ry="61" stroke={centerGlowColor} strokeOpacity="0.16" />
+        <circle cx="720" cy="562" r="4.5" fill="rgba(255,255,255,0.5)" />
+        {/* Penalty Boxes Left & Right */}
+        <path d="M125,420 L36,568 L0,568" opacity="0.65" />
+        <path d="M1315,420 L1404,568 L1440,568" opacity="0.65" />
       </g>
 
-      {/* Distant Stadium Advertising Perimeter Glow */}
-      <line x1="0" y1="341" x2="1200" y2="341" stroke="rgba(52,211,153,0.34)" strokeWidth="2" />
+      {/* Distant Stadium LED Perimeter Glow */}
+      <line x1="0" y1="418" x2="1440" y2="418" stroke={centerGlowColor} strokeOpacity="0.42" strokeWidth="2.4" />
+      <line x1="0" y1="422" x2="720" y2="422" stroke={homeColor} strokeOpacity="0.32" strokeWidth="1.6" />
+      <line x1="720" y1="422" x2="1440" y2="422" stroke={awayColor} strokeOpacity="0.32" strokeWidth="1.6" />
 
-      {/* Subtle Overall Vignette Scrim */}
-      <rect width="1200" height="620" fill="url(#sky-${uid})" opacity="0.34" />
+      {/* Soft Stadium Broadcast Vignette */}
+      <rect width="1440" height="760" fill={`url(#sky-${uid})`} opacity="0.28" />
     </svg>
   );
 };
@@ -309,21 +340,26 @@ export const LastMatchCompactBar: React.FC<LastMatchCompactBarProps> = ({
 }) => {
   if (!lastMatch) {
     return (
-      <section className="rounded-xl border border-slate-600/45 bg-[#0B141E]/68 backdrop-blur-md px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <section className="rounded-xl border border-slate-700/60 bg-[#0A131D]/78 backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
           <ClubBadge club={currentClub} size={22} showCode={false} />
-          <span className="text-slate-200 truncate">
-            นัดเปิดสนามกำลังรอคุณอยู่ · ปรับแผนการเล่นหรือกดลงสนามเพื่อเริ่มเกมแรก
-          </span>
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold text-emerald-400 uppercase tracking-wide">
+              นัดเปิดสนาม
+            </div>
+            <div className="text-[11px] text-slate-200 truncate">
+              พร้อมประเดิมเกมแรกของฤดูกาล
+            </div>
+          </div>
         </div>
         {hasPendingInjury && onOpenInjury ? (
           <button
             type="button"
             onClick={onOpenInjury}
-            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/60 text-xs font-bold text-rose-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/60 text-[11px] font-bold text-rose-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <HeartPulse className="w-3.5 h-3.5 text-rose-300 shrink-0" />
-            <span>เลือกรักษาบาดเจ็บ</span>
+            <span>รักษาบาดเจ็บ</span>
           </button>
         ) : (
           <Shield className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -338,82 +374,80 @@ export const LastMatchCompactBar: React.FC<LastMatchCompactBarProps> = ({
   const draw = lastMatch.teamScore === lastMatch.opponentScore;
 
   return (
-    <section className="rounded-xl border border-slate-600/50 bg-[#0B141E]/72 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-      <div className="flex items-center gap-2.5 min-w-0">
+    <section className="rounded-xl border border-slate-700/65 bg-[#0A131D]/80 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-3.5 py-2.5 flex flex-col justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 text-[11px]">
         <span
-          className={`text-[11px] font-extrabold uppercase tracking-wide shrink-0 ${
+          className={`font-extrabold tracking-wide shrink-0 ${
             won ? 'text-emerald-400' : draw ? 'text-amber-300' : 'text-rose-400'
           }`}
         >
-          {won ? 'ชนะ' : draw ? 'เสมอ' : 'แพ้'} · W{lastMatch.week}
+          ผลนัดล่าสุด · {won ? 'ชนะ' : draw ? 'เสมอ' : 'แพ้'} W{lastMatch.week}
         </span>
+        {lastMatch.rating > 0 && (
+          <span className="font-mono-num text-slate-300 truncate">
+            {lastMatch.playerGoals}G {lastMatch.playerAssists}A ·{' '}
+            <strong className="text-amber-300">
+              {lastMatch.rating.toFixed(1)}
+              {lastMatch.motm ? ' MOTM' : ''}
+            </strong>
+          </span>
+        )}
+      </div>
 
-        <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-white min-w-0">
-          <ClubBadge club={homeClub} size={22} showCode={false} />
-          <span className="truncate max-w-[92px] sm:max-w-[140px]">{homeClub.name}</span>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-white min-w-0">
+          <ClubBadge club={homeClub} size={20} showCode={false} />
+          <span className="truncate max-w-[68px]">{homeClub.shortCode}</span>
           <span className="font-mono-num text-emerald-400 px-1 shrink-0">
             {lastMatch.teamScore}-{lastMatch.opponentScore}
           </span>
-          <span className="truncate max-w-[92px] sm:max-w-[140px]">{oppClub.name}</span>
-          <ClubBadge club={oppClub} size={22} showCode={false} />
+          <span className="truncate max-w-[68px]">{oppClub.shortCode}</span>
+          <ClubBadge club={oppClub} size={20} showCode={false} />
         </div>
-      </div>
 
-      <div className="flex items-center gap-2.5 ml-auto shrink-0">
-        {lastMatch.rating > 0 && (
-          <div className="hidden sm:flex items-center gap-2 text-xs font-mono-num text-slate-300">
-            <span>{lastMatch.playerGoals}G</span>
-            <span className="text-slate-600">·</span>
-            <span>{lastMatch.playerAssists}A</span>
-            <span className="text-slate-600">·</span>
-            <span className="text-amber-400 font-bold">
-              {lastMatch.rating.toFixed(1)}
-              {lastMatch.motm ? ' MOTM' : ''}
-            </span>
-          </div>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {isSimulating && (
+            <button
+              type="button"
+              onClick={onSkipPlayback}
+              className="min-h-[32px] inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1A2634] border border-slate-600 text-[11px] text-slate-200 cursor-pointer whitespace-nowrap"
+            >
+              <FastForward className="w-3 h-3" />
+              ข้าม
+            </button>
+          )}
 
-        {isSimulating && (
+          {hasPendingInjury && onOpenInjury && !isSimulating && (
+            <button
+              type="button"
+              onClick={onOpenInjury}
+              className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/60 text-[11px] font-bold text-rose-200 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <HeartPulse className="w-3 h-3 text-rose-300 shrink-0" />
+              <span>บาดเจ็บ</span>
+            </button>
+          )}
+
+          {hasPendingInterview && onOpenInterview && !isSimulating && (
+            <button
+              type="button"
+              onClick={onOpenInterview}
+              className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/60 text-[11px] font-bold text-sky-200 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <MessageSquareQuote className="w-3 h-3 text-sky-300 shrink-0" />
+              <span>ตอบสื่อ</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={onSkipPlayback}
-            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1A2634] border border-slate-600 text-xs text-slate-200 cursor-pointer whitespace-nowrap"
+            onClick={onOpenReport}
+            className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#152331]/90 hover:bg-[#1E3144] border border-slate-500/70 text-[11px] font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
           >
-            <FastForward className="w-3.5 h-3.5" />
-            ข้าม
+            <span>รายงาน</span>
+            <ChevronRight className="w-3 h-3 text-emerald-400" />
           </button>
-        )}
-
-        {hasPendingInjury && onOpenInjury && !isSimulating && (
-          <button
-            type="button"
-            onClick={onOpenInjury}
-            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/60 text-xs font-bold text-rose-200 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <HeartPulse className="w-3.5 h-3.5 text-rose-300 shrink-0" />
-            <span>เลือกรักษาบาดเจ็บ</span>
-          </button>
-        )}
-
-        {hasPendingInterview && onOpenInterview && !isSimulating && (
-          <button
-            type="button"
-            onClick={onOpenInterview}
-            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/60 text-xs font-bold text-sky-200 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <MessageSquareQuote className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-            <span>ตอบสื่อ</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={onOpenReport}
-          className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#152331]/90 hover:bg-[#1E3144] border border-slate-500/70 text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <span>รายงานแมตช์</span>
-          <ChevronRight className="w-3.5 h-3.5 text-emerald-400" />
-        </button>
+        </div>
       </div>
     </section>
   );
@@ -444,46 +478,42 @@ export const MiniObjectiveStrip: React.FC<MiniObjectiveStripProps> = ({
     : Math.min(100, Math.round((objective.progress / Math.max(1, objective.target)) * 100));
 
   const progressText = isAvgRating
-    ? `เฉลี่ย ${currentAvg} / ${targetAvg} (${objective.matchesElapsed}/${objective.matchesWindow} นัด)`
+    ? `${currentAvg}/${targetAvg} (${objective.matchesElapsed}/${objective.matchesWindow})`
     : objective.type === 'TRAIN_CONSISTENT'
     ? `${objective.progress}/${objective.target} สัปดาห์`
     : `${objective.progress}/${objective.target} · เหลือ ${remainingMatches} นัด`;
 
   return (
-    <section className="rounded-xl border border-amber-400/35 bg-[#0F1722]/76 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-3.5 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="text-[11px] font-bold text-amber-300 shrink-0">ภารกิจระยะสั้น</span>
-            <span className="text-slate-500 text-[11px]" aria-hidden="true">·</span>
-            <span className="text-xs font-extrabold text-white truncate">{objective.title}</span>
-          </div>
-          {completedCount > 0 && (
-            <span className="font-mono-num text-[10px] font-bold text-emerald-300 shrink-0">
-              สำเร็จ {completedCount}
-            </span>
-          )}
+    <section className="rounded-xl border border-amber-400/35 bg-[#0F1722]/80 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-3.5 py-2.5 flex flex-col justify-between gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span className="text-[11px] font-bold text-amber-300 shrink-0">ภารกิจ</span>
+          <span className="text-slate-500 text-[11px]" aria-hidden="true">·</span>
+          <span className="text-xs font-extrabold text-white truncate">{objective.title}</span>
         </div>
+        <span className="font-mono-num text-[10px] font-bold text-emerald-300 whitespace-nowrap shrink-0">
+          {objective.rewardLabel}
+        </span>
+      </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
-          <span className="truncate text-slate-400">{objective.description}</span>
-          <span className="font-mono-num font-bold text-amber-300 shrink-0">{progressText}</span>
-        </div>
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="truncate text-slate-400">{objective.description}</span>
+        <span className="font-mono-num font-bold text-amber-300 shrink-0">{progressText}</span>
+      </div>
 
-        <div className="h-1.5 bg-[#070C12] border border-slate-700/80 rounded-full overflow-hidden">
+      <div className="flex items-center gap-2">
+        <div className="flex-1 h-1.5 bg-[#070C12] border border-slate-700/80 rounded-full overflow-hidden">
           <div
             className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-500"
             style={{ width: `${Math.max(4, ratio)}%` }}
           />
         </div>
-      </div>
-
-      <div className="sm:border-l sm:border-slate-700/70 sm:pl-3 shrink-0 flex sm:flex-col items-center sm:items-end justify-between gap-1">
-        <span className="text-[10px] text-slate-400">รางวัลโบนัส</span>
-        <span className="font-mono-num text-[11px] font-bold text-emerald-300 whitespace-nowrap">
-          {objective.rewardLabel}
-        </span>
+        {completedCount > 0 && (
+          <span className="font-mono-num text-[10px] font-bold text-emerald-300 shrink-0">
+            สำเร็จ {completedCount}
+          </span>
+        )}
       </div>
     </section>
   );
@@ -661,6 +691,19 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="bg-[#101822] border border-emerald-500/35 rounded-2xl max-w-lg w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4 my-auto shadow-2xl">
+        <div className="relative rounded-xl overflow-hidden border border-emerald-500/25">
+          <TrainingPitchArt className="h-20 rounded-none border-0" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#101822]/90 via-transparent to-transparent pointer-events-none" />
+          <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-emerald-300 tracking-wide uppercase">
+              Training Ground · Pitch 01
+            </span>
+            <span className="font-mono-num text-slate-300">
+              {player.trainedThisWeek ? 'COMPLETED' : 'READY'}
+            </span>
+          </div>
+        </div>
+
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3.5">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-xs text-emerald-400 font-semibold">
@@ -937,19 +980,37 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="bg-[#111922] border border-slate-700 rounded-2xl max-w-xl w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-5 my-auto shadow-2xl">
+        <div className="relative rounded-xl overflow-hidden border border-slate-700/80">
+          <PreMatchAtmosphereBanner
+            homeColor={club.primaryColor}
+            awayColor={opp.primaryColor}
+            isSpotlight={Boolean(match.spotlightTitle)}
+            className="h-20"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#111922]/90 via-transparent to-transparent pointer-events-none" />
+          <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-emerald-300 tracking-wide uppercase">
+              Full-Time Match Report
+            </span>
+            <span className="font-mono-num text-slate-200 font-bold">
+              {club.shortCode} {match.teamScore} - {match.opponentScore} {opp.shortCode}
+            </span>
+          </div>
+        </div>
+
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
           <div className="space-y-1 min-w-0">
             <div className="text-xs text-slate-400">
               รายงานหลังเกม · ฤดูกาลที่ {match.season} สัปดาห์ที่ {match.week} ({match.isHome ? 'เหย้า' : 'เยือน'})
             </div>
             <div className="flex items-center gap-2.5 flex-wrap text-base sm:text-xl font-bold text-white">
-              <ClubBadge club={club} size={28} />
+              <ClubBadge club={club} size={32} />
               <span>{club.name}</span>
               <span className="font-mono-num text-emerald-400">
                 {match.teamScore} - {match.opponentScore}
               </span>
               <span>{opp.name}</span>
-              <ClubBadge club={opp} size={28} />
+              <ClubBadge club={opp} size={32} />
             </div>
           </div>
 

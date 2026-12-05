@@ -14,6 +14,7 @@ import {
 } from '../types/game';
 import { calculateOvr, generateBaseStats, pickStarterClub } from '../utils/engine';
 import { sfx } from '../utils/audio';
+import { ClubBadge } from './ClubBadge';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface PlayerCreatorProps {
@@ -231,13 +232,17 @@ export const PlayerCreator: React.FC<PlayerCreatorProps> = ({ onBack, onComplete
           </div>
 
           {/* Nationality & Starter Club Preview */}
-          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5 space-y-1.5 text-xs">
+          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5 space-y-2 text-xs">
             <div className="flex items-center gap-1.5 text-emerald-400 font-medium">
               <ShieldCheck className="w-4 h-4 shrink-0" />
               สโมสรเริ่มต้นตามสัญชาติ
             </div>
-            <div className="text-slate-200 font-medium">
-              {starter.club.name} · {starter.league.name}
+            <div className="flex items-center gap-2.5">
+              <ClubBadge club={starter.club} size={36} />
+              <div className="min-w-0">
+                <div className="text-slate-100 font-bold truncate">{starter.club.name}</div>
+                <div className="text-[11px] text-slate-400 truncate">{starter.league.name}</div>
+              </div>
             </div>
             <div className="text-slate-400 leading-relaxed">
               {country.isEU

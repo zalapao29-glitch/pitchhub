@@ -10,6 +10,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { InjuryTreatmentId, PendingInjuryEvent } from '../types/game';
+import { MedicalBaySceneArt } from './SceneArtBanners';
 
 interface InjuryChoiceModalProps {
   injuryEvent: PendingInjuryEvent;
@@ -49,6 +50,20 @@ export const InjuryChoiceModal: React.FC<InjuryChoiceModalProps> = ({
         transition={{ duration: 0.22 }}
         className="bg-[#101822] border border-rose-500/45 rounded-2xl max-w-xl w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4 my-auto shadow-2xl"
       >
+        {/* Medical Bay Scene Art */}
+        <div className="relative rounded-xl overflow-hidden border border-rose-500/25">
+          <MedicalBaySceneArt className="h-20" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#101822]/90 via-transparent to-transparent pointer-events-none" />
+          <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-rose-300 tracking-wide uppercase">
+              Club Medical &amp; Rehab Suite
+            </span>
+            <span className="font-mono-num text-slate-300">
+              {injuryEvent.baseWeeks} wks est.
+            </span>
+          </div>
+        </div>
+
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3.5">
           <div className="space-y-1 min-w-0">

@@ -19,7 +19,52 @@ export function getLeagueById(id: string): League {
   return LEAGUES.find((l) => l.id === id) || LEAGUES[0];
 }
 
+const VIRTUAL_NT_COLORS: Record<string, { primary: string; secondary: string }> = {
+  THA: { primary: '#1D4ED8', secondary: '#DC2626' },
+  JPN: { primary: '#1E3A8A', secondary: '#FFFFFF' },
+  KOR: { primary: '#DC2626', secondary: '#1E293B' },
+  VNM: { primary: '#DC2626', secondary: '#FACC15' },
+  IDN: { primary: '#B91C1C', secondary: '#FFFFFF' },
+  MAS: { primary: '#FACC15', secondary: '#0F172A' },
+  SGP: { primary: '#EF4444', secondary: '#FFFFFF' },
+  AUS: { primary: '#FACC15', secondary: '#15803D' },
+  KSA: { primary: '#15803D', secondary: '#FFFFFF' },
+  IRN: { primary: '#F8FAFC', secondary: '#16A34A' },
+  QAT: { primary: '#7F1D1D', secondary: '#FFFFFF' },
+  UZB: { primary: '#0284C7', secondary: '#FFFFFF' },
+  BRA: { primary: '#FACC15', secondary: '#16A34A' },
+  ARG: { primary: '#38BDF8', secondary: '#FFFFFF' },
+  FRA: { primary: '#1E40AF', secondary: '#EF4444' },
+  ESP: { primary: '#DC2626', secondary: '#FACC15' },
+  ENG: { primary: '#F8FAFC', secondary: '#1E3A8A' },
+  GER: { primary: '#F8FAFC', secondary: '#0F172A' },
+  POR: { primary: '#B91C1C', secondary: '#15803D' },
+  NED: { primary: '#F97316', secondary: '#1E293B' },
+  ITA: { primary: '#2563EB', secondary: '#FFFFFF' },
+  USA: { primary: '#1E3A8A', secondary: '#DC2626' },
+  MEX: { primary: '#15803D', secondary: '#DC2626' },
+};
+
 export function getClubById(id: string): Club {
+  if (id.startsWith('nt_')) {
+    const code = id.slice(3);
+    const country = getCountryByCode(code);
+    const colors = VIRTUAL_NT_COLORS[code] ?? { primary: '#0F766E', secondary: '#FACC15' };
+    return {
+      id,
+      name: `ทีมชาติ${country.nameTh}`,
+      shortCode: country.code,
+      leagueId: 'intl',
+      prestige: country.footballRank,
+      attack: country.footballRank,
+      defense: country.footballRank,
+      wageBudgetTier: 1,
+      primaryColor: colors.primary,
+      secondaryColor: colors.secondary,
+      kitPattern: 'solid',
+      foreignSlotsUsed: 0,
+    };
+  }
   const resolved = resolveClubId(id);
   return CLUBS.find((c) => c.id === resolved) || CLUBS[0];
 }
@@ -35,3 +80,108 @@ export function getClubsInLeague(leagueId: string): Club[] {
   }
   return unique;
 }
+
+export function getLeagueTotalMatches(leagueId: string): number {
+  const count = getClubsInLeague(leagueId).length;
+  return Math.max(2, (count - 1) * 2);
+}
+
+export type LeagueZoneKind =
+  | 'champion'
+  | 'promotion'
+  | 'continental'
+  | 'playoff'
+  | 'relegation'
+  | 'midtable';
+
+export interface LeagueStandingsZones {
+  totalTeams: number;
+  totalMatches: number;
+  championEndRank: number;
+  topZoneEndRank: number;
+  playoffStartRank: number | null;
+  playoffEndRank: number | null;
+  relegationStartRank: number;
+  topZoneLabel: string;
+  playoffLabel: string | null;
+  relegationLabel: string;
+}
+
+export function getLeagueStandingsZones(
+  league: League,
+  teamCountOverride?: number
+): LeagueStandingsZones {
+  const totalTeams = teamCountOverride ?? getClubsInLeague(league.id).length;
+  const totalMatches = Math.max(2, (totalTeams - 1) * 2);
+
+  if (league.tier === 2) {
+    const relegationSlots = totalTeams >= 18 ? 3 : 2;
+    return {
+      totalTeams,
+      totalMatches,
+      championEndRank: 1,
+      topZoneEndRank: 2,
+      playoffStartRank: 3,
+      playoffEndRank: Math.min(6, Math.max(3, totalTeams - relegationSlots)),
+      relegationStartRank: Math.max(7, totalTeams - relegationSlots + 1),
+      topZoneLabel: 'เลื่อนชั้นอัตโนมัติ (อันดับ 1–2)',
+      playoffLabel: 'เพลย์ออฟเลื่อนชั้น (อันดับ 3–6)',
+      relegationLabel: `โซนตกชั้น (อันดับ ${Math.max(7, totalTeams - relegationSlots + 1)}–${totalTeams})`,
+    };
+  }
+
+  // Tier 1 leagues
+  const fourContinentalLeagues = new Set([
+    'eng_t1',
+    'esp_t1',
+    'ger_t1',
+    'ita_t1',
+    'fra_t1',
+    'bra_t1',
+    'arg_t1',
+    'col_t1',
+    'jpn_t1',
+  ]);
+  const topZoneEndRank = fourContinentalLeagues.has(league.id) ? 4 : 3;
+  const relegationSlots =
+    league.id === 'tha_t1' || totalTeams >= 18 ? 3 : 2;
+  const relegationStartRank = Math.max(topZoneEndRank + 2, totalTeams - relegationSlots + 1);
+
+  const topZoneLabel =
+    league.continent === 'Europe'
+      ? `โควตาถ้วยยุโรป (อันดับ 2–${topZoneEndRank})`
+      : league.continent === 'Asia'
+      ? `โควตา ACL / ถ้วยเอเชีย (อันดับ 2–${topZoneEndRank})`
+      : `โควตาชิงแชมป์ทวีป (อันดับ 2–${topZoneEndRank})`;
+
+  return {
+    totalTeams,
+    totalMatches,
+    championEndRank: 1,
+    topZoneEndRank,
+    playoffStartRank: null,
+    playoffEndRank: null,
+    relegationStartRank,
+    topZoneLabel,
+    playoffLabel: null,
+    relegationLabel: `โซนตกชั้น (อันดับ ${relegationStartRank}–${totalTeams})`,
+  };
+}
+
+export function getRankZone(rank: number, zones: LeagueStandingsZones): LeagueZoneKind {
+  if (rank <= zones.championEndRank) return 'champion';
+  if (rank <= zones.topZoneEndRank) {
+    return zones.playoffStartRank !== null ? 'promotion' : 'continental';
+  }
+  if (
+    zones.playoffStartRank !== null &&
+    zones.playoffEndRank !== null &&
+    rank >= zones.playoffStartRank &&
+    rank <= zones.playoffEndRank
+  ) {
+    return 'playoff';
+  }
+  if (rank >= zones.relegationStartRank) return 'relegation';
+  return 'midtable';
+}
+

@@ -1,8 +1,11 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Award,
+  Briefcase,
   CalendarDays,
   Dumbbell,
+  Flag,
   Handshake,
   HeartPulse,
   MessageSquareQuote,
@@ -26,39 +29,98 @@ const CHIP_TONE_CLASS: Record<ActionFeedbackChip['tone'], string> = {
 
 const KIND_STYLE: Record<
   ActionFeedbackItem['kind'],
-  { border: string; icon: React.ReactNode }
+  { border: string; ringColor: string; sweepClass: string; hasBurst: boolean; icon: React.ReactNode }
 > = {
   train: {
-    border: 'border-emerald-400/50 bg-[#0A1918]/92',
+    border: 'border-emerald-400/60 bg-[#0A1918]/94 shadow-[0_14px_34px_rgba(16,185,129,0.22)]',
+    ringColor: 'border-emerald-400/70',
+    sweepClass: 'via-emerald-300/20',
+    hasBurst: true,
     icon: <Dumbbell className="w-4 h-4 text-emerald-400 shrink-0" />,
   },
   day: {
     border: 'border-amber-400/50 bg-[#141720]/92',
+    ringColor: 'border-amber-400/55',
+    sweepClass: 'via-amber-300/15',
+    hasBurst: false,
     icon: <CalendarDays className="w-4 h-4 text-amber-400 shrink-0" />,
   },
   match: {
-    border: 'border-sky-400/50 bg-[#0B1724]/92',
+    border: 'border-sky-400/60 bg-[#0B1724]/94 shadow-[0_14px_34px_rgba(56,189,248,0.22)]',
+    ringColor: 'border-sky-400/70',
+    sweepClass: 'via-sky-300/22',
+    hasBurst: true,
     icon: <Sparkles className="w-4 h-4 text-sky-400 shrink-0" />,
   },
   objective: {
-    border: 'border-amber-300/75 bg-[#1B1609]/95 shadow-[0_14px_34px_rgba(245,158,11,0.32)]',
+    border: 'border-amber-300/80 bg-[#1B1609]/95 shadow-[0_14px_36px_rgba(245,158,11,0.34)]',
+    ringColor: 'border-amber-300/85',
+    sweepClass: 'via-amber-200/28',
+    hasBurst: true,
     icon: <Trophy className="w-4 h-4 text-amber-300 shrink-0" />,
   },
   interview: {
     border: 'border-sky-400/55 bg-[#0C1725]/94',
+    ringColor: 'border-sky-400/60',
+    sweepClass: 'via-sky-300/15',
+    hasBurst: false,
     icon: <MessageSquareQuote className="w-4 h-4 text-sky-300 shrink-0" />,
   },
   shop: {
     border: 'border-emerald-400/60 bg-[#0A1D18]/94',
+    ringColor: 'border-emerald-400/65',
+    sweepClass: 'via-emerald-300/18',
+    hasBurst: true,
     icon: <ShoppingBag className="w-4 h-4 text-emerald-300 shrink-0" />,
   },
   injury: {
     border: 'border-rose-400/60 bg-[#1E0C12]/94',
+    ringColor: 'border-rose-400/70',
+    sweepClass: 'via-rose-300/18',
+    hasBurst: false,
     icon: <HeartPulse className="w-4 h-4 text-rose-300 shrink-0" />,
   },
   bond: {
     border: 'border-sky-400/60 bg-[#0B1926]/94',
+    ringColor: 'border-sky-400/60',
+    sweepClass: 'via-sky-300/15',
+    hasBurst: false,
     icon: <Handshake className="w-4 h-4 text-sky-300 shrink-0" />,
+  },
+  transfer: {
+    border: 'border-amber-400/70 bg-[#16150B]/95 shadow-[0_14px_34px_rgba(245,158,11,0.24)]',
+    ringColor: 'border-amber-300/75',
+    sweepClass: 'via-amber-200/24',
+    hasBurst: true,
+    icon: <Briefcase className="w-4 h-4 text-amber-300 shrink-0" />,
+  },
+  milestone: {
+    border: 'border-emerald-400/80 bg-[#0C1D17]/95 shadow-[0_14px_36px_rgba(16,185,129,0.32)]',
+    ringColor: 'border-amber-300/85',
+    sweepClass: 'via-amber-200/28',
+    hasBurst: true,
+    icon: <Award className="w-4 h-4 text-amber-300 shrink-0" />,
+  },
+  trait: {
+    border: 'border-amber-300/90 bg-gradient-to-r from-[#281C08]/96 to-[#131922]/96 shadow-[0_16px_40px_rgba(245,158,11,0.38)]',
+    ringColor: 'border-amber-300',
+    sweepClass: 'via-amber-200/35',
+    hasBurst: true,
+    icon: <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />,
+  },
+  intl: {
+    border: 'border-amber-300/85 bg-gradient-to-r from-[#0C211D]/96 to-[#1A1A0E]/96 shadow-[0_16px_40px_rgba(251,191,36,0.32)]',
+    ringColor: 'border-amber-300',
+    sweepClass: 'via-amber-200/32',
+    hasBurst: true,
+    icon: <Flag className="w-4 h-4 text-amber-300 shrink-0" />,
+  },
+  euro: {
+    border: 'border-blue-400/80 bg-gradient-to-r from-[#091538]/96 to-[#13224A]/96 shadow-[0_16px_40px_rgba(59,130,246,0.38)]',
+    ringColor: 'border-amber-300',
+    sweepClass: 'via-amber-200/32',
+    hasBurst: true,
+    icon: <Trophy className="w-4 h-4 text-amber-300 shrink-0" />,
   },
 };
 
@@ -75,23 +137,45 @@ export const ActionFeedbackOverlay: React.FC<ActionFeedbackOverlayProps> = ({ it
             <motion.div
               key={item.id}
               layout
-              initial={{ opacity: 0, y: 20, scale: 0.92 }}
+              initial={{ opacity: 0, y: 18, scale: 0.92 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -18, scale: 0.95 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 28, mass: 0.8 }}
-              className={`w-full rounded-xl border backdrop-blur-md shadow-[0_14px_34px_rgba(0,0,0,0.55)] px-3.5 py-2.5 flex flex-col gap-1.5 ${style.border}`}
+              exit={{ opacity: 0, y: -16, scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 440, damping: 28, mass: 0.78 }}
+              className={`pointer-events-none relative overflow-hidden w-full rounded-xl border backdrop-blur-md shadow-[0_14px_34px_rgba(0,0,0,0.55)] px-3.5 py-2.5 flex flex-col gap-1.5 ${style.border}`}
             >
-              <div className="flex items-center gap-2 text-xs font-extrabold text-white">
-                {style.icon}
+              {/* Non-blocking kinetic light sweep */}
+              {style.hasBurst && (
+                <motion.div
+                  aria-hidden="true"
+                  initial={{ x: '-120%', opacity: 0.8 }}
+                  animate={{ x: '220%', opacity: 0 }}
+                  transition={{ duration: 0.58, ease: 'easeOut' }}
+                  className={`pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent ${style.sweepClass} to-transparent`}
+                />
+              )}
+
+              <div className="relative z-10 flex items-center gap-2 text-xs font-extrabold text-white">
+                <span className="relative inline-flex items-center justify-center shrink-0">
+                  {style.hasBurst && (
+                    <motion.span
+                      aria-hidden="true"
+                      initial={{ scale: 0.65, opacity: 0.85 }}
+                      animate={{ scale: 2.0, opacity: 0 }}
+                      transition={{ duration: 0.52, ease: 'easeOut' }}
+                      className={`pointer-events-none absolute inset-0 rounded-full border ${style.ringColor}`}
+                    />
+                  )}
+                  {style.icon}
+                </span>
                 <span className="truncate">{item.title}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="relative z-10 flex flex-wrap items-center gap-1.5">
                 {item.chips.map((chip, idx) => (
                   <motion.span
                     key={`${item.id}_c_${idx}`}
-                    initial={{ opacity: 0, scale: 0.85 }}
+                    initial={{ opacity: 0, scale: 0.86 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: Math.min(0.25, idx * 0.045), duration: 0.2 }}
+                    transition={{ delay: Math.min(0.2, idx * 0.04), duration: 0.18 }}
                     className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold font-mono-num ${CHIP_TONE_CLASS[chip.tone]}`}
                   >
                     {chip.label}

@@ -96,10 +96,19 @@ export interface PlayerProfile {
   careerGoals: number;
   careerAssists: number;
   careerTrophies: number;
+  careerMotm?: number;
+  careerWins?: number;
+  careerRatingSum?: number;
+  careerRatedApps?: number;
+  careerBestRating?: number;
+  careerHatTricks?: number;
+  careerBigMatchWins?: number;
+  careerClubsPlayed?: string[];
   /** Current season totals */
   seasonApps: number;
   seasonGoals: number;
   seasonAssists: number;
+  seasonMotm?: number;
   seasonRatings: number[];
   trainedThisWeek: boolean;
   /** 0 to 100 */
@@ -109,6 +118,18 @@ export interface PlayerProfile {
   /** Buffs purchased from Lifestyle & Recovery Shop */
   trainingBoostActive?: boolean;
   injuryShieldActive?: boolean;
+  /** Permanently unlocked playstyle traits */
+  unlockedTraitIds?: PlayerTraitId[];
+  /** Active sports gear granting temporary stat boosts */
+  equippedGear?: EquippedGearBuff[];
+  /** Active personal staff contracts reducing fatigue & boosting training */
+  personalStaff?: PersonalStaffContract[];
+  /** Permanently owned real estate & vehicles granting weekly reputation & special events */
+  ownedAssets?: OwnedLifestyleAsset[];
+  /** National team career stats & tournament honors */
+  intlCareer?: InternationalCareerRecord;
+  /** European club competitions career stats & honors */
+  europeanCareer?: EuropeanCareerRecord;
 }
 
 export interface Club {
@@ -216,6 +237,82 @@ export interface NegotiationProposal {
   role: SquadRole;
 }
 
+export type TransferRumorTrigger = 'form' | 'ovr_up' | 'late_season' | 'market';
+export type TransferInterestLevel = 'monitoring' | 'strong_interest' | 'imminent_bid';
+
+export interface TransferRumor {
+  id: string;
+  clubId: string;
+  leagueId: string;
+  season: number;
+  week: number;
+  headline: string;
+  reasonText: string;
+  sourceName: string;
+  trigger: TransferRumorTrigger;
+  interestLevel: TransferInterestLevel;
+  estimatedWageWeekly: number;
+  estimatedRole: SquadRole;
+  convertedToOffer?: boolean;
+}
+
+export type MilestoneCategory = 'scoring' | 'consistency' | 'development' | 'honors';
+
+export interface CareerMilestoneDef {
+  id: string;
+  category: MilestoneCategory;
+  title: string;
+  description: string;
+  badgeTone: 'emerald' | 'sky' | 'amber' | 'gold' | 'rose';
+  targetValue: number;
+  unitLabel: string;
+}
+
+export interface UnlockedMilestone {
+  id: string;
+  unlockedSeason: number;
+  unlockedWeek: number;
+  clubId: string;
+}
+
+export type PlayerTraitId =
+  | 'clinical_finisher'
+  | 'killer_pass'
+  | 'speedster'
+  | 'team_leader'
+  | 'pressing_machine'
+  | 'shot_stopper';
+
+export interface PlayerTraitDef {
+  id: PlayerTraitId;
+  nameTh: string;
+  nameEn: string;
+  conditionText: string;
+  effectText: string;
+  bonusPct: number;
+  category: 'attack' | 'playmaking' | 'physical' | 'mental' | 'defense';
+}
+
+export interface UnlockedTrait {
+  id: PlayerTraitId;
+  unlockedSeason: number;
+  unlockedWeek: number;
+  clubId: string;
+}
+
+export interface SeasonSummaryRecord {
+  season: number;
+  clubId: string;
+  leagueId: string;
+  apps: number;
+  goals: number;
+  assists: number;
+  motm: number;
+  avgRating: number;
+  leagueRank: number;
+  wonTitle: boolean;
+}
+
 export type TrainingFocus = keyof PlayerStats | 'recovery';
 export type TrainingIntensity = 'light' | 'normal' | 'intense';
 
@@ -284,7 +381,20 @@ export interface ActionFeedbackChip {
 
 export interface ActionFeedbackItem {
   id: string;
-  kind: 'train' | 'day' | 'match' | 'objective' | 'interview' | 'shop' | 'injury' | 'bond';
+  kind:
+    | 'train'
+    | 'day'
+    | 'match'
+    | 'objective'
+    | 'interview'
+    | 'shop'
+    | 'injury'
+    | 'bond'
+    | 'transfer'
+    | 'milestone'
+    | 'trait'
+    | 'intl'
+    | 'euro';
   title: string;
   chips: ActionFeedbackChip[];
 }
@@ -331,7 +441,49 @@ export interface PostMatchInterview {
   outcome?: PostMatchInterviewOutcome;
 }
 
-export type ShopItemCategory = 'recovery' | 'training' | 'lifestyle';
+export type GearSlot = 'boots' | 'pro_kit';
+
+export interface EquippedGearBuff {
+  id: string;
+  name: string;
+  slot: GearSlot;
+  statBonuses: Partial<PlayerStats>;
+  remainingMatches: number;
+  maxMatches: number;
+}
+
+export type PersonalStaffRole = 'fitness' | 'physio' | 'performance';
+
+export interface PersonalStaffContract {
+  id: string;
+  name: string;
+  role: PersonalStaffRole;
+  remainingWeeks: number;
+  totalWeeks: number;
+  postMatchFatigueReduction: number;
+  trainingFatigueReduction: number;
+  trainingInjuryReductionPct: number;
+  trainingBonusStatChance: number;
+}
+
+export type LifestyleAssetTier = 'condo' | 'sportscar' | 'villa';
+
+export interface OwnedLifestyleAsset {
+  id: string;
+  name: string;
+  tier: LifestyleAssetTier;
+  weeklyReputationGain: number;
+  purchasedSeason: number;
+  purchasedWeek: number;
+}
+
+export type ShopItemCategory =
+  | 'equipment'
+  | 'staff'
+  | 'assets'
+  | 'recovery'
+  | 'training'
+  | 'lifestyle';
 
 export interface LifestyleShopItem {
   id: string;
@@ -347,6 +499,20 @@ export interface LifestyleShopItem {
   injuryWeeksDelta?: number;
   grantTrainingBoost?: boolean;
   grantInjuryShield?: boolean;
+  /** Equipment fields */
+  gearSlot?: GearSlot;
+  statBonuses?: Partial<PlayerStats>;
+  durationMatches?: number;
+  /** Personal Staff fields */
+  staffRole?: PersonalStaffRole;
+  durationWeeks?: number;
+  postMatchFatigueReduction?: number;
+  trainingFatigueReduction?: number;
+  trainingInjuryReductionPct?: number;
+  trainingBonusStatChance?: number;
+  /** Real estate & vehicle asset fields */
+  assetTier?: LifestyleAssetTier;
+  weeklyReputationGain?: number;
 }
 
 export interface ShopPurchaseResult {
@@ -358,7 +524,222 @@ export interface ShopPurchaseResult {
   injuryWeeksDelta: number;
   activatedBoost: boolean;
   activatedShield: boolean;
+  equippedGear?: EquippedGearBuff;
+  hiredStaff?: PersonalStaffContract;
+  purchasedAsset?: OwnedLifestyleAsset;
   message: string;
+}
+
+export type NationalTeamTier = 'U23' | 'SENIOR';
+
+export type NationalTeamTournamentId =
+  | 'sea_games'
+  | 'u23_continental'
+  | 'asian_cup'
+  | 'world_cup_qual'
+  | 'world_cup'
+  | 'continental_cup';
+
+export interface NationalTeamMatchFixture {
+  matchIndex: number;
+  roundLabel: string;
+  opponentCountryCode: string;
+  opponentNameTh: string;
+  opponentRating: number;
+  isNeutralOrHome: boolean;
+  played?: boolean;
+  teamScore?: number;
+  opponentScore?: number;
+  playerGoals?: number;
+  playerAssists?: number;
+  rating?: number;
+  decidedByPenalties?: boolean;
+}
+
+export interface NationalTeamGroupRow {
+  countryCode: string;
+  teamNameTh: string;
+  rating: number;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  gf: number;
+  ga: number;
+  points: number;
+  isPlayerTeam?: boolean;
+}
+
+export type NationalTeamBracketRound = 'qf' | 'sf' | 'final';
+
+export interface NationalTeamBracketMatch {
+  id: string;
+  round: NationalTeamBracketRound;
+  label: string;
+  homeCode: string;
+  homeNameTh: string;
+  awayCode: string;
+  awayNameTh: string;
+  homeScore?: number;
+  awayScore?: number;
+  winnerCode?: string;
+  isPlayerMatch?: boolean;
+  played: boolean;
+  decidedByPenalties?: boolean;
+}
+
+export interface NationalTeamKnockoutBracket {
+  qf: NationalTeamBracketMatch[];
+  sf: NationalTeamBracketMatch[];
+  final: NationalTeamBracketMatch | null;
+}
+
+export interface NationalTeamHonorRecord {
+  id: string;
+  season: number;
+  tournamentId: NationalTeamTournamentId;
+  tournamentNameTh: string;
+  tier: NationalTeamTier;
+  finishLabel: string;
+  wonTitle: boolean;
+  capsInTournament: number;
+  goalsInTournament: number;
+  assistsInTournament: number;
+}
+
+export interface NationalTeamCallup {
+  id: string;
+  season: number;
+  week: number;
+  triggerLabel: string;
+  countryCode: string;
+  teamNameTh: string;
+  tier: NationalTeamTier;
+  tournamentId: NationalTeamTournamentId;
+  tournamentNameTh: string;
+  tournamentSubtitle: string;
+  status: 'pending' | 'accepted' | 'completed';
+  isKnockout: boolean;
+  hasKnockoutStage?: boolean;
+  currentStage?: 'group' | 'qf' | 'sf' | 'final';
+  groupName?: string;
+  groupStandings?: NationalTeamGroupRow[];
+  knockoutBracket?: NationalTeamKnockoutBracket;
+  eliminatedInStage?: string;
+  fixtures: NationalTeamMatchFixture[];
+  currentFixtureIndex: number;
+  wonTournament?: boolean;
+  finalSummaryText?: string;
+}
+
+export interface InternationalCareerRecord {
+  seniorCaps: number;
+  seniorGoals: number;
+  seniorAssists: number;
+  u23Caps: number;
+  u23Goals: number;
+  u23Assists: number;
+  totalCaps: number;
+  totalGoals: number;
+  totalAssists: number;
+  intlTrophies: number;
+  tournamentsPlayed: string[];
+  bestTournamentResult?: string;
+  coachTrust?: number;
+  worldCupQualified?: boolean;
+  honorsHistory?: NationalTeamHonorRecord[];
+}
+
+export type EuropeanCompetitionId = 'champions_cup' | 'europa_cup';
+export type EuropeanKnockoutRound = 'r16' | 'qf' | 'sf' | 'final';
+
+export interface EuropeanGroupRow {
+  clubId: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  gf: number;
+  ga: number;
+  points: number;
+}
+
+export interface EuropeanGroup {
+  name: string; // e.g. 'กลุ่ม A' .. 'กลุ่ม H'
+  rows: EuropeanGroupRow[];
+}
+
+export interface EuropeanKnockoutMatch {
+  id: string;
+  round: EuropeanKnockoutRound;
+  label: string;
+  homeClubId: string;
+  awayClubId: string;
+  homeScore?: number;
+  awayScore?: number;
+  winnerClubId?: string;
+  decidedByPenalties?: boolean;
+  played: boolean;
+}
+
+export interface EuropeanTournamentState {
+  id: EuropeanCompetitionId;
+  nameTh: string;
+  nameEn: string;
+  season: number;
+  /** 0..5 = Group MD1..MD6, 6 = R16, 7 = QF, 8 = SF, 9 = Final, 10 = Completed */
+  completedRounds: number;
+  scheduleWeeks: number[];
+  groups: EuropeanGroup[];
+  knockout: {
+    r16: EuropeanKnockoutMatch[];
+    qf: EuropeanKnockoutMatch[];
+    sf: EuropeanKnockoutMatch[];
+    final: EuropeanKnockoutMatch | null;
+  };
+  championClubId?: string;
+  runnerUpClubId?: string;
+}
+
+export interface PendingEuropeanMatch {
+  id: string;
+  competitionId: EuropeanCompetitionId;
+  competitionNameTh: string;
+  roundIndex: number;
+  round: 'group' | EuropeanKnockoutRound;
+  roundLabel: string;
+  groupName?: string;
+  week: number;
+  opponentClubId: string;
+  isHome: boolean;
+  bonusMoney: number;
+  reputationBonus: number;
+}
+
+export interface EuropeanHonorRecord {
+  id: string;
+  season: number;
+  competitionId: EuropeanCompetitionId;
+  competitionNameTh: string;
+  clubId: string;
+  finishLabel: string;
+  wonTitle: boolean;
+  apps: number;
+  goals: number;
+  assists: number;
+}
+
+export interface EuropeanCareerRecord {
+  championsCupApps: number;
+  championsCupGoals: number;
+  championsCupAssists: number;
+  championsCupTitles: number;
+  europaCupApps: number;
+  europaCupGoals: number;
+  europaCupAssists: number;
+  europaCupTitles: number;
+  bestFinish?: string;
+  honorsHistory?: EuropeanHonorRecord[];
 }
 
 export interface MatchEvent {
@@ -484,6 +865,16 @@ export interface LiveMatchPlan {
   initialRating: number;
   spotlight?: MatchSpotlight | null;
   chemistryBonusPct?: number;
+  isInternational?: boolean;
+  intlTournamentName?: string;
+  intlRoundLabel?: string;
+  intlTier?: NationalTeamTier;
+  isEuropeanCup?: boolean;
+  euroCompetitionId?: EuropeanCompetitionId;
+  euroCompetitionName?: string;
+  euroRoundLabel?: string;
+  euroBonusMoney?: number;
+  euroReputationBonus?: number;
 }
 
 export interface InteractiveMatchSummary {
@@ -500,7 +891,7 @@ export interface CareerLogEntry {
   id: string;
   season: number;
   week: number;
-  type: 'MATCH' | 'TRANSFER' | 'TROPHY' | 'INJURY' | 'TRAINING' | 'OBJECTIVE';
+  type: 'MATCH' | 'TRANSFER' | 'TROPHY' | 'INJURY' | 'TRAINING' | 'OBJECTIVE' | 'NATIONAL' | 'EURO';
   text: string;
 }
 
@@ -647,4 +1038,18 @@ export interface CareerSave {
   pendingInterview?: PostMatchInterview | null;
   pendingInjuryEvent?: PendingInjuryEvent | null;
   weeklyBondUsed?: boolean;
+  transferRumors?: TransferRumor[];
+  unlockedMilestones?: UnlockedMilestone[];
+  unlockedTraits?: UnlockedTrait[];
+  seasonHistory?: SeasonSummaryRecord[];
+  activeIntlCallup?: NationalTeamCallup | null;
+  lastIntlCampResult?: NationalTeamCallup | null;
+  lastIntlTournamentSnapshot?: NationalTeamCallup | null;
+  europeanCompetitions?: {
+    season: number;
+    championsCup: EuropeanTournamentState;
+    europaCup: EuropeanTournamentState;
+  } | null;
+  pendingEuropeanMatch?: PendingEuropeanMatch | null;
+  europeanQualificationNote?: string | null;
 }

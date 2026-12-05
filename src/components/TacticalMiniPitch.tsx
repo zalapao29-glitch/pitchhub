@@ -1,7 +1,8 @@
 import React from 'react';
-import { FormationType } from '../types/game';
+import { Club, FormationType } from '../types/game';
 import { FORMATION_SLOTS } from '../utils/engine';
 import { StartingXISlotAssignment } from '../utils/squad';
+import { ClubBadge } from './ClubBadge';
 
 interface CompactMiniPitchProps {
   formation: FormationType;
@@ -96,6 +97,7 @@ interface SquadFormationPitchProps {
   assignments: StartingXISlotAssignment[];
   rivalName?: string | null;
   primaryColor?: string;
+  club?: Pick<Club, 'id' | 'name' | 'shortCode' | 'primaryColor' | 'secondaryColor' | 'kitPattern' | 'prestige'>;
 }
 
 export const SquadFormationPitch: React.FC<SquadFormationPitchProps> = ({
@@ -103,11 +105,37 @@ export const SquadFormationPitch: React.FC<SquadFormationPitchProps> = ({
   assignments,
   rivalName,
   primaryColor = '#2563EB',
+  club,
 }) => {
   const slots = FORMATION_SLOTS[formation] || FORMATION_SLOTS['4-3-3'];
 
   return (
     <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#0D2B1D] select-none">
+      {/* Subtle Club Crest Watermark at Center Circle */}
+      {club && (
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.16]"
+          aria-hidden="true"
+        >
+          <ClubBadge club={club} size={72} />
+        </div>
+      )}
+
+      {/* Top-Left Tactical Crest Overlay */}
+      {club && (
+        <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#08131D]/82 border border-white/15 backdrop-blur-sm shadow">
+          <ClubBadge club={club} size={28} />
+          <div className="leading-tight">
+            <div className="text-[10px] font-extrabold text-white tracking-wide">
+              {club.shortCode}
+            </div>
+            <div className="text-[9px] font-mono-num text-emerald-300 font-bold">
+              {formation}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Vertical pitch on mobile/desktop for clear nameplates */}
       <svg
         viewBox="0 0 360 450"

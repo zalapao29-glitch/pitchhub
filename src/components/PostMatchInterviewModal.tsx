@@ -14,6 +14,7 @@ import {
   PostMatchInterview,
   PostMatchInterviewOutcome,
 } from '../types/game';
+import { PressInterviewSceneArt } from './SceneArtBanners';
 
 interface PostMatchInterviewModalProps {
   interview: PostMatchInterview;
@@ -100,6 +101,18 @@ export const PostMatchInterviewModal: React.FC<PostMatchInterviewModalProps> = (
         transition={{ duration: 0.22 }}
         className="bg-[#101822] border border-sky-500/35 rounded-2xl max-w-xl w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4 my-auto shadow-2xl"
       >
+        {/* Atmospheric Press Room Banner */}
+        <div className="relative rounded-xl overflow-hidden border border-sky-500/25">
+          <PressInterviewSceneArt matchTone={interview.matchTone} className="h-20 sm:h-24" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#101822]/90 via-transparent to-transparent pointer-events-none" />
+          <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px]">
+            <span className="font-bold text-sky-300 tracking-wide uppercase">
+              Mixed Zone · Live Press
+            </span>
+            <span className={`font-semibold ${toneMeta.colorClass}`}>{toneMeta.label}</span>
+          </div>
+        </div>
+
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3.5">
           <div className="space-y-1 min-w-0">

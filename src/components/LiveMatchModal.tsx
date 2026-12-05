@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { FastForward, Pause, Play, ShieldAlert, Sparkles, Trophy } from 'lucide-react';
 import {
   CareerSave,
@@ -16,12 +17,16 @@ import { sfx } from '../utils/audio';
 import {
   FORMATION_SLOTS,
   TACTICS_META,
+  evaluateDecisionOptionProb,
   getAttackDirection,
+  getEffectivePlayerStats,
   getTargetGoalCoords,
   isShotCoordinateRealistic,
   resolveMatchDecision,
   resolvePlayerSlotInFormation,
 } from '../utils/engine';
+import { ClubBadge } from './ClubBadge';
+import { EuropeanNightBanner, PreMatchAtmosphereBanner } from './SceneArtBanners';
 
 interface LiveMatchModalProps {
   save: CareerSave;
@@ -1144,6 +1149,7 @@ function steerPlayersSmoothly(
 
 export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onComplete }) => {
   const { player } = save;
+  const effectiveProfile = useMemo(() => getEffectivePlayerStats(player), [player]);
   const { userKit, oppKit } = useMemo(
     () => pickKitColors(plan.club.primaryColor, plan.opponent.primaryColor, plan.opponent.secondaryColor),
     [plan.club.primaryColor, plan.opponent.primaryColor, plan.opponent.secondaryColor]
@@ -1163,6 +1169,29 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
   const [activeDecision, setActiveDecision] = useState<MatchDecisionPrompt | null>(null);
   const [latestOutcome, setLatestOutcome] = useState<MatchDecisionOutcome | null>(null);
+  const [liveBanner, setLiveBanner] = useState<{
+    id: string;
+    kind: 'goal' | 'opp_goal' | 'spotlight';
+    title: string;
+    subtitle: string;
+    accentColor: string;
+  } | null>(() =>
+    plan.spotlight
+      ? {
+          id: 'kickoff_spotlight',
+          kind: 'spotlight',
+          title: plan.spotlight.title,
+          subtitle: plan.spotlight.expectationText,
+          accentColor:
+            plan.spotlight.accentTone === 'rose'
+              ? '#FB7185'
+              : plan.spotlight.accentTone === 'gold'
+              ? '#FBBF24'
+              : '#38BDF8',
+        }
+      : null
+  );
+  const bannerTimerRef = useRef<number | null>(null);
   const [events, setEvents] = useState<MatchEvent[]>(() => [
     {
       minute: 1,
@@ -1173,6 +1202,40 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
   ]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const showLiveBanner = useCallback(
+    (
+      kind: 'goal' | 'opp_goal' | 'spotlight',
+      title: string,
+      subtitle: string,
+      accentColor: string,
+      durationMs = 1350
+    ) => {
+      if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+      setLiveBanner({
+        id: `${kind}_${Date.now()}`,
+        kind,
+        title,
+        subtitle,
+        accentColor,
+      });
+      bannerTimerRef.current = window.setTimeout(() => {
+        setLiveBanner(null);
+      }, durationMs);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (plan.spotlight) {
+      bannerTimerRef.current = window.setTimeout(() => {
+        setLiveBanner(null);
+      }, 1600);
+    }
+    return () => {
+      if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
+    };
+  }, [plan.spotlight]);
 
   const stateRef = useRef({
     minuteFloat: 1,
@@ -1323,8 +1386,16 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         ttl: 2.1,
         maxTtl: 2.1,
       };
+
+      showLiveBanner(
+        side === 'user' ? 'goal' : 'opp_goal',
+        bannerText,
+        side === 'user' ? `${plan.club.name} ทำประตู!` : `${plan.opponent.name} ตีไข่/ทำประตู`,
+        teamColor,
+        1350
+      );
     },
-    [oppKit, plan.club.shortCode, plan.opponent.shortCode, spawnSparks, triggerShake, userKit]
+    [oppKit, plan.club.name, plan.club.shortCode, plan.opponent.name, plan.opponent.shortCode, showLiveBanner, spawnSparks, triggerShake, userKit]
   );
 
   const applyPendingOutcome = useCallback((ctx: PendingOutcomeContext) => {
@@ -3075,19 +3146,61 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       <div className="bg-[#0F1720] border border-slate-700 rounded-xl max-w-5xl w-full max-h-[96dvh] overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4 shadow-2xl">
         {/* Top Broadcast Scoreboard with Team Formations & Tactics */}
         <div
-          className={`bg-[#15202B] rounded-xl p-3 sm:p-4 border ${
-            plan.spotlight
+          className={`relative overflow-hidden rounded-xl p-3 sm:p-4 border ${
+            plan.isEuropeanCup
+              ? 'bg-[#081331] border-blue-400/65 shadow-[0_0_28px_rgba(59,130,246,0.22)]'
+              : plan.spotlight
               ? plan.spotlight.accentTone === 'rose'
-                ? 'border-rose-500/55 shadow-[0_0_24px_rgba(244,63,94,0.16)]'
+                ? 'bg-[#15202B] border-rose-500/55 shadow-[0_0_24px_rgba(244,63,94,0.16)]'
                 : plan.spotlight.accentTone === 'gold'
-                ? 'border-amber-400/60 shadow-[0_0_24px_rgba(245,158,11,0.16)]'
-                : 'border-sky-400/50'
-              : 'border-slate-800'
+                ? 'bg-[#15202B] border-amber-400/60 shadow-[0_0_24px_rgba(245,158,11,0.16)]'
+                : 'bg-[#15202B] border-sky-400/50'
+              : 'bg-[#15202B] border-slate-800'
           }`}
         >
+          {plan.isEuropeanCup ? (
+            <EuropeanNightBanner
+              variant={plan.euroCompetitionId ?? 'champions_cup'}
+              className="absolute inset-0 h-full w-full opacity-45"
+            />
+          ) : (
+            <PreMatchAtmosphereBanner
+              homeColor={userKit}
+              awayColor={oppKit}
+              isSpotlight={Boolean(plan.spotlight)}
+              className="absolute inset-0 h-full w-full opacity-22"
+            />
+          )}
+          <div className="relative z-10">
           {(plan.spotlight || (plan.chemistryBonusPct ?? 0) !== 0) && (
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-800/80 text-[11px]">
-              {plan.spotlight ? (
+              {plan.isEuropeanCup ? (
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="font-extrabold text-amber-200">
+                    {plan.euroCompetitionName}
+                  </span>
+                  {plan.euroRoundLabel && (
+                    <>
+                      <span className="text-blue-400" aria-hidden="true">·</span>
+                      <span className="text-sky-100 truncate">{plan.euroRoundLabel}</span>
+                    </>
+                  )}
+                </div>
+              ) : plan.isInternational ? (
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="font-extrabold text-amber-200">
+                    ทีมชาติ · {plan.intlTournamentName}
+                  </span>
+                  {plan.intlRoundLabel && (
+                    <>
+                      <span className="text-slate-600" aria-hidden="true">·</span>
+                      <span className="text-slate-200 truncate">{plan.intlRoundLabel}</span>
+                    </>
+                  )}
+                </div>
+              ) : plan.spotlight ? (
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <Sparkles
                     className={`w-3.5 h-3.5 shrink-0 ${
@@ -3112,18 +3225,17 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   }`}
                 >
                   เคมีทีม {plan.chemistryBonusPct > 0 ? `+${plan.chemistryBonusPct}%` : `${plan.chemistryBonusPct}%`} โอกาสสำเร็จ
+                  {(player.unlockedTraitIds ?? []).includes('team_leader') && (
+                    <span className="text-amber-300 ml-1">(รวมผู้นำ +5%)</span>
+                  )}
                 </span>
               )}
             </div>
           )}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
             <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-5 flex-1 min-w-0">
-              <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
-                <span
-                  className="w-3.5 sm:w-4 h-6 sm:h-7 rounded-sm border border-white/40 shrink-0"
-                  style={{ backgroundColor: userKit }}
-                  aria-hidden="true"
-                />
+              <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:flex-initial">
+                <ClubBadge club={plan.club} size={34} />
                 <div className="min-w-0">
                   <div className="text-[10px] sm:text-[11px] text-slate-400 truncate">
                     {plan.isHome ? 'เหย้า' : 'เยือน'} ·{' '}
@@ -3153,7 +3265,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 </span>
               </div>
 
-              <div className="flex items-center justify-end gap-2 min-w-0 flex-1 sm:flex-initial text-right sm:text-left">
+              <div className="flex items-center justify-end gap-2.5 min-w-0 flex-1 sm:flex-initial text-right sm:text-left">
                 <div className="min-w-0">
                   <div className="text-[10px] sm:text-[11px] text-slate-400 truncate">
                     <span className="font-mono-num text-slate-200 font-semibold">{plan.opponentFormation}</span>
@@ -3161,11 +3273,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   </div>
                   <div className="text-xs sm:text-base font-bold text-white truncate">{plan.opponent.name}</div>
                 </div>
-                <span
-                  className="w-3.5 sm:w-4 h-6 sm:h-7 rounded-sm border border-white/40 shrink-0"
-                  style={{ backgroundColor: oppKit }}
-                  aria-hidden="true"
-                />
+                <ClubBadge club={plan.opponent} size={34} />
               </div>
             </div>
 
@@ -3187,6 +3295,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               </div>
             </div>
           </div>
+          </div>
         </div>
 
         {/* Interactive 2D Pitch Stage + Decision Card */}
@@ -3194,6 +3303,45 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           <div className="lg:col-span-8 space-y-2.5 sm:space-y-3">
             <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#0B1D14]">
               <canvas ref={canvasRef} className="w-full aspect-[5/3] block" />
+
+              {/* Non-blocking Broadcast Event Flare (GOAL / Big Match Spotlight) */}
+              <AnimatePresence>
+                {liveBanner && (
+                  <motion.div
+                    key={liveBanner.id}
+                    initial={{ opacity: 0, y: -14, scale: 0.9 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -10, scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 26 }}
+                    className="pointer-events-none absolute top-3 inset-x-4 z-20 flex justify-center"
+                  >
+                    <div
+                      className="relative overflow-hidden rounded-xl border border-white/25 bg-[#08111A]/90 backdrop-blur-md px-4 py-2 shadow-[0_12px_30px_rgba(0,0,0,0.6)] flex items-center gap-2.5 max-w-md"
+                      style={{
+                        boxShadow: `0 12px 30px rgba(0,0,0,0.6), 0 0 24px ${liveBanner.accentColor}40`,
+                      }}
+                    >
+                      <motion.div
+                        aria-hidden="true"
+                        initial={{ x: '-120%', opacity: 0.9 }}
+                        animate={{ x: '220%', opacity: 0 }}
+                        transition={{ duration: 0.65, ease: 'easeOut' }}
+                        className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/25 to-transparent"
+                      />
+                      <span
+                        className="w-2 h-7 rounded-full shrink-0"
+                        style={{ backgroundColor: liveBanner.accentColor }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-black tracking-wide text-white uppercase truncate">
+                          {liveBanner.title}
+                        </div>
+                        <div className="text-[11px] text-slate-300 truncate">{liveBanner.subtitle}</div>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2.5 sm:px-3 py-2 bg-[#0B1117]/90 border-t border-slate-800 text-[10px] sm:text-[11px] text-slate-300">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -3319,46 +3467,85 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 </div>
 
                 <div className="space-y-2.5">
-                  {activeDecision.options.map((opt, idx) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onMouseEnter={() => setHoveredOptionId(opt.id)}
-                      onMouseLeave={() => setHoveredOptionId(null)}
-                      onFocus={() => setHoveredOptionId(opt.id)}
-                      onBlur={() => setHoveredOptionId(null)}
-                      onClick={() => handleChooseOption(opt.id)}
-                      className={`w-full text-left min-h-[56px] p-3.5 rounded-lg border transition-colors space-y-1.5 cursor-pointer ${
-                        hoveredOptionId === opt.id
-                          ? 'bg-emerald-500/15 border-emerald-400'
-                          : 'bg-[#0E161E] hover:bg-emerald-500/15 border-slate-700 hover:border-emerald-400'
-                      }`}
-                    >
-                      <div className="flex items-start gap-2">
-                        <span className="font-mono-num text-xs font-bold text-amber-300 shrink-0 mt-0.5">
-                          {idx + 1}.
-                        </span>
-                        <span className="text-sm font-bold text-white leading-snug">{opt.label}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 text-[11px] pl-4">
-                        <span className="font-mono-num text-emerald-400 font-semibold">
-                          {opt.primaryStat.toUpperCase()} {player.stats[opt.primaryStat]} ·{' '}
-                          {opt.secondaryStat.toUpperCase()} {player.stats[opt.secondaryStat]}
-                        </span>
-                        <span
-                          className={`font-medium ${
-                            opt.riskLevel === 'risky'
-                              ? 'text-amber-400'
-                              : opt.riskLevel === 'safe'
-                              ? 'text-sky-400'
-                              : 'text-slate-300'
-                          }`}
-                        >
-                          {riskLabel(opt.riskLevel)}
-                        </span>
-                      </div>
-                    </button>
-                  ))}
+                  {activeDecision.options.map((opt, idx) => {
+                    const probEval = evaluateDecisionOptionProb(save, plan, activeDecision, opt);
+                    const hasTrait = probEval.triggeredTraits.length > 0;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onMouseEnter={() => setHoveredOptionId(opt.id)}
+                        onMouseLeave={() => setHoveredOptionId(null)}
+                        onFocus={() => setHoveredOptionId(opt.id)}
+                        onBlur={() => setHoveredOptionId(null)}
+                        onClick={() => handleChooseOption(opt.id)}
+                        className={`w-full text-left min-h-[60px] p-3.5 rounded-lg border transition-colors space-y-1.5 cursor-pointer ${
+                          hoveredOptionId === opt.id
+                            ? 'bg-emerald-500/15 border-emerald-400'
+                            : hasTrait
+                            ? 'bg-amber-950/25 hover:bg-amber-900/30 border-amber-400/65 hover:border-amber-300'
+                            : 'bg-[#0E161E] hover:bg-emerald-500/15 border-slate-700 hover:border-emerald-400'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2">
+                          <span className="font-mono-num text-xs font-bold text-amber-300 shrink-0 mt-0.5">
+                            {idx + 1}.
+                          </span>
+                          <span className="text-sm font-bold text-white leading-snug">{opt.label}</span>
+                        </div>
+
+                        {hasTrait && (
+                          <div className="flex flex-wrap items-center gap-1.5 pl-4">
+                            {probEval.triggeredTraits.map((tr) => (
+                              <span
+                                key={tr.id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/75 text-[10px] font-extrabold text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.22)]"
+                              >
+                                <Sparkles className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                                <span>[ใช้สกิล: {tr.nameTh}]</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pl-4">
+                          <span className="font-mono-num text-slate-300">
+                            โอกาสสำเร็จ{' '}
+                            <strong className={hasTrait ? 'text-amber-300' : 'text-emerald-400'}>
+                              {probEval.finalProbPct}%
+                            </strong>
+                            {probEval.traitBonusPct > 0 && (
+                              <span className="text-amber-300 font-bold ml-1">
+                                (+{probEval.traitBonusPct}% สกิล)
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-mono-num text-emerald-400/90 font-semibold">
+                            {opt.primaryStat.toUpperCase()} {effectiveProfile.stats[opt.primaryStat]}
+                            {(effectiveProfile.bonuses[opt.primaryStat] ?? 0) > 0 && (
+                              <span className="text-amber-300">(+{effectiveProfile.bonuses[opt.primaryStat]})</span>
+                            )}{' '}
+                            · {opt.secondaryStat.toUpperCase()} {effectiveProfile.stats[opt.secondaryStat]}
+                            {(effectiveProfile.bonuses[opt.secondaryStat] ?? 0) > 0 && (
+                              <span className="text-amber-300">(+{effectiveProfile.bonuses[opt.secondaryStat]})</span>
+                            )}{' '}
+                            ·{' '}
+                            <span
+                              className={
+                                opt.riskLevel === 'risky'
+                                  ? 'text-amber-400'
+                                  : opt.riskLevel === 'safe'
+                                  ? 'text-sky-400'
+                                  : 'text-slate-300'
+                              }
+                            >
+                              {riskLabel(opt.riskLevel)}
+                            </span>
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
