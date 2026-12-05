@@ -998,6 +998,18 @@ const PRESS_STYLE_ICON: Record<BigMatchPressStyle, React.ReactNode> = {
   professional: <Briefcase className="w-4 h-4 text-sky-400 shrink-0" />,
 };
 
+const ROLE_BADGE_STYLE: Record<PostMatchSocialPost['roleBadge'], string> = {
+  'สื่อกีฬา': 'text-sky-300',
+  'สื่อต่างประเทศ': 'text-cyan-300',
+  'สถิติ & แท็กติก': 'text-indigo-300',
+  'กูรูฟุตบอล': 'text-violet-300',
+  'แฟนคลับทีมชาติ': 'text-amber-300',
+  'แฟนบอลท้องถิ่นยุโรป': 'text-teal-300',
+  'สายมีม/กองเชียร์': 'text-emerald-300',
+  'แฟนบอลคู่แข่ง': 'text-rose-300',
+  'แฟนบอล': 'text-slate-300',
+};
+
 const SENTIMENT_CARD_STYLE: Record<
   PostMatchSocialPost['sentiment'],
   { borderClass: string; avatarBg: string; tagText: string; tagColor: string }
@@ -1218,7 +1230,7 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
                         className={`font-mono-num text-[11px] font-bold shrink-0 ${
                           opt.addsNextMatchPressure
                             ? 'text-amber-300'
-                            : opt.teammateDelta > 0
+                            : opt.teammateDelta > 0 || (opt.managerDelta ?? 0) > 0
                             ? 'text-emerald-400'
                             : 'text-sky-300'
                         }`}
@@ -1270,6 +1282,7 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
             <div className="space-y-2">
               {socialFeed.map((post) => {
                 const style = SENTIMENT_CARD_STYLE[post.sentiment];
+                const roleColor = ROLE_BADGE_STYLE[post.roleBadge] ?? 'text-slate-300';
                 const initial = post.authorName.trim().charAt(0).toUpperCase() || 'F';
                 return (
                   <article
@@ -1296,7 +1309,7 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
                             </span>
                           </div>
                           <div className="text-[10px] text-slate-400">
-                            {post.roleBadge} · {post.timeAgo}
+                            <span className={`font-semibold ${roleColor}`}>{post.roleBadge}</span> · {post.timeAgo}
                           </div>
                         </div>
                       </div>

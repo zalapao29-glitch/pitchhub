@@ -931,11 +931,22 @@ export interface MatchSpotlight {
 
 export type SocialPostSentiment = 'hype' | 'praise' | 'neutral' | 'critical';
 
+export type SocialRoleBadge =
+  | 'สื่อกีฬา'
+  | 'แฟนบอล'
+  | 'กูรูฟุตบอล'
+  | 'แฟนคลับทีมชาติ'
+  | 'สายมีม/กองเชียร์'
+  | 'สถิติ & แท็กติก'
+  | 'แฟนบอลคู่แข่ง'
+  | 'แฟนบอลท้องถิ่นยุโรป'
+  | 'สื่อต่างประเทศ';
+
 export interface PostMatchSocialPost {
   id: string;
   authorName: string;
   handle: string;
-  roleBadge: 'สื่อกีฬา' | 'แฟนบอล' | 'กูรูฟุตบอล' | 'แฟนคลับทีมชาติ';
+  roleBadge: SocialRoleBadge;
   isMedia?: boolean;
   verified?: boolean;
   sentiment: SocialPostSentiment;
@@ -945,7 +956,23 @@ export interface PostMatchSocialPost {
   timeAgo: string;
 }
 
-export type BigMatchPressTrigger = 'DERBY' | 'EUROPEAN' | 'NATIONAL' | 'HAT_TRICK' | 'BIG_MATCH';
+export type BigMatchPressTrigger =
+  | 'DERBY'
+  | 'EUROPEAN'
+  | 'NATIONAL'
+  | 'HAT_TRICK'
+  | 'BIG_MATCH'
+  | 'GOAL_BLITZ'
+  | 'LATE_WINNER'
+  | 'PLAYMAKER'
+  | 'TITLE_RACE'
+  | 'RELEGATION'
+  | 'TRANSFER_RUMOR'
+  | 'NEXT_DERBY'
+  | 'DISCIPLINE_CRISIS'
+  | 'PRESSURE_RESPONSE'
+  | 'GK_WALL';
+
 export type BigMatchPressStyle = 'humble' | 'confident' | 'professional';
 
 export interface BigMatchPressOption {
@@ -956,6 +983,9 @@ export interface BigMatchPressOption {
   teammateDelta: number;
   reputationDelta: number;
   moraleDelta: number;
+  managerDelta?: number;
+  boardDelta?: number;
+  fatigueDelta?: number;
   addsNextMatchPressure?: boolean;
   responseText: string;
 }

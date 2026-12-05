@@ -1094,20 +1094,38 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     const chips: ActionFeedbackChip[] = [];
     if (res.appliedTeammate !== 0) {
       chips.push({
-        label: `+${res.appliedTeammate} เพื่อนร่วมทีม`,
-        tone: 'sky',
+        label: `${res.appliedTeammate > 0 ? '+' : ''}${res.appliedTeammate} เพื่อนร่วมทีม`,
+        tone: res.appliedTeammate > 0 ? 'sky' : 'rose',
       });
     }
     if (res.appliedReputation !== 0) {
       chips.push({
-        label: `+${res.appliedReputation} ชื่อเสียง`,
-        tone: 'gold',
+        label: `${res.appliedReputation > 0 ? '+' : ''}${res.appliedReputation} ชื่อเสียง`,
+        tone: res.appliedReputation > 0 ? 'gold' : 'rose',
       });
     }
     if (res.appliedMorale !== 0) {
       chips.push({
-        label: `+${res.appliedMorale}% ขวัญกำลังใจ`,
-        tone: 'emerald',
+        label: `${res.appliedMorale > 0 ? '+' : ''}${res.appliedMorale}% ขวัญกำลังใจ`,
+        tone: res.appliedMorale > 0 ? 'emerald' : 'rose',
+      });
+    }
+    if (res.appliedManager !== 0) {
+      chips.push({
+        label: `${res.appliedManager > 0 ? '+' : ''}${res.appliedManager} ผจก.ทีม`,
+        tone: res.appliedManager > 0 ? 'emerald' : 'rose',
+      });
+    }
+    if (res.appliedBoard !== 0) {
+      chips.push({
+        label: `${res.appliedBoard > 0 ? '+' : ''}${res.appliedBoard} บอร์ดบริหาร`,
+        tone: res.appliedBoard > 0 ? 'sky' : 'rose',
+      });
+    }
+    if (res.appliedFatigue !== 0) {
+      chips.push({
+        label: `${res.appliedFatigue > 0 ? '+' : ''}${res.appliedFatigue}% ความล้า`,
+        tone: res.appliedFatigue < 0 ? 'emerald' : 'amber',
       });
     }
     if (res.addedPressure) {
