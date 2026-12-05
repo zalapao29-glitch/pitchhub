@@ -402,6 +402,18 @@ export interface WeeklyOffPitchEvent {
   outcome?: OffPitchOutcome;
 }
 
+export interface SquadTeammate {
+  id: string;
+  name: string;
+  age: number;
+  nationalityCode: string;
+  position: Position;
+  ovr: number;
+  recentForm: number; // e.g. 5.5 - 9.2 match rating form
+  squadNumber: number;
+  isStarter: boolean;
+}
+
 export interface CareerSave {
   version: number;
   season: number;
@@ -418,4 +430,5 @@ export interface CareerSave {
   teamFormation?: FormationType;
   teamTactic?: TacticalStyle;
   weeklyEvents?: WeeklyOffPitchEvent[];
+  clubSquad?: SquadTeammate[];
 }

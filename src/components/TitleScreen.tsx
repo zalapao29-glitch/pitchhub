@@ -1,7 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import { Upload, Play, PlusCircle, Trophy } from 'lucide-react';
+import stadiumBackdropUrl from '../assets/images/stadium_title_backdrop_1796382359305.jpg';
 import { CareerSave } from '../types/game';
 import { getClubById, getLeagueById } from '../data/worldData';
+import { StadiumHeroBackdrop } from './CareerMatchdayWidgets';
 
 interface TitleScreenProps {
   existingSave: CareerSave | null;
@@ -48,13 +50,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   return (
     <div className="relative min-h-screen w-full overflow-hidden bg-[#0B1117] flex flex-col justify-between">
-      {/* Stadium Key Art Backdrop */}
+      {/* Stadium Key Art Backdrop (SVG base + bundled image overlay) */}
       <div className="absolute inset-0">
+        <StadiumHeroBackdrop homeColor="#10B981" awayColor="#38BDF8" />
         <img
-          src="/src/assets/images/stadium_title_backdrop_1796382359305.jpg"
+          src={stadiumBackdropUrl}
           alt="Stadium Floodlights"
           referrerPolicy="no-referrer"
-          className="h-full w-full object-cover object-center opacity-70"
+          onError={(e) => {
+            e.currentTarget.style.display = 'none';
+          }}
+          className="relative h-full w-full object-cover object-center opacity-70"
         />
         <div className="absolute inset-0 bg-gradient-to-r from-[#0B1117] via-[#0B1117]/80 to-[#0B1117]/30" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#0B1117] via-transparent to-[#0B1117]/40" />

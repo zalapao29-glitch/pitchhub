@@ -31,6 +31,7 @@ import {
   PlayerStats,
   Position,
   SquadRole,
+  SquadTeammate,
   TacticalStyle,
   TrainingFocus,
   TrainingIntensity,
@@ -40,6 +41,14 @@ import {
   WeeklyOffPitchEvent,
   WorkPermitCheck,
 } from '../types/game';
+import {
+  findDirectPositionRival,
+  generateClubSquad,
+  solveStartingXI,
+  updateSquadFormAfterMatch,
+} from './squad';
+
+export { findDirectPositionRival, generateClubSquad, solveStartingXI };
 
 export const SAVE_STORAGE_KEY = 'pitchpro_career_save_v1';
 export const SEASON_TOTAL_WEEKS = 24;
@@ -463,6 +472,9 @@ export function createNewCareer(
     boardRelation: 76,
   };
 
+  const starterChance = calculateStartingChance(ovr, club.prestige, contract.role, 76);
+  const initialSquad = generateClubSquad(club.id, player, starterChance);
+
   const initialSave: CareerSave = {
     version: 2,
     season: 1,
@@ -486,6 +498,7 @@ export function createNewCareer(
     bankBalance: 15000,
     teamFormation: '4-3-3',
     teamTactic: 'possession',
+    clubSquad: initialSquad,
   };
 
   return {
@@ -744,20 +757,37 @@ export function migrateSave(raw: CareerSave): CareerSave {
       })()
     : null;
 
+  const migratedPlayer: PlayerProfile = {
+    ...raw.player,
+    teammateRelation: raw.player.teammateRelation ?? 75,
+    reputation: raw.player.reputation ?? clamp((raw.player.ovr || 65) - 10, 20, 90),
+  };
+
+  const migratedSquad =
+    raw.clubSquad && raw.clubSquad.length >= 15
+      ? raw.clubSquad
+      : generateClubSquad(
+          resolvedContractClub.id,
+          migratedPlayer,
+          calculateStartingChance(
+            migratedPlayer.ovr,
+            resolvedContractClub.prestige,
+            migratedContract.role,
+            migratedContract.managerRelation ?? 75
+          )
+        );
+
   const migratedSave: CareerSave = {
     ...raw,
     version: 2,
-    player: {
-      ...raw.player,
-      teammateRelation: raw.player.teammateRelation ?? 75,
-      reputation: raw.player.reputation ?? clamp((raw.player.ovr || 65) - 10, 20, 90),
-    },
+    player: migratedPlayer,
     contract: migratedContract,
     standingsByLeague: mergedStandings,
     pendingOffers: migratedOffers,
     lastMatch: migratedLastMatch,
     teamFormation: raw.teamFormation ?? '4-3-3',
     teamTactic: raw.teamTactic ?? 'possession',
+    clubSquad: migratedSquad,
     weeklyEvents:
       raw.weeklyEvents && raw.weeklyEvents.length >= 4
         ? raw.weeklyEvents
@@ -1368,6 +1398,24 @@ function finalizePlayedMatch(
     text: `นัดที่ ${week}: ${club.name} ${teamScore}-${opponentScore} ${opponent.name} | ยิง ${playerGoals} จ่าย ${playerAssists} (เรตติ้ง ${rating})`,
   };
 
+  const currentSquad =
+    save.clubSquad && save.clubSquad.length >= 15
+      ? save.clubSquad
+      : generateClubSquad(
+          club.id,
+          updatedPlayer,
+          calculateStartingChance(updatedPlayer.ovr, club.prestige, contract.role, nextManagerRelation)
+        );
+  const { starterTeammateIds } = solveStartingXI(
+    updatedPlayer,
+    currentSquad,
+    save.teamFormation ?? '4-3-3',
+    contract.role,
+    nextManagerRelation,
+    club.prestige
+  );
+  const updatedSquad = updateSquadFormAfterMatch(currentSquad, teamScore, opponentScore, starterTeammateIds);
+
   return advanceCalendar({
     ...save,
     player: updatedPlayer,
@@ -1380,6 +1428,7 @@ function finalizePlayedMatch(
     lastMatch: matchResult,
     careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
     bankBalance: save.bankBalance + contract.wageWeekly + bonusEarned,
+    clubSquad: updatedSquad,
   });
 }
 
@@ -2290,12 +2339,21 @@ function advanceCalendar(save: CareerSave): CareerSave {
   };
 }
 
+interface OffPitchTemplateContext {
+  clubName: string;
+  ovr: number;
+  attackerMate?: SquadTeammate;
+  youthMate?: SquadTeammate;
+  captainMate?: SquadTeammate;
+  peerMate?: SquadTeammate;
+}
+
 interface OffPitchTemplate {
   key: string;
   category: OffPitchEventCategory;
   title: string;
-  buildDescription: (clubName: string, ovr: number) => string;
-  buildOptions: (clubName: string, ovr: number) => OffPitchOption[];
+  buildDescription: (ctx: OffPitchTemplateContext) => string;
+  buildOptions: (ctx: OffPitchTemplateContext) => OffPitchOption[];
 }
 
 const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
@@ -2303,36 +2361,41 @@ const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
     key: 'teammate_slump',
     category: 'TEAMMATE',
     title: 'เพื่อนร่วมทีมฟอร์มตกและเสียความมั่นใจ',
-    buildDescription: (clubName) =>
-      `หลังจบการซ้อมของ ${clubName} กองหน้าเพื่อนร่วมทีมยังนั่งซึมอยู่ข้างสนามเพราะยิงประตูไม่ได้มาหลายนัด`,
-    buildOptions: () => [
-      {
-        id: 'help_train',
-        label: 'เข้าไปปลอบใจและอยู่ซ้อมจบสกอร์เพิ่มด้วยกัน',
-        effectHint: 'เพื่อน +9 · ขวัญ +5 · ล้า +6% · ลุ้น Passing/Shooting +1',
-        moraleDelta: 5,
-        fatigueDelta: 6,
-        teammateDelta: 9,
-        managerDelta: 3,
-        boardDelta: 0,
-        reputationDelta: 2,
-        bonusStat: 'passing',
-        bonusStatChance: 0.38,
-        resultText: 'คุณอยู่ช่วยเปิดบอลและให้กำลังใจเพื่อนร่วมทีมจนเขากลับมามั่นใจขึ้นอย่างเห็นได้ชัด',
-      },
-      {
-        id: 'focus_self',
-        label: 'ปล่อยผ่านและรีบกลับไปโฟกัสการพักฟื้นของตัวเอง',
-        effectHint: 'ล้า -4% · เพื่อน -5',
-        moraleDelta: 0,
-        fatigueDelta: -4,
-        teammateDelta: -5,
-        managerDelta: 0,
-        boardDelta: 0,
-        reputationDelta: 0,
-        resultText: 'คุณเลือกดูแลร่างกายตัวเองเป็นหลัก แต่บรรยากาศในห้องแต่งตัวดูห่างเหินลงเล็กน้อย',
-      },
-    ],
+    buildDescription: ({ clubName, attackerMate }) =>
+      attackerMate
+        ? `หลังจบการซ้อมของ ${clubName} "${attackerMate.name}" (${attackerMate.position} · ฟอร์ม ${attackerMate.recentForm.toFixed(1)}) ยังนั่งซึมอยู่ข้างสนามเพราะพลาดโอกาสสำคัญมาหลายนัด`
+        : `หลังจบการซ้อมของ ${clubName} กองหน้าเพื่อนร่วมทีมยังนั่งซึมอยู่ข้างสนามเพราะยิงประตูไม่ได้มาหลายนัด`,
+    buildOptions: ({ attackerMate }) => {
+      const mateLabel = attackerMate ? attackerMate.name : 'เพื่อนร่วมทีม';
+      return [
+        {
+          id: 'help_train',
+          label: `เข้าไปปลอบใจและอยู่ซ้อมจบสกอร์เพิ่มกับ ${mateLabel}`,
+          effectHint: 'เพื่อน +9 · ขวัญ +5 · ล้า +6% · ลุ้น Passing/Shooting +1',
+          moraleDelta: 5,
+          fatigueDelta: 6,
+          teammateDelta: 9,
+          managerDelta: 3,
+          boardDelta: 0,
+          reputationDelta: 2,
+          bonusStat: 'passing',
+          bonusStatChance: 0.38,
+          resultText: `คุณอยู่ช่วยเปิดบอลและให้กำลังใจ ${mateLabel} จนเขากลับมามั่นใจขึ้นอย่างเห็นได้ชัด`,
+        },
+        {
+          id: 'focus_self',
+          label: 'ปล่อยผ่านและรีบกลับไปโฟกัสการพักฟื้นของตัวเอง',
+          effectHint: 'ล้า -4% · เพื่อน -5',
+          moraleDelta: 0,
+          fatigueDelta: -4,
+          teammateDelta: -5,
+          managerDelta: 0,
+          boardDelta: 0,
+          reputationDelta: 0,
+          resultText: `คุณเลือกดูแลร่างกายตัวเองเป็นหลัก แต่ความสัมพันธ์กับ ${mateLabel} ในห้องแต่งตัวดูห่างเหินลงเล็กน้อย`,
+        },
+      ];
+    },
   },
   {
     key: 'coach_tactics',
@@ -2373,7 +2436,7 @@ const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
     key: 'media_interview',
     category: 'MEDIA',
     title: 'นักข่าวกีฬาขอสัมภาษณ์พิเศษ',
-    buildDescription: (clubName) =>
+    buildDescription: ({ clubName }) =>
       `สื่อท้องถิ่นดักรอขอสัมภาษณ์คุณหน้าศูนย์ฝึกของ ${clubName} เกี่ยวกับฟอร์มช่วงหลังและเป้าหมายในลีก`,
     buildOptions: () => [
       {
@@ -2418,34 +2481,39 @@ const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
     key: 'prematch_party',
     category: 'LIFESTYLE',
     title: 'เพื่อนชวนออกไปปาร์ตี้กลางสัปดาห์',
-    buildDescription: () =>
-      'กลุ่มแข้งรุ่นเดียวกันในทีมชวนคุณออกไปสังสรรค์ในตัวเมืองช่วงค่ำก่อนเข้าช่วงโค้งสุดท้ายก่อนแข่ง',
-    buildOptions: () => [
-      {
-        id: 'join_party',
-        label: 'ไปร่วมสนุกด้วยสักพักเพื่อเข้าสังคมกับทีม',
-        effectHint: 'เพื่อน +8 · ขวัญ +6 · ล้า +9% · ผจก. -4',
-        moraleDelta: 6,
-        fatigueDelta: 9,
-        teammateDelta: 8,
-        managerDelta: -4,
-        boardDelta: -2,
-        reputationDelta: 1,
-        resultText: 'คุณสนิทกับเพื่อนร่วมทีมมากขึ้นและผ่อนคลายความตึงเครียด แต่ตื่นเช้ามาค่อนข้างล้า',
-      },
-      {
-        id: 'stay_home',
-        label: 'ปฏิเสธสุภาพและกลับบ้านพักผ่อนคุมโภชนาการ',
-        effectHint: 'ล้า -7% · ผจก. +4 · เพื่อน -3',
-        moraleDelta: 1,
-        fatigueDelta: -7,
-        teammateDelta: -3,
-        managerDelta: 4,
-        boardDelta: 2,
-        reputationDelta: 1,
-        resultText: 'คุณนอนหลับเต็มอิ่ม 8 ชั่วโมง ร่างกายสดชื่นพร้อมลุยแมตช์สุดสัปดาห์',
-      },
-    ],
+    buildDescription: ({ peerMate }) =>
+      peerMate
+        ? `${peerMate.name} (${peerMate.position}) และกลุ่มแข้งในทีมชวนคุณออกไปสังสรรค์ในตัวเมืองช่วงค่ำก่อนเข้าช่วงโค้งสุดท้ายก่อนแข่ง`
+        : 'กลุ่มแข้งรุ่นเดียวกันในทีมชวนคุณออกไปสังสรรค์ในตัวเมืองช่วงค่ำก่อนเข้าช่วงโค้งสุดท้ายก่อนแข่ง',
+    buildOptions: ({ peerMate }) => {
+      const mateLabel = peerMate ? peerMate.name : 'เพื่อนร่วมทีม';
+      return [
+        {
+          id: 'join_party',
+          label: `ไปร่วมสนุกกับ ${mateLabel} สักพักเพื่อเข้าสังคมกับทีม`,
+          effectHint: 'เพื่อน +8 · ขวัญ +6 · ล้า +9% · ผจก. -4',
+          moraleDelta: 6,
+          fatigueDelta: 9,
+          teammateDelta: 8,
+          managerDelta: -4,
+          boardDelta: -2,
+          reputationDelta: 1,
+          resultText: `คุณสนิทกับ ${mateLabel} และกลุ่มแข้งในทีมมากขึ้น แต่ตื่นเช้ามาค่อนข้างล้า`,
+        },
+        {
+          id: 'stay_home',
+          label: 'ปฏิเสธสุภาพและกลับบ้านพักผ่อนคุมโภชนาการ',
+          effectHint: 'ล้า -7% · ผจก. +4 · เพื่อน -3',
+          moraleDelta: 1,
+          fatigueDelta: -7,
+          teammateDelta: -3,
+          managerDelta: 4,
+          boardDelta: 2,
+          reputationDelta: 1,
+          resultText: 'คุณนอนหลับเต็มอิ่ม 8 ชั่วโมง ร่างกายสดชื่นพร้อมลุยแมตช์สุดสัปดาห์',
+        },
+      ];
+    },
   },
   {
     key: 'muscle_tightness',
@@ -2519,36 +2587,41 @@ const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
     key: 'video_analysis',
     category: 'COACH',
     title: 'กัปตันทีมชวนดูวิดีโอวิเคราะห์คู่แข่ง',
-    buildDescription: () =>
-      'กัปตันทีมชวนคุณและแกนหลักมานั่งดูจุดอ่อนแนวรับและลูกตั้งเตะของคู่แข่งนัดถัดไป',
-    buildOptions: () => [
-      {
-        id: 'join_analysis',
-        label: 'ร่วมวิเคราะห์แท็กติกและจดจำจุดอ่อนคู่แข่ง',
-        effectHint: 'เพื่อน +5 · ผจก. +5 · ล้า +3% · ลุ้น Passing +1',
-        moraleDelta: 4,
-        fatigueDelta: 3,
-        teammateDelta: 5,
-        managerDelta: 5,
-        boardDelta: 1,
-        reputationDelta: 1,
-        bonusStat: 'passing',
-        bonusStatChance: 0.3,
-        resultText: 'คุณอ่านทางเกมและจังหวะจ่ายบอลเข้าพื้นที่อันตรายของคู่แข่งได้เฉียบคมขึ้น',
-      },
-      {
-        id: 'rest_eyes',
-        label: 'ขอกลับไปพักสายตาและเตรียมตัวที่บ้าน',
-        effectHint: 'ล้า -4% · ขวัญ +2 · เพื่อน -2',
-        moraleDelta: 2,
-        fatigueDelta: -4,
-        teammateDelta: -2,
-        managerDelta: -1,
-        boardDelta: 0,
-        reputationDelta: 0,
-        resultText: 'คุณได้พักผ่อนเต็มที่ แต่พลาดรายละเอียดแท็กติกเล็กน้อยในห้องประชุม',
-      },
-    ],
+    buildDescription: ({ captainMate }) =>
+      captainMate
+        ? `กัปตันทีม "${captainMate.name}" (${captainMate.position} · OVR ${captainMate.ovr}) ชวนคุณและแกนหลักมานั่งดูจุดอ่อนแนวรับและลูกตั้งเตะของคู่แข่งนัดถัดไป`
+        : 'กัปตันทีมชวนคุณและแกนหลักมานั่งดูจุดอ่อนแนวรับและลูกตั้งเตะของคู่แข่งนัดถัดไป',
+    buildOptions: ({ captainMate }) => {
+      const capLabel = captainMate ? captainMate.name : 'กัปตันทีม';
+      return [
+        {
+          id: 'join_analysis',
+          label: `ร่วมวิเคราะห์แท็กติกกับ ${capLabel} และจดจำจุดอ่อนคู่แข่ง`,
+          effectHint: 'เพื่อน +5 · ผจก. +5 · ล้า +3% · ลุ้น Passing +1',
+          moraleDelta: 4,
+          fatigueDelta: 3,
+          teammateDelta: 5,
+          managerDelta: 5,
+          boardDelta: 1,
+          reputationDelta: 1,
+          bonusStat: 'passing',
+          bonusStatChance: 0.3,
+          resultText: `คุณและ ${capLabel} วางแผนจังหวะจ่ายบอลเข้าพื้นที่อันตรายได้อย่างเฉียบคม`,
+        },
+        {
+          id: 'rest_eyes',
+          label: 'ขอกลับไปพักสายตาและเตรียมตัวที่บ้าน',
+          effectHint: 'ล้า -4% · ขวัญ +2 · เพื่อน -2',
+          moraleDelta: 2,
+          fatigueDelta: -4,
+          teammateDelta: -2,
+          managerDelta: -1,
+          boardDelta: 0,
+          reputationDelta: 0,
+          resultText: 'คุณได้พักผ่อนเต็มที่ แต่พลาดรายละเอียดแท็กติกเล็กน้อยในห้องประชุม',
+        },
+      ];
+    },
   },
   {
     key: 'sponsor_shoot',
@@ -2556,7 +2629,7 @@ const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
     title: 'สปอนเซอร์ท้องถิ่นชวนถ่ายโฆษณาสั้น',
     buildDescription: () =>
       'แบรนด์เครื่องดื่มกีฬาในเมืองติดต่อให้คุณไปถ่ายคลิปโปรโมตสั้นๆ ช่วงบ่ายวันว่าง',
-    buildOptions: (_clubName, ovr) => {
+    buildOptions: ({ ovr }) => {
       const fee = Math.round((1200 + Math.max(0, ovr - 60) * 140) / 100) * 100;
       return [
         {
@@ -2591,36 +2664,41 @@ const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
     key: 'mentor_youth',
     category: 'TEAMMATE',
     title: 'ดาวรุ่งอะคาเดมีขอคำแนะนำการดวล 1v1',
-    buildDescription: () =>
-      'นักเตะเยาวชนที่เพิ่งถูกดันขึ้นชุดใหญ่เดินเข้ามาขอคำแนะนำเทคนิคการครองบอลและการเคลื่อนที่จากคุณ',
-    buildOptions: () => [
-      {
-        id: 'coach_kid',
-        label: 'อยู่ซ้อมตัวต่อตัวและแชร์เคล็ดลับให้น้องเต็มที่',
-        effectHint: 'เพื่อน +6 · ผจก. +4 · ชื่อเสียง +3 · ล้า +4% · ลุ้น Dribbling +1',
-        moraleDelta: 4,
-        fatigueDelta: 4,
-        teammateDelta: 6,
-        managerDelta: 4,
-        boardDelta: 2,
-        reputationDelta: 3,
-        bonusStat: 'dribbling',
-        bonusStatChance: 0.34,
-        resultText: 'รุ่นน้องขอบคุณไม่หยุด ส่วนคุณก็ได้ทบทวนทักษะการเลี้ยงบอลจนคล่องตัวยิ่งขึ้น',
-      },
-      {
-        id: 'brief_tip',
-        label: 'แนะนำสั้นๆ แล้วขอตัวไปยืดกล้ามเนื้อต่อ',
-        effectHint: 'ล้า -3% · ขวัญ +1',
-        moraleDelta: 1,
-        fatigueDelta: -3,
-        teammateDelta: 1,
-        managerDelta: 0,
-        boardDelta: 0,
-        reputationDelta: 0,
-        resultText: 'คุณให้คำแนะนำพอสังเขปและรักษาสมดุลความฟิตของตัวเองไว้ได้',
-      },
-    ],
+    buildDescription: ({ youthMate }) =>
+      youthMate
+        ? `ดาวรุ่งวัย ${youthMate.age} ปี "${youthMate.name}" (${youthMate.position}) ที่เพิ่งขึ้นชุดใหญ่เดินเข้ามาขอคำแนะนำเทคนิคการครองบอลและการเคลื่อนที่จากคุณ`
+        : 'นักเตะเยาวชนที่เพิ่งถูกดันขึ้นชุดใหญ่เดินเข้ามาขอคำแนะนำเทคนิคการครองบอลและการเคลื่อนที่จากคุณ',
+    buildOptions: ({ youthMate }) => {
+      const kidLabel = youthMate ? youthMate.name : 'รุ่นน้อง';
+      return [
+        {
+          id: 'coach_kid',
+          label: `อยู่ซ้อมตัวต่อตัวและแชร์เคล็ดลับให้ ${kidLabel} เต็มที่`,
+          effectHint: 'เพื่อน +6 · ผจก. +4 · ชื่อเสียง +3 · ล้า +4% · ลุ้น Dribbling +1',
+          moraleDelta: 4,
+          fatigueDelta: 4,
+          teammateDelta: 6,
+          managerDelta: 4,
+          boardDelta: 2,
+          reputationDelta: 3,
+          bonusStat: 'dribbling',
+          bonusStatChance: 0.34,
+          resultText: `${kidLabel} ขอบคุณไม่หยุด ส่วนคุณก็ได้ทบทวนทักษะการเลี้ยงบอลจนคล่องตัวยิ่งขึ้น`,
+        },
+        {
+          id: 'brief_tip',
+          label: 'แนะนำสั้นๆ แล้วขอตัวไปยืดกล้ามเนื้อต่อ',
+          effectHint: 'ล้า -3% · ขวัญ +1',
+          moraleDelta: 1,
+          fatigueDelta: -3,
+          teammateDelta: 1,
+          managerDelta: 0,
+          boardDelta: 0,
+          reputationDelta: 0,
+          resultText: 'คุณให้คำแนะนำพอสังเขปและรักษาสมดุลความฟิตของตัวเองไว้ได้',
+        },
+      ];
+    },
   },
   {
     key: 'extra_sprint',
@@ -2661,7 +2739,7 @@ const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
     key: 'team_dinner',
     category: 'LIFESTYLE',
     title: 'มื้อค่ำกระชับความสัมพันธ์ในสโมสร',
-    buildDescription: (clubName) =>
+    buildDescription: ({ clubName }) =>
       `สโมสร ${clubName} จัดมื้อค่ำรวมทีมก่อนช่วงโปรแกรมหนัก เพื่อสร้างสปิริตในห้องแต่งตัว`,
     buildOptions: () => [
       {
@@ -2696,6 +2774,31 @@ const WEEKDAY_LABELS = ['วันจันทร์', 'วันอังคา
 
 export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEvent[] {
   const club = getClubById(save.contract.clubId);
+  const squad =
+    save.clubSquad && save.clubSquad.length > 0
+      ? save.clubSquad
+      : generateClubSquad(club.id, save.player, 68);
+
+  const attackerMate =
+    squad.find((t) => ['ST', 'LW', 'RW', 'CAM'].includes(t.position)) || squad[0];
+  const youthMate = [...squad].sort((a, b) => a.age - b.age)[0];
+  const captainMate =
+    [...squad].filter((t) => t.isStarter).sort((a, b) => b.age - a.age || b.ovr - a.ovr)[0] ||
+    squad[0];
+  const peerMate =
+    [...squad].sort(
+      (a, b) => Math.abs(a.age - save.player.age) - Math.abs(b.age - save.player.age)
+    )[0] || squad[1];
+
+  const ctx: OffPitchTemplateContext = {
+    clubName: club.name,
+    ovr: save.player.ovr,
+    attackerMate,
+    youthMate,
+    captainMate,
+    peerMate,
+  };
+
   const count = Math.random() < 0.65 ? 5 : 4;
   const picked = [...OFF_PITCH_TEMPLATES].sort(() => Math.random() - 0.5).slice(0, count);
 
@@ -2704,8 +2807,8 @@ export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEv
     dayLabel: WEEKDAY_LABELS[idx] || `วันที่ ${idx + 1}`,
     category: tpl.category,
     title: tpl.title,
-    description: tpl.buildDescription(club.name, save.player.ovr),
-    options: tpl.buildOptions(club.name, save.player.ovr),
+    description: tpl.buildDescription(ctx),
+    options: tpl.buildOptions(ctx),
   }));
 }
 
@@ -3146,18 +3249,22 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     text: `เซ็นสัญญาย้ายร่วมทีม ${club.name} (${league.name}) สัญญา ${offer.contractYears} ปี · ค่าเหนื่อย €${offer.wageWeekly.toLocaleString()}/สัปดาห์`,
   };
 
-  return {
-    ...save,
-    player: {
-      ...save.player,
-      morale: clamp(save.player.morale + 14, 0, 100),
-      avatar: {
-        ...save.player.avatar,
-        kitPrimary: club.primaryColor,
-        kitSecondary: club.secondaryColor,
-        kitPattern: club.kitPattern,
-      },
+  const nextPlayer: PlayerProfile = {
+    ...save.player,
+    morale: clamp(save.player.morale + 14, 0, 100),
+    avatar: {
+      ...save.player.avatar,
+      kitPrimary: club.primaryColor,
+      kitSecondary: club.secondaryColor,
+      kitPattern: club.kitPattern,
     },
+  };
+  const newStartingChance = calculateStartingChance(save.player.ovr, club.prestige, offer.role, 80);
+  const newSquad = generateClubSquad(club.id, nextPlayer, newStartingChance);
+
+  const transferredSave: CareerSave = {
+    ...save,
+    player: nextPlayer,
     contract: {
       clubId: club.id,
       leagueId: league.id,
@@ -3175,6 +3282,12 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     pendingOffers: [],
     bankBalance: save.bankBalance + offer.signingBonus,
     careerLogs: [newLog, ...save.careerLogs].slice(0, 60),
+    clubSquad: newSquad,
+  };
+
+  return {
+    ...transferredSave,
+    weeklyEvents: generateWeeklyOffPitchEvents(transferredSave),
   };
 }
 

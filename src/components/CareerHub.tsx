@@ -8,13 +8,13 @@ import {
   CheckCircle2,
   Download,
   Dumbbell,
-  FastForward,
   Globe,
   Handshake,
   HeartPulse,
   Play,
   RotateCcw,
   Shield,
+  SlidersHorizontal,
   Trophy,
   Upload,
   User,
@@ -58,6 +58,8 @@ import {
   commitInteractiveMatch,
   createDirectClubOffer,
   evaluateWorkPermit,
+  findDirectPositionRival,
+  generateClubSquad,
   generateTransferOffers,
   getClubReputationLabel,
   getOpponentClubTactics,
@@ -69,10 +71,21 @@ import {
   prepareLiveMatch,
   processTransferRequest,
   resolvePlayerSlotInFormation,
+  solveStartingXI,
 } from '../utils/engine';
+import {
+  LastMatchCompactBar,
+  MatchReportModal,
+  PlayerStageHud,
+  StadiumHeroBackdrop,
+  TacticsModal,
+  TrainingCampModal,
+} from './CareerMatchdayWidgets';
+import { ClubBadge } from './ClubBadge';
 import { LiveMatchModal } from './LiveMatchModal';
 import { OffPitchEventModal } from './OffPitchEventModal';
-import { PlayerAvatar } from './PlayerAvatar';
+import { OffPitchSceneArt, PlayerCard, TrainingPitchArt } from './PlayerCard';
+import { SquadFormationPitch } from './TacticalMiniPitch';
 
 interface CareerHubProps {
   save: CareerSave;
@@ -81,7 +94,7 @@ interface CareerHubProps {
   onBackToTitle: () => void;
 }
 
-type HubTab = 'matchday' | 'profile' | 'contract' | 'world';
+type HubTab = 'matchday' | 'squad' | 'profile' | 'contract' | 'world';
 
 const TRANSFER_REASONS: TransferReason[] = [
   'ต้องการลงเล่นมากขึ้น',
@@ -133,9 +146,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const [trainingIntensity, setTrainingIntensity] = useState<TrainingIntensity>('normal');
   const [trainingOutcome, setTrainingOutcome] = useState<TrainingOutcome | null>(null);
 
-  // Match playback state
+  // Match playback & drawer/modal state
   const [isSimulating, setIsSimulating] = useState(false);
   const [visibleEventCount, setVisibleEventCount] = useState(0);
+  const [showMatchReport, setShowMatchReport] = useState(false);
+  const [showTacticsModal, setShowTacticsModal] = useState(false);
+  const [showTrainingModal, setShowTrainingModal] = useState(false);
   const [activeLiveMatch, setActiveLiveMatch] = useState<LiveMatchPlan | null>(null);
   const [showOffPitchModal, setShowOffPitchModal] = useState(false);
   const simTimerRef = useRef<number | null>(null);
@@ -191,6 +207,32 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const playerRoleFit = useMemo(
     () => resolvePlayerSlotInFormation(teamFormation, player.primaryPos, player.secondaryPos),
     [teamFormation, player.primaryPos, player.secondaryPos]
+  );
+
+  const clubSquad = useMemo(
+    () =>
+      save.clubSquad && save.clubSquad.length >= 15
+        ? save.clubSquad
+        : generateClubSquad(currentClub.id, player, currentStartingChance),
+    [save.clubSquad, currentClub.id, player, currentStartingChance]
+  );
+
+  const startingXI = useMemo(
+    () =>
+      solveStartingXI(
+        player,
+        clubSquad,
+        teamFormation,
+        contract.role,
+        managerRelation,
+        currentClub.prestige
+      ),
+    [player, clubSquad, teamFormation, contract.role, managerRelation, currentClub.prestige]
+  );
+
+  const directRival = useMemo(
+    () => startingXI.rival ?? findDirectPositionRival(player, clubSquad),
+    [startingXI.rival, player, clubSquad]
   );
 
   const weeklyEvents = save.weeklyEvents ?? [];
@@ -500,10 +542,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           </div>
 
           {/* Primary Desktop Navigation Links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+          <nav className="hidden md:flex items-center gap-5 text-sm font-medium">
             {(
               [
                 ['matchday', 'ลงสนาม & ฝึกซ้อม'],
+                ['squad', 'รายชื่อทีม'],
                 ['profile', 'ข้อมูลนักเตะ'],
                 ['contract', 'สัญญา & ย้ายทีม'],
                 ['world', 'ลีกทั่วโลก'],
@@ -586,529 +629,651 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         </div>
       </header>
 
-      {/* Main Content (with bottom padding on mobile so fixed bottom tab bar never covers content) */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-8 py-2 sm:py-3 pb-16 md:pb-3">
-        {/* TAB 1: MATCHDAY & TRAINING */}
-        {activeTab === 'matchday' && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-              {/* Left / Primary Column: Next Match & Match Report */}
-              <div className="lg:col-span-7 space-y-3">
-                {/* Next Match Banner Card */}
-                <section className="relative overflow-hidden rounded-xl border border-slate-800 bg-[#131C24] min-h-[212px] sm:min-h-[208px] flex flex-col justify-between">
-                  <img
-                    src={`${import.meta.env.BASE_URL}src/assets/images/matchday_pitch_banner_1796382359257.jpg`}
-                    alt="Matchday Pitch"
-                    referrerPolicy="no-referrer"
-                    className="absolute inset-0 w-full h-full object-cover opacity-55"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#131C24] via-[#131C24]/80 to-[#131C24]/30" />
-                  <div className="relative z-10 p-4 sm:p-7 flex-1 flex flex-col justify-between gap-4">
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
-                      <span className="truncate">
-                        {currentLeague.name} · นัดที่ {save.week}/{save.totalWeeksInSeason}
-                      </span>
-                      <span className="text-slate-300 shrink-0">
-                        {isNextHome ? 'เกมเหย้า' : 'เกมเยือน'}
-                      </span>
-                    </div>
+      {/* Main Content (full-bleed Game Stage on matchday; structured container on secondary tabs) */}
+      <main
+        className={
+          activeTab === 'matchday'
+            ? 'relative flex-1 flex flex-col overflow-hidden pb-16 md:pb-0'
+            : 'flex-1 max-w-7xl w-full mx-auto px-3 sm:px-8 py-2 sm:py-3 pb-16 md:pb-3'
+        }
+      >
+        {/* TAB 1: MATCHDAY & TRAINING (Full-Screen Career Mode Game Stage) */}
+        {activeTab === 'matchday' && (() => {
+          const homeClub = isNextHome ? currentClub : nextOpponent;
+          const awayClub = isNextHome ? nextOpponent : currentClub;
+          const activeTrainingOpt =
+            TRAINING_OPTIONS.find((opt) => opt.id === trainingFocus) ?? TRAINING_OPTIONS[0];
+          const intensityLabel =
+            trainingIntensity === 'light'
+              ? 'เบา'
+              : trainingIntensity === 'intense'
+              ? 'หนัก'
+              : 'ปกติ';
 
-                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                      <div className="space-y-1.5 min-w-0">
-                        <h2 className="text-lg sm:text-2xl font-bold text-white leading-snug">
-                          {isNextHome
-                            ? `${currentClub.name} vs ${nextOpponent.name}`
-                            : `${nextOpponent.name} vs ${currentClub.name}`}
-                        </h2>
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-300">
-                          <span>
-                            ความแกร่งคู่แข่ง{' '}
-                            <strong className="font-mono-num text-white">{nextOpponent.prestige}</strong>
+          return (
+            <>
+              {/* Full-Screen Stadium Backdrop Layer */}
+              <StadiumHeroBackdrop
+                homeColor={homeClub.primaryColor}
+                awayColor={awayClub.primaryColor}
+              />
+              <div
+                className="absolute inset-0 bg-gradient-to-b from-[#070D14]/70 via-[#08121B]/30 to-[#060C12]/88 pointer-events-none"
+                aria-hidden="true"
+              />
+
+              {/* Layered Floating Game Stage */}
+              <div className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-3 sm:px-8 py-3 sm:py-5 flex flex-col justify-center">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch">
+                  {/* Center / Left Arena Stage (8 cols): Open Hero Match Showcase + Floating Glass Bottom HUD */}
+                  <div className="lg:col-span-8 flex flex-col justify-between gap-4 sm:gap-5">
+                    {/* 1. Open Hero Match Showcase (Floats over Stadium & Floodlights without card walls) */}
+                    <section className="relative pt-1 sm:pt-3 pb-1 flex flex-col justify-between gap-4">
+                      {/* Competition & Venue Header Strip */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+                        <div className="flex items-center gap-2 min-w-0 text-slate-100 drop-shadow">
+                          <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span className="font-bold truncate">{currentLeague.name}</span>
+                          <span className="text-slate-400" aria-hidden="true">·</span>
+                          <span className="font-mono-num font-bold text-emerald-300 shrink-0">
+                            นัดที่ {save.week}/{save.totalWeeksInSeason}
                           </span>
-                          <span className="text-slate-600" aria-hidden="true">·</span>
-                          <span>
-                            โอกาสตัวจริง{' '}
-                            <strong className="font-mono-num text-emerald-400">{currentStartingChance}%</strong>
-                          </span>
-                          <span className="text-slate-600" aria-hidden="true">·</span>
-                          <span className="font-mono-num text-slate-200">
-                            {teamFormation} vs {nextOppTactics.formation}
-                          </span>
-                          {player.injuryWeeks > 0 && (
-                            <>
-                              <span className="text-slate-600" aria-hidden="true">·</span>
-                              <span className="text-rose-400 font-medium">
-                                พักฟื้น {player.injuryWeeks} สัปดาห์
-                              </span>
-                            </>
-                          )}
                         </div>
+                        <span className="font-semibold text-slate-200 shrink-0 drop-shadow">
+                          {isNextHome ? 'สนามเหย้า · เปิดบ้านรับมือ' : 'เกมเยือน · ออกไปเยือน'}
+                        </span>
                       </div>
 
-                      <button
-                        onClick={handleSimulateMatch}
-                        disabled={isSimulating || Boolean(activeLiveMatch)}
-                        className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] disabled:opacity-50 text-slate-950 font-bold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Play className="w-4 h-4 fill-current" />
-                        {player.injuryWeeks > 0 ? 'ข้ามสัปดาห์ (พักฟื้น)' : 'จำลองการแข่งขัน'}
-                      </button>
-                    </div>
-                  </div>
-                </section>
-
-                {/* Pre-Match Tactics & Formation Bar */}
-                <section className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-sm font-bold text-white">
-                      แท็กติกและแผนการเล่น ·{' '}
-                      <span className="text-emerald-400 font-semibold">
-                        #{player.avatar.squadNumber} {playerRoleFit.slot.roleTitleTh}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      คู่แข่งใช้{' '}
-                      <strong className="font-mono-num text-slate-200">{nextOppTactics.formation}</strong> ·{' '}
-                      <span className="text-slate-200">{TACTICS_META[nextOppTactics.tactic].shortLabel}</span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] text-slate-400">ระบบทีม (Formation)</div>
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {(['4-3-3', '4-2-3-1', '3-5-2', '4-4-2'] as FormationType[]).map((fmt) => (
-                          <button
-                            key={fmt}
-                            type="button"
-                            onClick={() => {
-                              sfx.playTap();
-                              onUpdateSave({ ...save, teamFormation: fmt });
-                            }}
-                            className={`min-h-[44px] rounded-lg font-mono-num text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
-                              teamFormation === fmt
-                                ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                                : 'bg-[#0E151D] border-slate-800 text-slate-300 hover:border-slate-600'
-                            }`}
-                          >
-                            {fmt}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] text-slate-400">สไตล์การเล่น (Playstyle)</div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(['high_press', 'possession', 'counter'] as TacticalStyle[]).map((tac) => (
-                          <button
-                            key={tac}
-                            type="button"
-                            onClick={() => {
-                              sfx.playTap();
-                              onUpdateSave({ ...save, teamTactic: tac });
-                            }}
-                            className={`min-h-[44px] px-2 rounded-lg text-[11px] sm:text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                              teamTactic === tac
-                                ? 'bg-amber-400 border-amber-300 text-slate-950'
-                                : 'bg-[#0E151D] border-slate-800 text-slate-300 hover:border-slate-600'
-                            }`}
-                          >
-                            {TACTICS_META[tac].shortLabel}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="text-xs text-slate-300 pt-2 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
-                    <span>{TACTICS_META[teamTactic].summary}</span>
-                    {!playerRoleFit.isExactFit && (
-                      <span className="text-amber-400">เล่นนอกตำแหน่งถนัดเล็กน้อยในแผนนี้</span>
-                    )}
-                  </div>
-                </section>
-
-                {/* Match Result & Key Highlights */}
-                {save.lastMatch && (
-                  <section className="bg-[#131C24] border border-slate-800 rounded-xl p-6 sm:p-7 space-y-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <div>
-                        <div className="text-xs text-slate-400">
-                          ผลแข่งล่าสุด · สัปดาห์ที่ {save.lastMatch.week}
-                        </div>
-                        <div className="text-lg sm:text-xl font-bold text-white mt-1">
-                          {getClubById(save.lastMatch.clubId).name}{' '}
-                          <span className="font-mono-num text-emerald-400 mx-1.5">
-                            {save.lastMatch.teamScore} - {save.lastMatch.opponentScore}
-                          </span>{' '}
-                          {getClubById(save.lastMatch.opponentId).name}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-4">
-                        {isSimulating && (
-                          <button
-                            onClick={handleSkipPlayback}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16202A] border border-slate-700 text-xs text-slate-200 cursor-pointer whitespace-nowrap"
-                          >
-                            <FastForward className="w-3.5 h-3.5" />
-                            ข้ามไปจบเกม
-                          </button>
-                        )}
-                        {save.lastMatch.rating > 0 && (
-                          <div className="text-right">
-                            <div className="text-[11px] text-slate-400">
-                              เรตติ้ง{save.lastMatch.motm ? ' · MOTM' : ''}
-                            </div>
-                            <div className="font-mono-num text-2xl font-bold text-amber-400 leading-tight">
-                              {save.lastMatch.rating.toFixed(1)}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Key Stat Highlights */}
-                    {save.lastMatch.rating > 0 && (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-4 border-y border-slate-800/80">
-                        <div>
-                          <div className="text-[11px] text-slate-400">ประตู</div>
-                          <div
-                            className={`font-mono-num text-xl font-bold mt-0.5 ${
-                              save.lastMatch.playerGoals > 0 ? 'text-emerald-400' : 'text-white'
-                            }`}
-                          >
-                            {save.lastMatch.playerGoals}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-slate-400">แอสซิสต์</div>
-                          <div
-                            className={`font-mono-num text-xl font-bold mt-0.5 ${
-                              save.lastMatch.playerAssists > 0 ? 'text-sky-400' : 'text-white'
-                            }`}
-                          >
-                            {save.lastMatch.playerAssists}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-slate-400">พัฒนาพลัง</div>
-                          <div className="font-mono-num text-sm font-semibold text-emerald-400 mt-1.5">
-                            {Object.keys(save.lastMatch.statGrowth).length > 0
-                              ? Object.entries(save.lastMatch.statGrowth)
-                                  .map(([k, v]) => `${k.toUpperCase()} +${v}`)
-                                  .join(', ')
-                              : '-'}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-slate-400">โบนัสแมตช์</div>
-                          <div className="font-mono-num text-sm font-semibold text-amber-400 mt-1.5">
-                            {typeof save.lastMatch.bonusEarned === 'number' && save.lastMatch.bonusEarned > 0
-                              ? `+€${save.lastMatch.bonusEarned.toLocaleString()}`
-                              : '-'}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Concise Key Events */}
-                    <div className="divide-y divide-slate-800/60 max-h-56 overflow-y-auto pr-1">
-                      {(() => {
-                        const keyEvents = getKeyMatchEvents(save.lastMatch.events, save.lastMatch.rating);
-                        return keyEvents
-                          .slice(0, isSimulating ? visibleEventCount : keyEvents.length)
-                          .map((ev, idx) => {
-                            const meta = EVENT_META[ev.type];
-                            return (
+                      {/* Giant Floating Home vs Away Showdown */}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 py-1">
+                        <div className="flex items-center justify-between sm:justify-start gap-3 sm:gap-6 min-w-0">
+                          {/* Home Club */}
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="relative shrink-0">
                               <div
-                                key={idx}
-                                className="flex items-baseline gap-3 py-2.5 first:pt-0 last:pb-0 text-xs"
-                              >
-                                <span className="font-mono-num font-bold text-slate-400 w-8 shrink-0">
-                                  {ev.minute}&apos;
-                                </span>
-                                <span className={`font-semibold w-20 shrink-0 ${meta.toneClass}`}>
-                                  {meta.label}
-                                </span>
-                                <span className="text-slate-300 leading-relaxed">{ev.text}</span>
+                                className="pointer-events-none absolute -inset-3 rounded-full opacity-35 blur-xl"
+                                style={{ backgroundColor: homeClub.primaryColor }}
+                              />
+                              <div className="relative drop-shadow-[0_10px_22px_rgba(0,0,0,0.75)]">
+                                <ClubBadge club={homeClub} size={64} showCode={false} />
                               </div>
-                            );
-                          });
-                      })()}
-                    </div>
-                  </section>
-                )}
-              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold text-slate-300 font-mono-num">
+                                เหย้า · {homeClub.prestige} OVR
+                              </div>
+                              <h2 className="text-base sm:text-2xl font-extrabold text-white tracking-tight truncate max-w-[125px] sm:max-w-[205px] drop-shadow">
+                                {homeClub.name}
+                              </h2>
+                            </div>
+                          </div>
 
-              {/* Right Column: Weekly Off-Pitch Events & Training Panel */}
-              <div className="lg:col-span-5 space-y-6">
-                {/* Weekly Off-Pitch Events Card */}
-                {weeklyEvents.length > 0 && (
-                  <section className="bg-[#131C24] border border-slate-800 rounded-xl p-6 space-y-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <CalendarDays className="w-5 h-5 text-amber-400" />
-                        <h3 className="text-base font-bold text-white">เหตุการณ์นอกสนาม</h3>
+                          {/* Dramatic VS Emblem */}
+                          <div className="font-display text-2xl sm:text-3xl font-black italic tracking-widest text-amber-400 drop-shadow-[0_4px_12px_rgba(245,158,11,0.35)] shrink-0 px-1">
+                            VS
+                          </div>
+
+                          {/* Away Club */}
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="relative shrink-0">
+                              <div
+                                className="pointer-events-none absolute -inset-3 rounded-full opacity-35 blur-xl"
+                                style={{ backgroundColor: awayClub.primaryColor }}
+                              />
+                              <div className="relative drop-shadow-[0_10px_22px_rgba(0,0,0,0.75)]">
+                                <ClubBadge club={awayClub} size={64} showCode={false} />
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold text-slate-300 font-mono-num">
+                                เยือน · {awayClub.prestige} OVR
+                              </div>
+                              <h2 className="text-base sm:text-2xl font-extrabold text-white tracking-tight truncate max-w-[125px] sm:max-w-[205px] drop-shadow">
+                                {awayClub.name}
+                              </h2>
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                      <span className="font-mono-num text-xs font-bold text-emerald-400">
-                        {weeklyResolvedCount}/{weeklyEvents.length} วัน
-                      </span>
-                    </div>
 
-                    <div className="grid grid-cols-5 gap-1.5">
-                      {weeklyEvents.map((ev, idx) => (
-                        <div
-                          key={ev.id}
-                          title={ev.title}
-                          className={`h-2 rounded-sm ${
-                            ev.outcome
-                              ? 'bg-emerald-400'
-                              : idx === weeklyResolvedCount
-                              ? 'bg-amber-400'
-                              : 'bg-slate-800'
-                          }`}
-                        />
-                      ))}
-                    </div>
-
-                    <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5 space-y-1">
-                      <div className="text-[11px] text-slate-400">
-                        {nextOffPitchEvent
-                          ? `${nextOffPitchEvent.dayLabel} · เหตุการณ์ถัดไป`
-                          : 'ดำเนินกิจวัตรครบทั้งสัปดาห์แล้ว'}
-                      </div>
-                      <div className="text-xs sm:text-sm font-semibold text-white truncate">
-                        {nextOffPitchEvent
-                          ? nextOffPitchEvent.title
-                          : 'สามารถทบทวนผลหรือเตรียมตัวลงแข่งได้ทันที'}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-xs text-slate-400">
-                      <span>
-                        เพื่อนร่วมทีม{' '}
-                        <strong className="font-mono-num text-sky-400">
-                          {player.teammateRelation ?? 75}
-                        </strong>
-                      </span>
-                      <span>
-                        ชื่อเสียง{' '}
-                        <strong className="font-mono-num text-amber-400">
-                          {player.reputation ?? 40}
-                        </strong>
-                      </span>
-                      <span>
-                        ผจก.{' '}
-                        <strong className="font-mono-num text-emerald-400">{managerRelation}</strong>
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sfx.playTap();
-                        setShowOffPitchModal(true);
-                      }}
-                      className="w-full min-h-[48px] py-2.5 px-4 rounded-lg bg-amber-400 hover:bg-amber-300 active:scale-[0.99] text-slate-950 font-bold text-xs sm:text-sm transition-all cursor-pointer"
-                    >
-                      {nextOffPitchEvent ? 'ดำเนินวันต่อไป' : 'ดูสรุปเหตุการณ์สัปดาห์นี้'}
-                    </button>
-                  </section>
-                )}
-
-                <aside className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-7 space-y-5 sm:space-y-6">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Dumbbell className="w-5 h-5 text-emerald-400" />
-                      <h3 className="text-base font-bold text-white">ฝึกซ้อมประจำสัปดาห์</h3>
-                    </div>
-                    <span
-                      className={`text-xs font-medium ${
-                        player.trainedThisWeek ? 'text-slate-400' : 'text-emerald-400'
-                      }`}
-                    >
-                      {player.trainedThisWeek ? 'ซ้อมแล้ว' : 'พร้อมซ้อม'}
-                    </span>
-                  </div>
-
-                {/* Compact Skill Grid (Tooltip holds detailed description) */}
-                <div className="space-y-2.5">
-                  <label className="block text-xs text-slate-400">เลือกทักษะ</label>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {TRAINING_OPTIONS.map((opt) => {
-                      const isRecovery = opt.id === 'recovery';
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          title={opt.desc}
-                          onClick={() => {
-                            sfx.playTap();
-                            setTrainingFocus(opt.id);
-                          }}
-                          className={`min-h-[46px] flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border transition-colors cursor-pointer ${
-                            isRecovery ? 'col-span-2' : ''
-                          } ${
-                            trainingFocus === opt.id
-                              ? 'bg-emerald-500/15 border-emerald-500 text-white'
-                              : 'bg-[#0E151D] border-slate-800 text-slate-300 hover:border-slate-600'
-                          }`}
-                        >
-                          <span className="text-xs font-semibold truncate">{opt.label}</span>
-                          {!isRecovery && (
-                            <span className="font-mono-num text-sm font-bold text-emerald-400 shrink-0">
-                              {player.stats[opt.id as keyof PlayerStats]}
+                      {/* Clean Unboxed Pre-Match Intel */}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-200 drop-shadow">
+                        <span>
+                          บทบาท:{' '}
+                          <strong className="text-emerald-300 font-semibold">
+                            #{player.avatar.squadNumber} {playerRoleFit.slot.roleTitleTh}
+                          </strong>
+                        </span>
+                        <span className="text-slate-500" aria-hidden="true">·</span>
+                        <span>
+                          โอกาสตัวจริง{' '}
+                          <strong className="font-mono-num text-emerald-400">
+                            {currentStartingChance}%
+                          </strong>
+                        </span>
+                        {directRival && (
+                          <>
+                            <span className="text-slate-500" aria-hidden="true">·</span>
+                            <span>
+                              คู่แข่งตำแหน่ง{' '}
+                              <strong className="text-amber-300 font-semibold">
+                                {directRival.name}
+                              </strong>{' '}
+                              <span className="font-mono-num text-slate-300">
+                                (OVR {directRival.ovr})
+                              </span>
                             </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                          </>
+                        )}
+                        {player.injuryWeeks > 0 && (
+                          <>
+                            <span className="text-slate-500" aria-hidden="true">·</span>
+                            <span className="text-rose-400 font-bold">
+                              พักฟื้นอีก {player.injuryWeeks} สัปดาห์
+                            </span>
+                          </>
+                        )}
+                      </div>
 
-                {/* Short Intensity Toggle */}
-                {trainingFocus !== 'recovery' && (
-                  <div className="space-y-2.5">
-                    <label className="block text-xs text-slate-400">ระดับความเข้มข้น</label>
-                    <div className="grid grid-cols-3 gap-2.5">
-                      {(
-                        [
-                          ['light', 'เบา'],
-                          ['normal', 'ปกติ'],
-                          ['intense', 'หนัก'],
-                        ] as const
-                      ).map(([level, label]) => (
+                      {/* Primary Sports Action Bar */}
+                      <div className="flex flex-wrap items-center gap-2.5 pt-1">
                         <button
-                          key={level}
+                          type="button"
+                          onClick={handleSimulateMatch}
+                          disabled={isSimulating || Boolean(activeLiveMatch)}
+                          className="w-full sm:w-auto min-h-[52px] inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-500 hover:from-emerald-300 hover:to-emerald-400 active:translate-y-[1px] disabled:opacity-50 text-slate-950 font-extrabold text-sm sm:text-base shadow-[0_10px_28px_rgba(16,185,129,0.38),inset_0_1px_0_rgba(255,255,255,0.48)] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Play className="w-4 h-4 fill-current shrink-0" />
+                          <span>
+                            {player.injuryWeeks > 0
+                              ? 'ข้ามสัปดาห์ (พักฟื้น)'
+                              : 'ลงสนาม / จำลองการแข่งขัน'}
+                          </span>
+                        </button>
+
+                        <button
                           type="button"
                           onClick={() => {
                             sfx.playTap();
-                            setTrainingIntensity(level);
+                            setShowTacticsModal(true);
                           }}
-                          className={`min-h-[44px] py-2 px-3 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                            trainingIntensity === level
-                              ? 'bg-amber-400 border-amber-300 text-slate-950'
-                              : 'bg-[#0E151D] border-slate-800 text-slate-300 hover:border-slate-600'
-                          }`}
+                          className="flex-1 sm:flex-initial min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B141E]/75 hover:bg-[#142232]/85 backdrop-blur-md border border-slate-500/60 hover:border-emerald-400/70 text-xs sm:text-sm font-bold text-white transition-all whitespace-nowrap cursor-pointer"
                         >
-                          {label}
+                          <SlidersHorizontal className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <span>
+                            แท็กติก ({teamFormation} · {TACTICS_META[teamTactic].shortLabel})
+                          </span>
                         </button>
-                      ))}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sfx.playTap();
+                            setActiveTab('squad');
+                          }}
+                          className="flex-1 sm:flex-initial min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B141E]/75 hover:bg-[#142232]/85 backdrop-blur-md border border-slate-500/60 hover:border-sky-400/70 text-xs sm:text-sm font-bold text-slate-100 transition-all whitespace-nowrap cursor-pointer"
+                        >
+                          <Users className="w-4 h-4 text-sky-400 shrink-0" />
+                          <span>11 ตัวจริง</span>
+                        </button>
+                      </div>
+                    </section>
+
+                    {/* 2. Floating Bottom Translucent Console Dock */}
+                    <div className="space-y-2.5">
+                      <PlayerStageHud
+                        player={player}
+                        club={currentClub}
+                        avgRating={avgRating}
+                        onInspectProfile={() => {
+                          sfx.playTap();
+                          setActiveTab('profile');
+                        }}
+                      />
+
+                      <LastMatchCompactBar
+                        lastMatch={save.lastMatch}
+                        isSimulating={isSimulating}
+                        onSkipPlayback={handleSkipPlayback}
+                        onOpenReport={() => {
+                          sfx.playTap();
+                          setShowMatchReport(true);
+                        }}
+                        currentClub={currentClub}
+                      />
                     </div>
                   </div>
-                )}
 
-                {/* Compact Fatigue & Injury Metric Line */}
-                <div className="flex items-center justify-between gap-4 py-3 border-y border-slate-800/80 text-xs">
-                  <div className="text-slate-400">
-                    ความล้า{' '}
-                    <span className="font-mono-num font-bold text-slate-200 ml-1">
-                      {trainingFocus === 'recovery' ? '-24 ถึง -40%' : `+${projectedTrainingFatigueGain}%`}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-slate-400">
-                    <HeartPulse className="w-3.5 h-3.5 text-rose-400" />
-                    <span>เสี่ยงบาดเจ็บ</span>
-                    <span
-                      className={`font-mono-num font-bold ${
-                        projectedTrainingInjuryRisk >= 18
-                          ? 'text-rose-400'
-                          : projectedTrainingInjuryRisk >= 6
-                          ? 'text-amber-400'
-                          : 'text-emerald-400'
-                      }`}
-                    >
-                      {projectedTrainingInjuryRisk}%
-                    </span>
+                  {/* Right Mission & Activity Rail (4 cols): Illustrated Game Action Cards */}
+                  <div className="lg:col-span-4 flex flex-col justify-between gap-3.5">
+                    {/* Action Card 1: Daily Off-Pitch Story */}
+                    {weeklyEvents.length > 0 && (
+                      <section className="group rounded-2xl border border-amber-400/35 hover:border-amber-300/65 bg-[#0C1621]/78 backdrop-blur-md shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.08)] hover:-translate-y-0.5 transition-all duration-200 overflow-hidden flex flex-col">
+                        <div className="relative">
+                          <OffPitchSceneArt
+                            category={nextOffPitchEvent?.category}
+                            className="h-20 rounded-none border-0"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#0C1621] via-[#0C1621]/35 to-transparent" />
+                          <div className="absolute bottom-2 inset-x-3.5 flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-extrabold text-white drop-shadow">
+                              <CalendarDays className="w-4 h-4 text-amber-400 shrink-0" />
+                              ชีวิตประจำวันนอกสนาม
+                            </span>
+                            <span className="font-mono-num text-xs font-extrabold text-amber-300 drop-shadow">
+                              {weeklyResolvedCount}/{weeklyEvents.length} วัน
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-5 gap-1.5">
+                              {weeklyEvents.map((ev, idx) => (
+                                <div
+                                  key={ev.id}
+                                  title={ev.title}
+                                  className={`h-1.5 rounded-full transition-colors ${
+                                    ev.outcome
+                                      ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.45)]'
+                                      : idx === weeklyResolvedCount
+                                      ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.5)]'
+                                      : 'bg-slate-700/80'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+
+                            <div>
+                              <div className="text-[11px] text-slate-400">
+                                {nextOffPitchEvent
+                                  ? `${nextOffPitchEvent.dayLabel} · เหตุการณ์ถัดไป`
+                                  : 'ดำเนินกิจวัตรครบทั้งสัปดาห์แล้ว'}
+                              </div>
+                              <div className="text-xs sm:text-sm font-bold text-white truncate">
+                                {nextOffPitchEvent
+                                  ? nextOffPitchEvent.title
+                                  : 'ดูสรุปเหตุการณ์หรือเตรียมตัวลงแข่งได้ทันที'}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between text-[11px] text-slate-300 pt-0.5">
+                              <span>
+                                เพื่อน{' '}
+                                <strong className="font-mono-num text-sky-400">
+                                  {player.teammateRelation ?? 75}
+                                </strong>
+                              </span>
+                              <span>
+                                ชื่อเสียง{' '}
+                                <strong className="font-mono-num text-amber-400">
+                                  {player.reputation ?? 40}
+                                </strong>
+                              </span>
+                              <span>
+                                ผจก.{' '}
+                                <strong className="font-mono-num text-emerald-400">
+                                  {managerRelation}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sfx.playTap();
+                              setShowOffPitchModal(true);
+                            }}
+                            className="w-full min-h-[42px] py-2 px-4 rounded-xl bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 active:translate-y-[1px] text-slate-950 font-extrabold text-xs sm:text-sm shadow-[0_6px_18px_rgba(245,158,11,0.28),inset_0_1px_0_rgba(255,255,255,0.45)] transition-all cursor-pointer"
+                          >
+                            {nextOffPitchEvent ? 'ดำเนินวันต่อไป' : 'ดูสรุปเหตุการณ์สัปดาห์นี้'}
+                          </button>
+                        </div>
+                      </section>
+                    )}
+
+                    {/* Action Card 2: Weekly Training Camp */}
+                    <aside className="group rounded-2xl border border-emerald-400/35 hover:border-emerald-300/65 bg-[#0A1918]/78 backdrop-blur-md shadow-[0_14px_34px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.08)] hover:-translate-y-0.5 transition-all duration-200 overflow-hidden flex flex-col">
+                      <div className="relative">
+                        <TrainingPitchArt className="h-20 rounded-none border-0" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#0A1918] via-[#0A1918]/35 to-transparent" />
+                        <div className="absolute bottom-2 inset-x-3.5 flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-extrabold text-white drop-shadow">
+                            <Dumbbell className="w-4 h-4 text-emerald-400 shrink-0" />
+                            สนามซ้อมประจำสัปดาห์
+                          </span>
+                          <span
+                            className={`text-xs font-extrabold drop-shadow ${
+                              player.trainedThisWeek ? 'text-slate-300' : 'text-emerald-300'
+                            }`}
+                          >
+                            {player.trainedThisWeek ? 'ซ้อมแล้ว' : 'พร้อมซ้อม'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
+                        <div className="space-y-2">
+                          {/* Equipped Program Summary */}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[11px] text-slate-400">โปรแกรมที่เลือก</div>
+                              <div className="text-xs sm:text-sm font-bold text-white truncate">
+                                {activeTrainingOpt.label}
+                                {trainingFocus !== 'recovery' ? ` · ระดับ${intensityLabel}` : ''}
+                              </div>
+                            </div>
+                            {trainingFocus !== 'recovery' ? (
+                              <span className="font-mono-num text-lg font-black text-emerald-400 shrink-0">
+                                {player.stats[trainingFocus as keyof PlayerStats]}
+                              </span>
+                            ) : (
+                              <HeartPulse className="w-5 h-5 text-emerald-400 shrink-0" />
+                            )}
+                          </div>
+
+                          {/* Fitness & Injury Risk Meter */}
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] text-slate-300">
+                              <span>
+                                ความล้า{' '}
+                                <strong className="font-mono-num text-white">
+                                  {trainingFocus === 'recovery'
+                                    ? '-24 ถึง -40%'
+                                    : `+${projectedTrainingFatigueGain}%`}
+                                </strong>
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <HeartPulse className="w-3 h-3 text-rose-400" />
+                                เสี่ยงเจ็บ{' '}
+                                <strong
+                                  className={`font-mono-num ${
+                                    projectedTrainingInjuryRisk >= 18
+                                      ? 'text-rose-400'
+                                      : projectedTrainingInjuryRisk >= 6
+                                      ? 'text-amber-400'
+                                      : 'text-emerald-400'
+                                  }`}
+                                >
+                                  {projectedTrainingInjuryRisk}%
+                                </strong>
+                              </span>
+                            </div>
+                            <div className="h-1.5 bg-[#060D10] border border-slate-700/80 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-emerald-400 to-teal-300 rounded-full transition-all duration-300"
+                                style={{ width: `${Math.max(8, 100 - player.fatigue)}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {trainingOutcome && (
+                            <div
+                              className={`rounded-lg px-2.5 py-1.5 text-[11px] border leading-snug ${
+                                trainingOutcome.injured
+                                  ? 'bg-rose-950/60 border-rose-700 text-rose-200'
+                                  : 'bg-emerald-950/50 border-emerald-700/70 text-emerald-200'
+                              }`}
+                            >
+                              {trainingOutcome.message}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sfx.playTap();
+                              setShowTrainingModal(true);
+                            }}
+                            className="min-h-[42px] py-2 px-3 rounded-xl bg-[#0C1719]/90 hover:bg-[#14272A] border border-emerald-500/40 text-xs font-bold text-emerald-200 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            เลือกโปรแกรม
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleTrain}
+                            disabled={player.trainedThisWeek || player.injuryWeeks > 0}
+                            className="min-h-[42px] py-2 px-3 rounded-xl bg-gradient-to-b from-white to-slate-200 hover:from-white hover:to-white active:translate-y-[1px] disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-extrabold text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] transition-all cursor-pointer whitespace-nowrap"
+                          >
+                            {player.injuryWeeks > 0
+                              ? `พักฟื้น (${player.injuryWeeks}W)`
+                              : player.trainedThisWeek
+                              ? 'ซ้อมแล้ว'
+                              : 'ซ้อมทันที'}
+                          </button>
+                        </div>
+                      </div>
+                    </aside>
                   </div>
                 </div>
+              </div>
+            </>
+          );
+        })()}
 
-                <button
-                  type="button"
-                  onClick={handleTrain}
-                  disabled={player.trainedThisWeek || player.injuryWeeks > 0}
-                  className="w-full min-h-[48px] py-3 px-4 rounded-lg bg-slate-100 hover:bg-white active:scale-[0.99] disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-semibold text-sm transition-all cursor-pointer"
+        {/* TAB: SQUAD & STARTING XI */}
+        {activeTab === 'squad' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Starting XI Tactical Formation Pitch */}
+            <div className="lg:col-span-5 bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ClubBadge club={currentClub} size={34} />
+                  <div className="min-w-0">
+                    <h2 className="text-base font-bold text-white truncate">{currentClub.name}</h2>
+                    <div className="text-xs text-slate-400">
+                      ผัง 11 ตัวจริง · แผน <strong className="font-mono-num text-emerald-400">{teamFormation}</strong>
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className={`text-xs font-semibold shrink-0 ${
+                    startingXI.userIsStarter ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
                 >
-                  {player.injuryWeeks > 0
-                    ? `พักฟื้นอาการบาดเจ็บ (${player.injuryWeeks} สัปดาห์)`
-                    : player.trainedThisWeek
-                    ? 'ฝึกซ้อมสัปดาห์นี้แล้ว'
-                    : 'เริ่มฝึกซ้อม'}
-                </button>
+                  {startingXI.userIsStarter ? 'คุณติด 11 ตัวจริง' : 'คุณเป็นตัวสำรอง'}
+                </span>
+              </div>
 
-                {trainingOutcome && (
-                  <div
-                    className={`rounded-lg p-3.5 text-xs border ${
-                      trainingOutcome.injured
-                        ? 'bg-rose-950/50 border-rose-700 text-rose-200'
-                        : 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200'
-                    }`}
-                  >
-                    {trainingOutcome.message}
-                  </div>
-                )}
-              </aside>
+              <div className="max-w-[360px] mx-auto w-full">
+                <SquadFormationPitch
+                  formation={teamFormation}
+                  assignments={startingXI.assignments}
+                  rivalName={directRival?.name}
+                  primaryColor={currentClub.primaryColor}
+                />
+              </div>
+
+              <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">คู่แข่งแย่งตำแหน่งโดยตรง</span>
+                  {directRival ? (
+                    <span className="font-semibold text-amber-300">
+                      {directRival.name} ({directRival.position} · OVR {directRival.ovr})
+                    </span>
+                  ) : (
+                    <span className="text-slate-300">-</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>
+                    <span className="text-emerald-400 font-semibold">สีเขียว</span> = ตัวคุณ ·{' '}
+                    <span className="text-amber-400 font-semibold">สีเหลือง</span> = คู่แข่งตำแหน่ง
+                  </span>
+                  <span className="font-mono-num text-slate-200">
+                    โอกาสตัวจริง {currentStartingChance}%
+                  </span>
+                </div>
+              </div>
             </div>
-            </div>
 
-            {/* Organized Full-Width Bottom Summary Cards */}
-            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
-              <div className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-2">
-                <div className="text-xs text-slate-400">OVR ปัจจุบัน</div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-mono-num text-2xl sm:text-3xl font-bold text-emerald-400">
-                    {player.ovr}
-                  </span>
-                  <span className="font-mono-num text-xs text-slate-400">
-                    POT {player.potential}
-                  </span>
+            {/* Full Club Roster Table (User + 19 Teammates) */}
+            <section className="lg:col-span-7 bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Users className="w-5 h-5 text-emerald-400 shrink-0" />
+                  <h3 className="text-sm sm:text-base font-bold text-white">
+                    รายชื่อนักเตะชุดใหญ่ ({clubSquad.length + 1} คน)
+                  </h3>
                 </div>
+                <span className="text-xs text-slate-400 font-mono-num">
+                  ตัวจริง 11 · สำรอง {clubSquad.length + 1 - 11}
+                </span>
               </div>
 
-              <div className="bg-[#131C24] border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-2">
-                <div className="text-xs text-slate-400">ความเหนื่อยล้า</div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span
-                    className={`font-mono-num text-2xl sm:text-3xl font-bold ${
-                      player.fatigue > 75
-                        ? 'text-rose-400'
-                        : player.fatigue > 50
-                        ? 'text-amber-400'
-                        : 'text-white'
-                    }`}
-                  >
-                    {player.fatigue}%
-                  </span>
-                  <span className="text-xs text-slate-400">
-                    {player.fatigue > 75 ? 'เสี่ยงบาดเจ็บ' : player.fatigue > 50 ? 'ปานกลาง' : 'สดชื่น'}
-                  </span>
-                </div>
+              <div className="sm:hidden text-[11px] text-slate-400">
+                เลื่อนซ้าย-ขวาในตารางเพื่อดูรายละเอียดครบทุกคอลัมน์
               </div>
 
-              <div className="bg-[#131C24] border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-2">
-                <div className="text-xs text-slate-400">ขวัญกำลังใจ</div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-mono-num text-2xl sm:text-3xl font-bold text-white">
-                    {player.morale}%
-                  </span>
-                  <span className="text-xs text-slate-400">
-                    {player.morale >= 75 ? 'มั่นใจสูง' : player.morale >= 50 ? 'ปานกลาง' : 'ต่ำ'}
-                  </span>
-                </div>
-              </div>
+              <div className="overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
+                <table className="w-full min-w-[540px] text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="text-slate-400 border-b border-slate-800">
+                      <th className="py-2 pr-2 font-mono-num w-9">#</th>
+                      <th className="py-2 pr-3 min-w-[165px]">นักเตะ</th>
+                      <th className="py-2 px-2 text-center">ตำแหน่ง</th>
+                      <th className="py-2 px-2 text-right font-mono-num">อายุ</th>
+                      <th className="py-2 px-2 text-right font-mono-num">OVR</th>
+                      <th className="py-2 px-2 text-right font-mono-num">ฟอร์มล่าสุด</th>
+                      <th className="py-2 pl-2 text-right">สถานะ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(() => {
+                      const avgUserForm =
+                        player.seasonRatings.length > 0
+                          ? Number(
+                              (
+                                player.seasonRatings.slice(-5).reduce((a, b) => a + b, 0) /
+                                Math.min(5, player.seasonRatings.length)
+                              ).toFixed(1)
+                            )
+                          : 7.0;
 
-              <div className="bg-[#131C24] border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-2">
-                <div className="text-xs text-slate-400">สถิติฤดูกาลนี้</div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-mono-num text-xl sm:text-2xl font-bold text-white">
-                    {player.seasonGoals}G · {player.seasonAssists}A
-                  </span>
-                  <span className="font-mono-num text-xs text-slate-400">
-                    {player.seasonApps} นัด · {avgRating}
-                  </span>
-                </div>
+                      const rows = [
+                        {
+                          id: 'user_player',
+                          isUser: true,
+                          isRival: false,
+                          squadNumber: player.avatar.squadNumber,
+                          name: player.name,
+                          nationalityCode: player.nationalityCode,
+                          position: player.primaryPos,
+                          age: player.age,
+                          ovr: player.ovr,
+                          recentForm: avgUserForm,
+                          isStarter: startingXI.userIsStarter,
+                        },
+                        ...clubSquad.map((tm) => ({
+                          id: tm.id,
+                          isUser: false,
+                          isRival: directRival?.id === tm.id,
+                          squadNumber: tm.squadNumber,
+                          name: tm.name,
+                          nationalityCode: tm.nationalityCode,
+                          position: tm.position,
+                          age: tm.age,
+                          ovr: tm.ovr,
+                          recentForm: tm.recentForm,
+                          isStarter: startingXI.starterTeammateIds.has(tm.id),
+                        })),
+                      ];
+
+                      const posOrder: Record<string, number> = {
+                        GK: 0,
+                        LB: 1,
+                        CB: 2,
+                        RB: 3,
+                        CDM: 4,
+                        CM: 5,
+                        CAM: 6,
+                        LW: 7,
+                        RW: 8,
+                        ST: 9,
+                      };
+
+                      rows.sort(
+                        (a, b) =>
+                          Number(b.isStarter) - Number(a.isStarter) ||
+                          (posOrder[a.position] ?? 9) - (posOrder[b.position] ?? 9) ||
+                          b.ovr - a.ovr
+                      );
+
+                      return rows.map((row) => {
+                        const nat = getCountryByCode(row.nationalityCode);
+                        return (
+                          <tr
+                            key={row.id}
+                            className={`border-b border-slate-800/60 last:border-0 ${
+                              row.isUser
+                                ? 'bg-emerald-500/12 text-emerald-200 font-semibold'
+                                : row.isRival
+                                ? 'bg-amber-500/5 text-slate-100'
+                                : 'text-slate-200'
+                            }`}
+                          >
+                            <td className="py-2.5 pr-2 font-mono-num text-slate-400">
+                              {row.squadNumber}
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="shrink-0" title={nat.nameTh}>
+                                  {nat.flag}
+                                </span>
+                                <span className="truncate">{row.name}</span>
+                                {row.isUser && (
+                                  <span className="text-[10px] text-emerald-400 font-bold shrink-0">
+                                    (คุณ)
+                                  </span>
+                                )}
+                                {row.isRival && (
+                                  <span className="text-[10px] text-amber-400 font-semibold shrink-0">
+                                    · คู่แข่ง
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono-num font-semibold text-slate-300">
+                              {row.position}
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-mono-num text-slate-300">
+                              {row.age}
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-mono-num font-bold text-white">
+                              {row.ovr}
+                            </td>
+                            <td
+                              className={`py-2.5 px-2 text-right font-mono-num font-semibold ${
+                                row.recentForm >= 7.5
+                                  ? 'text-emerald-400'
+                                  : row.recentForm >= 6.6
+                                  ? 'text-slate-200'
+                                  : 'text-amber-400'
+                              }`}
+                            >
+                              {row.recentForm.toFixed(1)}
+                            </td>
+                            <td className="py-2.5 pl-2 text-right whitespace-nowrap">
+                              <span
+                                className={
+                                  row.isStarter
+                                    ? 'text-emerald-400 font-semibold'
+                                    : 'text-slate-400'
+                                }
+                              >
+                                {row.isStarter ? 'ตัวจริง' : 'สำรอง'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      });
+                    })()}
+                  </tbody>
+                </table>
               </div>
             </section>
           </div>
@@ -1117,23 +1282,24 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         {/* TAB 2: PLAYER PROFILE & ATTRIBUTES */}
         {activeTab === 'profile' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-            {/* Avatar & Bio Card */}
-            <div className="lg:col-span-4 bg-[#131C24] border border-slate-800 rounded-xl p-6 space-y-5">
-              <div className="flex flex-col items-center text-center space-y-3">
-                <PlayerAvatar avatar={player.avatar} size={200} />
-                <div>
-                  <h2 className="text-xl font-bold text-white">{player.name}</h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {nationality.flag} {nationality.nameTh} · อายุ {player.age} ปี · ตำแหน่ง {player.primaryPos}
-                    {player.secondaryPos ? ` / ${player.secondaryPos}` : ''}
-                  </p>
-                </div>
-              </div>
+            {/* FUT-Style Player Card & Bio */}
+            <div className="lg:col-span-4 space-y-4">
+              <PlayerCard player={player} club={currentClub} nationality={nationality} />
 
-              <div className="border-t border-slate-800 pt-4 space-y-2.5 text-sm">
+              <div className="bg-[#131C24] border border-slate-800 rounded-xl p-5 space-y-2.5 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">อายุ / ตำแหน่ง</span>
+                  <span className="font-medium text-white">
+                    {player.age} ปี · {player.primaryPos}
+                    {player.secondaryPos ? ` / ${player.secondaryPos}` : ''}
+                  </span>
+                </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">สโมสรปัจจุบัน</span>
-                  <span className="font-medium text-white">{currentClub.name}</span>
+                  <span className="font-medium text-white inline-flex items-center gap-1.5">
+                    <ClubBadge club={currentClub} size={18} showCode={false} />
+                    {currentClub.name}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">ลีก</span>
@@ -1257,11 +1423,14 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             {/* Current Contract Details */}
             <section className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-6 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
-                <div>
-                  <div className="text-xs text-slate-400">สัญญาฉบับปัจจุบัน</div>
-                  <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
-                    {currentClub.name} · {currentLeague.name}
-                  </h2>
+                <div className="flex items-center gap-3">
+                  <ClubBadge club={currentClub} size={42} />
+                  <div>
+                    <div className="text-xs text-slate-400">สัญญาฉบับปัจจุบัน</div>
+                    <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
+                      {currentClub.name} · {currentLeague.name}
+                    </h2>
+                  </div>
                 </div>
                 <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
                   <button
@@ -1473,13 +1642,16 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                       >
                         <div className="space-y-3">
                           <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <div className="text-xs text-slate-400">
-                                {leagueCountry.flag} {offerLeague.name} · Tier {offerLeague.tier} (Strength {offerLeague.difficulty})
-                              </div>
-                              <h4 className="text-lg font-bold text-white mt-0.5">{offerClub.name}</h4>
-                              <div className="text-[11px] text-slate-400">
-                                {getClubReputationLabel(offerClub.prestige)} · โอกาสลงตัวจริง {startingChance}%
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <ClubBadge club={offerClub} size={36} className="mt-0.5" />
+                              <div className="min-w-0">
+                                <div className="text-xs text-slate-400">
+                                  {leagueCountry.flag} {offerLeague.name} · Tier {offerLeague.tier} (Strength {offerLeague.difficulty})
+                                </div>
+                                <h4 className="text-lg font-bold text-white mt-0.5 truncate">{offerClub.name}</h4>
+                                <div className="text-[11px] text-slate-400">
+                                  {getClubReputationLabel(offerClub.prestige)} · โอกาสลงตัวจริง {startingChance}%
+                                </div>
                               </div>
                             </div>
                             <span className="font-mono-num text-xs font-semibold text-amber-400 shrink-0">
@@ -1768,11 +1940,14 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                         className="bg-[#0E151D] border border-slate-800 rounded-lg p-3 text-xs space-y-2"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="font-semibold text-white">{club.name}</div>
-                            <div className="text-[11px] text-slate-400">
-                              Rep <span className="font-mono-num text-amber-400">{club.prestige}</span> ·{' '}
-                              {getClubReputationLabel(club.prestige)}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <ClubBadge club={club} size={28} />
+                            <div className="min-w-0">
+                              <div className="font-semibold text-white truncate">{club.name}</div>
+                              <div className="text-[11px] text-slate-400">
+                                Rep <span className="font-mono-num text-amber-400">{club.prestige}</span> ·{' '}
+                                {getClubReputationLabel(club.prestige)}
+                              </div>
                             </div>
                           </div>
                           <span
@@ -1866,8 +2041,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             <td className={`py-2.5 pr-2 font-mono-num text-slate-400 sticky left-0 z-10 ${stickyBg}`}>
                               {idx + 1}
                             </td>
-                            <td className={`py-2.5 pr-3 sticky left-7 z-10 truncate max-w-[170px] ${stickyBg}`}>
-                              {c.name}
+                            <td className={`py-2.5 pr-3 sticky left-7 z-10 max-w-[180px] ${stickyBg}`}>
+                              <div className="flex items-center gap-2 min-w-0">
+                                <ClubBadge club={c} size={20} showCode={false} />
+                                <span className="truncate">{c.name}</span>
+                              </div>
                             </td>
                             <td className="py-2.5 px-2 text-right font-mono-num">{row.played}</td>
                             <td className="py-2.5 px-2 text-right font-mono-num">{row.won}</td>
@@ -1903,10 +2081,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         aria-label="เมนูหลัก"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0E151D]/95 backdrop-blur-md border-t border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-4 items-center">
+        <div className="grid grid-cols-5 items-center">
           {(
             [
               ['matchday', 'ลงสนาม', Play],
+              ['squad', 'รายชื่อทีม', Users],
               ['profile', 'นักเตะ', User],
               ['contract', 'สัญญา', Briefcase],
               ['world', 'ลีกโลก', Globe],
@@ -1921,14 +2100,14 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                   sfx.playTap();
                   setActiveTab(tabKey);
                 }}
-                className={`min-h-[56px] flex flex-col items-center justify-center gap-1 px-1 py-1.5 transition-colors cursor-pointer ${
+                className={`min-h-[56px] flex flex-col items-center justify-center gap-1 px-0.5 py-1.5 transition-colors cursor-pointer ${
                   active ? 'text-emerald-400' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 <div className="relative flex items-center justify-center">
                   <Icon className={`w-5 h-5 ${active && tabKey === 'matchday' ? 'fill-current' : ''}`} />
                 </div>
-                <span className="text-[11px] font-medium whitespace-nowrap leading-none">
+                <span className="text-[10px] sm:text-[11px] font-medium whitespace-nowrap leading-none">
                   {label}
                   {tabKey === 'contract' && uniquePendingOffers.length > 0 && (
                     <span className="font-mono-num text-amber-400 ml-0.5">({uniquePendingOffers.length})</span>
@@ -2235,6 +2414,61 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* Tactics Board Modal */}
+      {showTacticsModal && (
+        <TacticsModal
+          formation={teamFormation}
+          tactic={teamTactic}
+          playerSlotIndex={playerRoleFit.slotIndex}
+          playerRoleTitleTh={playerRoleFit.slot.roleTitleTh}
+          squadNumber={player.avatar.squadNumber}
+          isExactFit={playerRoleFit.isExactFit}
+          primaryColor={currentClub.primaryColor}
+          oppFormation={nextOppTactics.formation}
+          oppTactic={nextOppTactics.tactic}
+          tacticsMeta={TACTICS_META}
+          onChangeFormation={(fmt) => {
+            sfx.playTap();
+            onUpdateSave({ ...save, teamFormation: fmt });
+          }}
+          onChangeTactic={(tac) => {
+            sfx.playTap();
+            onUpdateSave({ ...save, teamTactic: tac });
+          }}
+          onClose={() => setShowTacticsModal(false)}
+        />
+      )}
+      {/* Training Camp Modal */}
+      {showTrainingModal && (
+        <TrainingCampModal
+          player={player}
+          trainingOptions={TRAINING_OPTIONS}
+          trainingFocus={trainingFocus}
+          trainingIntensity={trainingIntensity}
+          projectedFatigueGain={projectedTrainingFatigueGain}
+          projectedInjuryRisk={projectedTrainingInjuryRisk}
+          trainingOutcome={trainingOutcome}
+          onSelectFocus={(focus) => {
+            sfx.playTap();
+            setTrainingFocus(focus);
+          }}
+          onSelectIntensity={(level) => {
+            sfx.playTap();
+            setTrainingIntensity(level);
+          }}
+          onTrain={handleTrain}
+          onClose={() => setShowTrainingModal(false)}
+        />
+      )}
+      {/* Full Match Report Modal */}
+      {showMatchReport && save.lastMatch && (
+        <MatchReportModal
+          match={save.lastMatch}
+          eventMeta={EVENT_META}
+          visibleCount={isSimulating ? visibleEventCount : undefined}
+          onClose={() => setShowMatchReport(false)}
+        />
       )}
       {/* Weekly Off-Pitch Events Modal */}
       {showOffPitchModal && (

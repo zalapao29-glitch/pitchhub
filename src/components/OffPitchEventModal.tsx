@@ -13,6 +13,7 @@ import {
 import { CareerSave, OffPitchEventCategory, OffPitchOutcome, WeeklyOffPitchEvent } from '../types/game';
 import { sfx } from '../utils/audio';
 import { resolveWeeklyOffPitchEvent } from '../utils/engine';
+import { OffPitchSceneArt } from './PlayerCard';
 
 interface OffPitchEventModalProps {
   save: CareerSave;
@@ -219,7 +220,9 @@ export const OffPitchEventModal: React.FC<OffPitchEventModalProps> = ({
         </div>
 
         {/* Active Day Event Card */}
-        <div className="bg-[#16202A] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="bg-[#16202A] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-3.5">
+          <OffPitchSceneArt category={currentEvent.category} />
+
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className={`inline-flex items-center gap-1.5 font-semibold ${catMeta.accentClass}`}>
               {catMeta.icon}

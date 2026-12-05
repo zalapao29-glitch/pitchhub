@@ -49,6 +49,9 @@ interface PitchPlayer {
   vy: number;
   tx: number;
   ty: number;
+  smoothTx: number;
+  smoothTy: number;
+  wanderSeed: number;
   role: 'gk' | 'def' | 'mid' | 'att';
   slotIdx: number;
 }
@@ -264,6 +267,9 @@ function createInitialPitchPlayers(
       vy: 0,
       tx: slot.x,
       ty: slot.y,
+      smoothTx: slot.x,
+      smoothTy: slot.y,
+      wanderSeed: idx * 1.43 + 0.35,
       role: slot.role,
       slotIdx: idx,
     };
@@ -286,6 +292,9 @@ function createInitialPitchPlayers(
       vy: 0,
       tx: mx,
       ty: my,
+      smoothTx: mx,
+      smoothTy: my,
+      wanderSeed: idx * 1.57 + 4.2,
       role: slot.role,
       slotIdx: idx,
     };
@@ -305,10 +314,12 @@ function stageDecisionTargets(
   const userGk = players.find((p) => p.side === 'user' && p.role === 'gk');
   const oppOutfield = players.filter((p) => p.side === 'opp' && p.role !== 'gk');
 
+  const assignedIds = new Set<string>();
   const setTarget = (p: PitchPlayer | undefined, x: number, y: number) => {
     if (!p) return;
-    p.tx = x;
-    p.ty = y;
+    p.tx = Math.max(0.05, Math.min(0.95, x));
+    p.ty = Math.max(0.07, Math.min(0.93, y));
+    assignedIds.add(p.id);
   };
 
   let ballToX = 0.5;
@@ -321,10 +332,14 @@ function stageDecisionTargets(
     ballToX = 0.885;
     ballToY = 0.5;
     userTeamOutfield.forEach((p, idx) => {
-      setTarget(p, 0.77 - (idx % 2) * 0.04, 0.22 + (idx / Math.max(1, userTeamOutfield.length - 1)) * 0.56);
+      const band = p.role === 'def' ? 0.58 : p.role === 'mid' ? 0.72 : 0.785;
+      const spreadY = 0.16 + ((idx + 0.5) / Math.max(1, userTeamOutfield.length)) * 0.68;
+      setTarget(p, band, p.baseY * 0.45 + spreadY * 0.55);
     });
     oppOutfield.forEach((p, idx) => {
-      setTarget(p, 0.79 + (idx % 2) * 0.015, 0.25 + (idx / Math.max(1, oppOutfield.length - 1)) * 0.5);
+      const band = p.role === 'def' ? 0.805 : p.role === 'mid' ? 0.75 : 0.65;
+      const spreadY = 0.18 + ((idx + 0.5) / Math.max(1, oppOutfield.length)) * 0.64;
+      setTarget(p, band, p.baseY * 0.45 + spreadY * 0.55);
     });
   } else if (category === 'FREE_KICK') {
     setTarget(userPlayer, 0.745, 0.34);
@@ -332,14 +347,24 @@ function stageDecisionTargets(
     setTarget(userGk, 0.08, 0.5);
     ballToX = 0.76;
     ballToY = 0.34;
+    // 4-man wall spaced cleanly so markers don't stack
     oppOutfield.slice(0, 4).forEach((p, idx) => {
-      setTarget(p, 0.835, 0.36 + idx * 0.038);
+      setTarget(p, 0.835, 0.35 + idx * 0.044);
     });
+    // Box & backline markers for remaining opponents
     oppOutfield.slice(4).forEach((p, idx) => {
-      setTarget(p, 0.88 + (idx % 2) * 0.03, 0.28 + idx * 0.09);
+      const roleX = p.role === 'att' ? 0.66 : p.role === 'mid' ? 0.79 : 0.895;
+      setTarget(p, roleX, 0.22 + idx * 0.13);
     });
-    userTeamOutfield.forEach((p, idx) => {
-      setTarget(p, idx < 4 ? 0.87 : 0.66, 0.32 + (idx % 4) * 0.12);
+    userTeamOutfield.forEach((p) => {
+      if (p.role === 'att') {
+        setTarget(p, 0.885, Math.max(0.32, Math.min(0.7, p.baseY * 0.6 + 0.2)));
+      } else if (p.role === 'mid') {
+        setTarget(p, 0.71 + (p.slotIdx % 2) * 0.09, p.baseY * 0.75 + 0.12);
+      } else {
+        // Defenders hold rest-defense anchor near halfway
+        setTarget(p, Math.min(0.49, p.baseX + 0.2), p.baseY * 0.8 + 0.1);
+      }
     });
   } else if (category === 'DRIBBLE_1V1') {
     setTarget(userPlayer, 0.785, 0.24);
@@ -347,43 +372,25 @@ function stageDecisionTargets(
     setTarget(userGk, 0.08, 0.5);
     ballToX = 0.8;
     ballToY = 0.25;
-    setTarget(oppOutfield[0], 0.835, 0.28);
-    setTarget(oppOutfield[1], 0.86, 0.43);
-    setTarget(oppOutfield[2], 0.87, 0.62);
-    oppOutfield.slice(3).forEach((p, idx) => {
-      setTarget(p, 0.65 + (idx % 3) * 0.07, 0.24 + idx * 0.09);
-    });
-    setTarget(userTeamOutfield[userTeamOutfield.length - 1], 0.84, 0.61);
-    setTarget(userTeamOutfield[userTeamOutfield.length - 2], 0.73, 0.48);
-    userTeamOutfield.slice(0, Math.max(0, userTeamOutfield.length - 2)).forEach((p, idx) => {
-      setTarget(p, 0.48 + (idx % 3) * 0.08, 0.22 + idx * 0.1);
-    });
+    setTarget(oppOutfield[0], 0.835, 0.285);
+    setTarget(oppOutfield[1], 0.865, 0.45);
+    setTarget(oppOutfield[2], 0.875, 0.63);
+    setTarget(userTeamOutfield[userTeamOutfield.length - 1], 0.84, 0.62);
+    setTarget(userTeamOutfield[userTeamOutfield.length - 2], 0.725, 0.47);
   } else if (category === 'DEFEND_DUEL') {
     setTarget(userGk, 0.055, 0.5);
     setTarget(oppGk, 0.92, 0.5);
     setTarget(oppOutfield[oppOutfield.length - 1], 0.245, 0.43);
-    setTarget(oppOutfield[oppOutfield.length - 2], 0.27, 0.64);
+    setTarget(oppOutfield[oppOutfield.length - 2], 0.275, 0.64);
     setTarget(userPlayer, 0.185, 0.465);
     ballToX = 0.232;
     ballToY = 0.435;
-    userTeamOutfield.forEach((p, idx) => {
-      setTarget(p, 0.17 + (idx > 4 ? 0.16 : 0), 0.2 + (idx % 5) * 0.15);
-    });
-    oppOutfield.slice(0, Math.max(0, oppOutfield.length - 2)).forEach((p, idx) => {
-      setTarget(p, 0.34 + (idx % 3) * 0.1, 0.22 + idx * 0.08);
-    });
   } else if (category === 'GK_SAVE') {
     setTarget(userPlayer, 0.055, 0.5);
     setTarget(oppGk, 0.92, 0.5);
     setTarget(oppOutfield[oppOutfield.length - 1], 0.15, 0.45);
     ballToX = 0.14;
     ballToY = 0.455;
-    userTeamOutfield.forEach((p, idx) => {
-      setTarget(p, 0.17 + (idx % 3) * 0.05, 0.2 + idx * 0.07);
-    });
-    oppOutfield.slice(0, Math.max(0, oppOutfield.length - 1)).forEach((p, idx) => {
-      setTarget(p, 0.24 + (idx % 4) * 0.09, 0.2 + idx * 0.07);
-    });
   } else {
     // FINAL_PASS
     setTarget(userPlayer, 0.57, 0.48);
@@ -395,13 +402,17 @@ function stageDecisionTargets(
     setTarget(userTeamOutfield[userTeamOutfield.length - 2], 0.74, 0.67);
     setTarget(oppOutfield[1], 0.76, 0.39);
     setTarget(oppOutfield[2], 0.76, 0.59);
-    userTeamOutfield.slice(0, Math.max(0, userTeamOutfield.length - 2)).forEach((p, idx) => {
-      setTarget(p, 0.34 + (idx % 3) * 0.08, 0.2 + idx * 0.09);
-    });
-    oppOutfield.slice(3).forEach((p, idx) => {
-      setTarget(p, 0.56 + (idx % 3) * 0.06, 0.2 + idx * 0.1);
-    });
   }
+
+  // Position all remaining unassigned players relative to their formation anchor + ball spot
+  players.forEach((p) => {
+    if (assignedIds.has(p.id) || p.role === 'gk') return;
+    const followX = p.role === 'def' ? 0.18 : p.role === 'mid' ? 0.32 : 0.42;
+    const followY = p.role === 'def' ? 0.16 : p.role === 'mid' ? 0.24 : 0.2;
+    const tx = p.baseX + (ballToX - p.baseX) * followX * 0.55;
+    const ty = p.baseY + (ballToY - p.baseY) * followY * 0.65;
+    setTarget(p, tx, ty);
+  });
 
   ball.activePass = {
     fromX: ball.x,
@@ -654,7 +665,8 @@ function updateTeamShapeTargets(
   userTactic: TacticalStyle,
   oppTactic: TacticalStyle,
   simClock: number,
-  upcomingHint?: { side: 'user' | 'opp'; zoneX: number; zoneY: number } | null
+  upcomingHint?: { side: 'user' | 'opp'; zoneX: number; zoneY: number } | null,
+  activePassTargetIdx: number | null = null
 ) {
   const userTacticMeta = TACTICS_META[userTactic];
   const oppTacticMeta = TACTICS_META[oppTactic];
@@ -666,7 +678,7 @@ function updateTeamShapeTargets(
   let secondDist = 999;
   players.forEach((p, idx) => {
     if (p.side === defendingSide && p.role !== 'gk') {
-      const d = Math.hypot(p.x - ballX, p.y - ballY);
+      const d = Math.hypot((p.x - ballX) * 1.65, p.y - ballY);
       if (d < closestDist) {
         secondDist = closestDist;
         secondDefIdx = closestDefIdx;
@@ -680,74 +692,186 @@ function updateTeamShapeTargets(
   });
 
   players.forEach((p, idx) => {
+    // Individual organic off-ball micro-drift (distinct tempo & phase per player so teams never move like a stiff block)
+    const freqX = 0.52 + (p.slotIdx % 4) * 0.14;
+    const freqY = 0.41 + (p.slotIdx % 3) * 0.16;
+    const driftX = Math.sin(simClock * freqX + p.wanderSeed) * 0.022;
+    const driftY = Math.cos(simClock * freqY + p.wanderSeed * 1.3) * 0.028;
+
+    const isUserSide = p.side === 'user';
+    const dir = isUserSide ? 1 : -1;
+
     if (p.role === 'gk') {
-      p.tx = p.baseX + (ballX - 0.5) * 0.032;
-      p.ty = Math.max(0.37, Math.min(0.63, 0.5 + (ballY - 0.5) * 0.26));
+      // Keeper stays anchored to goalmouth with subtle depth adjustment as ball advances
+      const teamBallProg = isUserSide ? ballX : 1 - ballX;
+      p.tx = p.baseX + Math.max(-0.015, (teamBallProg - 0.35) * 0.04) * dir;
+      p.ty = Math.max(0.38, Math.min(0.62, 0.5 + (ballY - 0.5) * 0.22 + driftY * 0.25));
       return;
     }
 
-    const isUserSide = p.side === 'user';
     const myTactic = isUserSide ? userTacticMeta : oppTacticMeta;
     const hasBall = p.side === possession;
-    const dir = isUserSide ? 1 : -1;
-
-    const runWave = Math.sin(simClock * 0.85 + p.slotIdx * 1.15);
-    const channelWave = Math.cos(simClock * 0.65 + p.slotIdx * 0.9);
+    const ballDxFromCenter = (ballX - 0.5) * dir; // >0 means ball is in opponent half
+    const flankDist = Math.abs(p.baseY - ballY);
+    const sameFlank = flankDist < 0.32;
 
     if (hasBall) {
-      if (idx === carrierIdx) {
-        const carryTargetX = upcomingHint && upcomingHint.side === p.side ? upcomingHint.zoneX : ballX + dir * 0.06;
-        const carryTargetY = upcomingHint && upcomingHint.side === p.side ? upcomingHint.zoneY : ballY + runWave * 0.035;
-        p.tx = Math.max(0.12, Math.min(0.9, carryTargetX));
+      if (idx === carrierIdx || idx === activePassTargetIdx) {
+        const carryTargetX =
+          upcomingHint && upcomingHint.side === p.side
+            ? upcomingHint.zoneX
+            : idx === activePassTargetIdx
+            ? p.baseX + (ballX - p.baseX) * 0.35 + dir * 0.03
+            : ballX + dir * 0.055;
+        const carryTargetY =
+          upcomingHint && upcomingHint.side === p.side
+            ? upcomingHint.zoneY
+            : idx === activePassTargetIdx
+            ? p.baseY + (ballY - p.baseY) * 0.28 + driftY * 0.8
+            : ballY + driftY * 1.1;
+        p.tx = Math.max(0.11, Math.min(0.9, carryTargetX));
         p.ty = Math.max(0.1, Math.min(0.9, carryTargetY));
         return;
       }
 
-      const ballAdv = isUserSide ? ballX - 0.45 : 0.55 - ballX;
-      let extraPush = 0;
-      let extraWidth = 0;
+      // Role-weighted anchor shifts: backline holds structure, midfield creates triangles, forwards stretch channels
+      let followX = 0.25;
+      let followY = 0.18;
+      let roleOffsetX = 0;
+      let roleOffsetY = 0;
 
-      if (p.pos === 'LB' || p.pos === 'RB') {
-        const sameFlank = Math.abs(p.baseY - ballY) < 0.35;
-        const overlapCycle = 0.5 + 0.5 * Math.sin(simClock * 0.72 + (p.pos === 'LB' ? 0 : 2.2));
-        extraPush = (sameFlank ? 0.16 : 0.08) + overlapCycle * 0.08;
-        extraWidth = p.baseY < 0.5 ? -0.04 : 0.04;
-      } else if (p.role === 'mid') {
-        const isSupporter = p.slotIdx % 2 === 0;
-        if (isSupporter) {
-          extraPush = (ballX - p.baseX) * dir * 0.35 - 0.03;
-          extraWidth = (ballY - p.baseY) * 0.38;
+      if (p.role === 'def') {
+        if (p.pos === 'CB') {
+          // Center backs anchor deeply and shift far less than midfield/attack
+          followX = 0.16;
+          followY = 0.14;
+          roleOffsetX = 0.02 + Math.max(0, ballDxFromCenter) * 0.05;
+          // Keep natural horizontal spread between CBs
+          roleOffsetY = driftY * 0.7;
         } else {
-          extraPush = 0.11 + Math.max(0, runWave) * 0.07;
-          extraWidth = channelWave * 0.07;
+          // Fullbacks (LB/RB): ball-side overlaps higher, weak-side tucks slightly inside for balance
+          followX = sameFlank ? 0.3 : 0.18;
+          followY = sameFlank ? 0.16 : 0.1;
+          const overlapRun = Math.max(0, Math.sin(simClock * 0.7 + p.wanderSeed)) * 0.07;
+          roleOffsetX = sameFlank ? 0.08 + overlapRun : 0.02;
+          roleOffsetY = sameFlank
+            ? (p.baseY < 0.5 ? -0.025 : 0.025) + driftY * 0.65
+            : (0.5 - p.baseY) * 0.12 + driftY * 0.65;
         }
-      } else if (p.role === 'att') {
-        const ballOnOppositeSide = Math.abs(p.baseY - ballY) > 0.35;
-        extraPush = 0.12 + Math.max(0, runWave) * 0.07;
-        extraWidth = ballOnOppositeSide ? (0.5 - p.baseY) * 0.24 : channelWave * 0.065;
+      } else if (p.role === 'mid') {
+        if (p.pos === 'CDM') {
+          // Holding pivot stays behind the ball as a safe recycling outlet
+          followX = 0.24;
+          followY = 0.24;
+          roleOffsetX = -0.02 + driftX * 0.9;
+          roleOffsetY = (ballY - p.baseY) * 0.14 + driftY * 0.85;
+        } else if (p.pos === 'LB' || p.pos === 'RB') {
+          // 3-5-2 wingbacks provide width and staggered flank runs
+          followX = sameFlank ? 0.36 : 0.26;
+          followY = 0.15;
+          roleOffsetX = (sameFlank ? 0.07 : 0.03) + driftX * 1.1;
+          roleOffsetY = (p.baseY < 0.5 ? -0.02 : 0.02) + driftY * 0.75;
+        } else {
+          // CM / CAM: staggered triangles (alternating support vs pocket run)
+          const pocketRunner = p.slotIdx % 2 === 1;
+          followX = pocketRunner ? 0.38 : 0.29;
+          followY = pocketRunner ? 0.18 : 0.24;
+          roleOffsetX = (pocketRunner ? 0.065 : -0.015) + driftX * 1.25;
+          // Spread away if too close to ball carrier lane
+          const laneClear = Math.abs(p.baseY - ballY) < 0.14 ? (p.baseY < 0.5 ? -0.05 : 0.05) : 0;
+          roleOffsetY = laneClear + driftY * 1.15;
+        }
       } else {
-        extraPush = 0.07 + Math.max(0, ballAdv) * 0.25;
+        // Attackers (ST, LW, RW, CAM in 4-2-3-1) stretch depth & opposite channels
+        if (p.pos === 'ST') {
+          followX = 0.44;
+          followY = 0.18;
+          roleOffsetX = 0.075 + Math.max(0, driftX) * 1.4;
+          // Drift subtly away from ball wing to open diagonal through-ball lane
+          roleOffsetY = (0.5 - ballY) * 0.18 + driftY * 1.25;
+        } else {
+          followX = sameFlank ? 0.42 : 0.36;
+          followY = 0.14;
+          roleOffsetX = (sameFlank ? 0.05 : 0.07) + driftX * 1.35;
+          // Weak-side winger holds back-post width instead of crowding the ball side
+          roleOffsetY = sameFlank
+            ? driftY * 1.1
+            : (p.baseY < 0.5 ? -0.03 : 0.03) + (0.5 - p.baseY) * 0.08 + driftY * 0.9;
+        }
       }
 
-      const pushX = (ballAdv * 0.36 + extraPush + myTactic.lineHeight * 0.55) * dir;
-      p.tx = Math.max(0.11, Math.min(0.91, p.baseX + pushX));
-      p.ty = Math.max(0.08, Math.min(0.92, p.baseY + extraWidth + (ballY - 0.5) * 0.14));
-    } else {
-      const retreat = isUserSide ? Math.min(0.04, ballX - 0.52) : Math.max(-0.04, ballX - 0.48);
-      const compactX = retreat * 0.58 + myTactic.lineHeight * 0.62 * dir;
-      const compactY = (ballY - p.baseY) * (p.role === 'def' ? 0.24 : 0.28);
+      const rawTx =
+        p.baseX + (ballDxFromCenter * followX + roleOffsetX + myTactic.lineHeight * 0.55) * dir;
+      const rawTy = p.baseY + (ballY - 0.5) * followY + roleOffsetY;
 
-      let tx = p.baseX + compactX;
-      let ty = p.baseY + compactY;
+      // Enforce disciplined depth bounds by role so defenders never swarm and front 3 keep staggered depth
+      const minX = isUserSide
+        ? p.role === 'def'
+          ? 0.12
+          : p.role === 'mid'
+          ? 0.24
+          : p.pos === 'ST'
+          ? 0.44
+          : 0.38
+        : p.role === 'def'
+        ? p.pos === 'CB'
+          ? 0.54
+          : 0.44
+        : p.role === 'mid'
+        ? 0.28
+        : p.pos === 'ST'
+        ? 0.09
+        : 0.15;
+      const maxX = isUserSide
+        ? p.role === 'def'
+          ? p.pos === 'CB'
+            ? 0.46
+            : 0.56
+          : p.role === 'mid'
+          ? 0.72
+          : p.pos === 'ST'
+          ? 0.91
+          : 0.85
+        : p.role === 'def'
+        ? 0.88
+        : p.role === 'mid'
+        ? 0.76
+        : p.pos === 'ST'
+        ? 0.56
+        : 0.62;
+
+      p.tx = Math.max(minX, Math.min(maxX, rawTx));
+      p.ty = Math.max(0.08, Math.min(0.92, rawTy));
+    } else {
+      // OUT OF POSSESSION: Compact zonal structure anchored by role + staggered 1st press / 2nd cover
+      const defWeightX = p.role === 'def' ? 0.2 : p.role === 'mid' ? 0.32 : 0.38;
+      const defWeightY = p.role === 'def' ? 0.22 : p.role === 'mid' ? 0.26 : 0.2;
+
+      const retreatShift = Math.min(0.06, Math.max(-0.14, ballDxFromCenter * defWeightX));
+      let tx = p.baseX + (retreatShift + myTactic.lineHeight * 0.55) * dir + driftX * 0.8;
+      let ty = p.baseY + (ballY - 0.5) * defWeightY + driftY * 0.85;
+
+      // Defensive depth floor for strikers/wingers so they stay as outlet rather than crowding own box
+      if (p.role === 'att') {
+        tx = isUserSide ? Math.max(0.42, tx) : Math.min(0.58, tx);
+      } else if (p.role === 'def') {
+        tx = isUserSide ? Math.min(0.42, tx) : Math.max(0.58, tx);
+      }
 
       if (idx === closestDefIdx) {
-        const pressFactor = 0.42 + myTactic.pressIntensity * 0.42;
-        tx = tx * (1 - pressFactor) + (ballX - 0.025 * dir) * pressFactor;
-        ty = ty * (1 - pressFactor) + ballY * pressFactor;
+        // 1st presser closes down in front of the ball carrier (with respectful duel cushion)
+        const pressFactor = 0.46 + myTactic.pressIntensity * 0.38;
+        const pressSpotX = ballX - 0.036 * dir;
+        const pressSpotY = ballY + (p.y >= ballY ? 0.012 : -0.012);
+        tx = tx * (1 - pressFactor) + pressSpotX * pressFactor;
+        ty = ty * (1 - pressFactor) + pressSpotY * pressFactor;
       } else if (idx === secondDefIdx) {
-        const coverFactor = 0.28 + myTactic.pressIntensity * 0.18;
-        tx = tx * (1 - coverFactor) + (ballX - 0.075 * dir) * coverFactor;
-        ty = ty * (1 - coverFactor) + ((ballY + 0.5) * 0.5) * coverFactor;
+        // 2nd defender holds cover shadow behind the presser instead of chasing the exact same point
+        const coverFactor = 0.3 + myTactic.pressIntensity * 0.18;
+        const coverX = ballX - 0.095 * dir;
+        const coverY = ballY * 0.55 + 0.5 * 0.45;
+        tx = tx * (1 - coverFactor) + coverX * coverFactor;
+        ty = ty * (1 - coverFactor) + coverY * coverFactor;
       }
 
       p.tx = Math.max(0.09, Math.min(0.91, tx));
@@ -756,7 +880,7 @@ function updateTeamShapeTargets(
   });
 }
 
-function updateCelebrationTargets(players: PitchPlayer[], cel: CelebrationState) {
+function updateCelebrationTargets(players: PitchPlayer[], cel: CelebrationState, simClock: number) {
   const mates = players
     .map((p, idx) => ({ p, idx, dist: Math.hypot(p.x - cel.spotX, p.y - cel.spotY) }))
     .filter(({ p }) => p.side === cel.side && p.role !== 'gk')
@@ -766,25 +890,102 @@ function updateCelebrationTargets(players: PitchPlayer[], cel: CelebrationState)
     if (idx === cel.scorerIdx) {
       p.tx = cel.spotX;
       p.ty = cel.spotY;
-    } else if (rank < 6) {
-      const angle = (rank / 6) * Math.PI * 2;
-      const ringR = 0.032 + (rank % 2) * 0.014;
-      p.tx = Math.max(0.08, Math.min(0.93, cel.spotX + Math.cos(angle) * ringR));
+    } else if (rank < 5) {
+      const angle = ((rank - 1) / 4) * Math.PI * 1.45 - Math.PI * 0.72;
+      const ringR = 0.075 + (rank % 2) * 0.025;
+      p.tx = Math.max(0.08, Math.min(0.92, cel.spotX + Math.cos(angle) * ringR));
       p.ty = Math.max(0.1, Math.min(0.9, cel.spotY + Math.sin(angle) * ringR * 1.25));
+    } else {
+      // Distant teammates gently drift toward midfield instead of freezing stiff
+      p.tx = Math.max(0.12, Math.min(0.88, p.baseX * 0.75 + 0.125 + Math.sin(simClock + p.wanderSeed) * 0.02));
+      p.ty = Math.max(0.12, Math.min(0.88, p.baseY + Math.cos(simClock * 0.8 + p.wanderSeed) * 0.025));
     }
   });
 }
 
-function steerPlayersSmoothly(players: PitchPlayer[], dt: number, speedScale: number) {
-  const stiffness = 13.5 * speedScale;
-  const damping = 2 * Math.sqrt(stiffness);
-  for (const p of players) {
-    const dx = p.tx - p.x;
-    const dy = p.ty - p.y;
-    p.vx += (dx * stiffness - p.vx * damping) * dt;
-    p.vy += (dy * stiffness - p.vy * damping) * dt;
-    p.x = Math.max(0.04, Math.min(0.96, p.x + p.vx * dt));
-    p.y = Math.max(0.05, Math.min(0.95, p.y + p.vy * dt));
+function steerPlayersSmoothly(
+  players: PitchPlayer[],
+  dt: number,
+  speedScale: number,
+  options?: { allowTightWall?: boolean }
+) {
+  const targetSmooth = 1 - Math.exp(-7.5 * dt * speedScale);
+  const stiffness = 11.5 * speedScale;
+  const damping = 2.08 * Math.sqrt(stiffness);
+  const maxSpeed = 0.44 * speedScale;
+
+  // 5:3 pitch aspect ratio normalization so circular spacing looks equal vertically and horizontally
+  const aspect = 1.65;
+  const n = players.length;
+  const sepFx = new Array<number>(n).fill(0);
+  const sepFy = new Array<number>(n).fill(0);
+  const relaxDx = new Array<number>(n).fill(0);
+  const relaxDy = new Array<number>(n).fill(0);
+
+  for (let i = 0; i < n; i++) {
+    const a = players[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = players[j];
+      let dx = a.x - b.x;
+      let dy = a.y - b.y;
+      let d = Math.hypot(dx * aspect, dy);
+
+      const sameSide = a.side === b.side;
+      const tightOppWall =
+        Boolean(options?.allowTightWall) && sameSide && a.side === 'opp' && a.role !== 'gk' && b.role !== 'gk';
+      const minDist = sameSide ? (tightOppWall ? 0.048 : 0.108) : 0.075;
+
+      if (d < minDist) {
+        if (d < 0.0005) {
+          const fallbackAngle = (i * 1.7 + j * 2.3) % 6.28;
+          dx = Math.cos(fallbackAngle) * 0.01;
+          dy = Math.sin(fallbackAngle) * 0.01;
+          d = Math.hypot(dx * aspect, dy);
+        }
+        const overlap = (minDist - d) / minDist;
+        const push = overlap * overlap * 5.2 * speedScale + overlap * 1.65 * speedScale;
+        const nx = (dx * aspect) / d;
+        const ny = dy / d;
+        const fx = (nx * push) / aspect;
+        const fy = ny * push;
+
+        // GK yields slightly less so keepers hold the goal line cleanly
+        const weightA = a.role === 'gk' ? 0.3 : 1.0;
+        const weightB = b.role === 'gk' ? 0.3 : 1.0;
+        sepFx[i] += fx * weightA;
+        sepFy[i] += fy * weightA;
+        sepFx[j] -= fx * weightB;
+        sepFy[j] -= fy * weightB;
+
+        // Gentle positional relaxation scaled by dt prevents overlapping even under high press
+        const posNudge = (minDist - d) * 0.22 * Math.min(1, dt * 30);
+        relaxDx[i] += ((nx * posNudge) / aspect) * weightA;
+        relaxDy[i] += ny * posNudge * weightA;
+        relaxDx[j] -= ((nx * posNudge) / aspect) * weightB;
+        relaxDy[j] -= ny * posNudge * weightB;
+      }
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    const p = players[i];
+    p.smoothTx += (p.tx - p.smoothTx) * targetSmooth;
+    p.smoothTy += (p.ty - p.smoothTy) * targetSmooth;
+
+    const dx = p.smoothTx - p.x;
+    const dy = p.smoothTy - p.y;
+    p.vx += (dx * stiffness - p.vx * damping + sepFx[i]) * dt;
+    p.vy += (dy * stiffness - p.vy * damping + sepFy[i]) * dt;
+
+    const spd = Math.hypot(p.vx, p.vy);
+    if (spd > maxSpeed) {
+      const scale = maxSpeed / spd;
+      p.vx *= scale;
+      p.vy *= scale;
+    }
+
+    p.x = Math.max(0.04, Math.min(0.96, p.x + p.vx * dt + relaxDx[i]));
+    p.y = Math.max(0.06, Math.min(0.94, p.y + p.vy * dt + relaxDy[i]));
   }
 }
 
@@ -2026,7 +2227,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       if (st.phase === 'staging' && !st.paused) {
         st.stagingTimer -= dt;
         advancePassFlight(2.5);
-        steerPlayersSmoothly(st.players, dt, 1.55);
+        steerPlayersSmoothly(st.players, dt, 1.45, {
+          allowTightWall: st.pendingDecision?.category === 'FREE_KICK',
+        });
 
         if (st.stagingTimer <= 0 && st.pendingDecision) {
           const prompt = st.pendingDecision;
@@ -2169,7 +2372,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         }
 
         if (st.celebration) {
-          updateCelebrationTargets(st.players, st.celebration);
+          updateCelebrationTargets(st.players, st.celebration, st.simClock);
         }
         steerPlayersSmoothly(st.players, dt, 1.35);
 
@@ -2187,9 +2390,10 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
       // OUTCOME SUMMARY PHASE (smoothly settle celebration huddle)
       if (st.phase === 'outcome' && !st.paused) {
+        st.simClock += dt * 0.7;
         st.outcomeTimer -= dt * (st.speed >= 4 ? 1.6 : 1);
         if (st.celebration) {
-          updateCelebrationTargets(st.players, st.celebration);
+          updateCelebrationTargets(st.players, st.celebration, st.simClock);
         }
         steerPlayersSmoothly(st.players, dt, 1.0);
         if (st.outcomeTimer <= 0) {
@@ -2392,10 +2596,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             plan.teamTactic,
             plan.opponentTactic,
             st.simClock,
-            upcomingHint
+            upcomingHint,
+            st.ball.activePass?.targetIdx ?? null
           );
           if (st.celebration) {
-            updateCelebrationTargets(st.players, st.celebration);
+            updateCelebrationTargets(st.players, st.celebration, st.simClock);
           }
           steerPlayersSmoothly(st.players, dt, speedScale);
         }
