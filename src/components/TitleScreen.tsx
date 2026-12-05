@@ -1,9 +1,11 @@
-import React, { useEffect, useRef } from 'react';
-import { Upload, Play, PlusCircle, Trophy } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Crown, Upload, Play, PlusCircle, Trophy } from 'lucide-react';
 import stadiumBackdropUrl from '../assets/images/stadium_title_backdrop_1796382359305.jpg';
 import { CareerSave } from '../types/game';
 import { getClubById, getLeagueById } from '../data/worldData';
+import { loadHallOfFame } from '../utils/engine';
 import { StadiumHeroBackdrop } from './CareerMatchdayWidgets';
+import { HallOfFameModal } from './HallOfFameModal';
 
 interface TitleScreenProps {
   existingSave: CareerSave | null;
@@ -19,9 +21,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onImportSave,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showHallOfFame, setShowHallOfFame] = useState(false);
+  const [hallOfFameEntries] = useState(() => loadHallOfFame());
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
+      if (showHallOfFame) {
+        if (e.key === 'Escape') setShowHallOfFame(false);
+        return;
+      }
       if (e.key === 'Enter') {
         if (existingSave) onContinue();
         else onStartNew();
@@ -29,7 +37,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [existingSave, onContinue, onStartNew]);
+  }, [existingSave, onContinue, onStartNew, showHallOfFame]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -149,6 +157,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
 
             <button
+              onClick={() => setShowHallOfFame(true)}
+              className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#1A160B] hover:bg-[#26200F] active:scale-[0.99] border border-amber-400/50 text-amber-300 font-semibold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Crown className="w-4 h-4" />
+              หอเกียรติยศ ({hallOfFameEntries.length})
+            </button>
+
+            <button
               onClick={() => fileInputRef.current?.click()}
               className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] active:scale-[0.99] border border-slate-700 text-slate-200 font-medium text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -175,6 +191,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </div>
       </main>
+
+      {showHallOfFame && (
+        <HallOfFameModal
+          entries={hallOfFameEntries}
+          onClose={() => setShowHallOfFame(false)}
+        />
+      )}
     </div>
   );
 };

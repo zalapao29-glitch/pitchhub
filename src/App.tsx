@@ -9,6 +9,7 @@ import { PlayerCreator } from './components/PlayerCreator';
 import { TitleScreen } from './components/TitleScreen';
 import { CareerSave, GameScreen } from './types/game';
 import {
+  clearActiveCareerSave,
   createNewCareer,
   loadFromLocalStorage,
   migrateSave,
@@ -44,6 +45,12 @@ export default function App() {
     setCareerSave(migrated);
     saveToLocalStorage(migrated);
     setScreen('PLAYING');
+  }, []);
+
+  const handleFinishRetirement = useCallback((target: 'new' | 'title') => {
+    clearActiveCareerSave();
+    setCareerSave(null);
+    setScreen(target === 'new' ? 'CREATOR' : 'TITLE_MENU');
   }, []);
 
   if (screen === 'TITLE_MENU') {
@@ -84,6 +91,7 @@ export default function App() {
       onUpdateSave={handleUpdateSave}
       onStartNewCareer={() => setScreen('CREATOR')}
       onBackToTitle={() => setScreen('TITLE_MENU')}
+      onFinishRetirement={handleFinishRetirement}
     />
   );
 }

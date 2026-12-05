@@ -6,9 +6,11 @@ import {
   Briefcase,
   CalendarDays,
   CheckCircle2,
+  Crown,
   Download,
   Dumbbell,
   Flag,
+  Flame,
   Globe,
   Handshake,
   HeartPulse,
@@ -22,6 +24,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
+  Swords,
   Trophy,
   Upload,
   User,
@@ -56,10 +59,12 @@ import {
   MatchEvent,
   NegotiationProposal,
   OffPitchOutcome,
+  PersonalAgentTier,
   PlayerProfile,
   PlayerStats,
   PlayerTraitDef,
   PlayerTraitId,
+  SeasonAwardsCeremony,
   ShopPurchaseResult,
   SquadRole,
   TacticalStyle,
@@ -72,37 +77,52 @@ import {
 import { sfx } from '../utils/audio';
 import {
   CAREER_MILESTONES,
+  PERSONAL_AGENTS,
   PLAYER_TRAITS,
   TACTICS_META,
   acceptNationalTeamCallup,
   acceptTransferOffer,
   applyTrainingToSave,
+  announceRetirement,
+  calculatePlayerMarketValue,
   calculateSmartAutoTraining,
   calculateStartingChance,
+  cancelRetirementAnnouncement,
+  claimSeasonAwardsCeremony,
   commitEuropeanMatch,
   commitInteractiveMatch,
   commitNationalTeamMatch,
+  computeNetWeeklyWage,
   convertRumorToOffer,
+  createCurrentClubRenewalOffer,
   createDirectClubOffer,
   declineNationalTeamCallup,
   detectMatchSpotlight,
+  dismissPersonalAgent,
   dismissTransferRumor,
   ensureSquadBonds,
+  estimateNegotiationAcceptanceChance,
   evaluateClubTransferEligibility,
   evaluateWorkPermit,
+  finalizeCareerRetirement,
   findDirectPositionRival,
+  formatMarketValueEur,
   generateClubSquad,
   generateTransferOffers,
+  getAgeCurveProfile,
   getClubReputationLabel,
   getEffectivePlayerStats,
   getNationalTeamColors,
   getNationalTeamEligibilitySummary,
   getOpponentClubTactics,
+  getPersonalAgentDef,
   getPersonalStaffSummary,
   getScheduledMatchForClub,
   getTeamChemistrySummary,
   getTrainingProjection,
   getWeeklyAssetReputationBonus,
+  hasActiveFitnessCoach,
+  hirePersonalAgent,
   interactWithTeammate,
   migrateSave,
   negotiateOffer,
@@ -119,6 +139,7 @@ import {
   solveStartingXI,
 } from '../utils/engine';
 import { ActionFeedbackOverlay } from './ActionFeedbackOverlay';
+import { AwardsCeremonyModal } from './AwardsCeremonyModal';
 import {
   LastMatchCompactBar,
   MatchReportModal,
@@ -143,6 +164,7 @@ import {
   TrainingPitchArt,
 } from './PlayerCard';
 import { PostMatchInterviewModal } from './PostMatchInterviewModal';
+import { RetirementLegacyModal } from './RetirementLegacyModal';
 import { EuropeanNightBanner, PreMatchAtmosphereBanner } from './SceneArtBanners';
 import { SquadFormationPitch } from './TacticalMiniPitch';
 import { PlayerTraitsPanel, TraitUnlockModal } from './TraitsPanel';
@@ -152,6 +174,7 @@ interface CareerHubProps {
   onUpdateSave: (next: CareerSave) => void;
   onStartNewCareer: () => void;
   onBackToTitle: () => void;
+  onFinishRetirement?: (target: 'new' | 'title') => void;
 }
 
 type HubTab = 'matchday' | 'squad' | 'profile' | 'contract' | 'world';
@@ -197,6 +220,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   onUpdateSave,
   onStartNewCareer,
   onBackToTitle,
+  onFinishRetirement,
 }) => {
   const [activeTab, setActiveTab] = useState<HubTab>('matchday');
   const [profileSubTab, setProfileSubTab] = useState<'overview' | 'honors'>('overview');
@@ -220,11 +244,14 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const [showInterviewModal, setShowInterviewModal] = useState(false);
   const [showInjuryModal, setShowInjuryModal] = useState(false);
   const [showIntlModal, setShowIntlModal] = useState(false);
+  const [showAwardsModal, setShowAwardsModal] = useState(false);
+  const [reviewAwardsCeremony, setReviewAwardsCeremony] = useState<SeasonAwardsCeremony | null>(null);
   const [newlyUnlockedTraitsPopup, setNewlyUnlockedTraitsPopup] = useState<PlayerTraitDef[]>([]);
   const [feedbackQueue, setFeedbackQueue] = useState<ActionFeedbackItem[]>([]);
   const [trainFlashKey, setTrainFlashKey] = useState(0);
   const simTimerRef = useRef<number | null>(null);
   const feedbackTimersRef = useRef<number[]>([]);
+  const shownCeremonyIdRef = useRef<string | null>(null);
 
   // Transfer request modal state
   const [showRequestModal, setShowRequestModal] = useState(false);
@@ -239,7 +266,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     goalBonus: 800,
     contractYears: 3,
     role: 'Rotation',
+    releaseClause: 1500000,
   });
+  const [agentNotice, setAgentNotice] = useState<{ text: string; tone: 'emerald' | 'rose' } | null>(
+    null
+  );
 
   // Global League Explorer state
   const [worldContinent, setWorldContinent] = useState<Continent>(
@@ -335,6 +366,44 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     const sum = player.seasonRatings.reduce((a, b) => a + b, 0);
     return (sum / player.seasonRatings.length).toFixed(2);
   }, [player.seasonRatings]);
+
+  const currentMarketValue = useMemo(() => calculatePlayerMarketValue(save), [save]);
+
+  useEffect(() => {
+    const ceremony = save.pendingAwardsCeremony;
+    if (
+      ceremony &&
+      !ceremony.claimed &&
+      shownCeremonyIdRef.current !== ceremony.id &&
+      !activeLiveMatch &&
+      !isSimulating &&
+      !showInterviewModal &&
+      !showInjuryModal &&
+      !showIntlModal
+    ) {
+      shownCeremonyIdRef.current = ceremony.id;
+      setShowAwardsModal(true);
+    } else if (
+      save.pendingRetirement &&
+      (!ceremony || ceremony.claimed) &&
+      !save.retirementSummary &&
+      !activeLiveMatch &&
+      !isSimulating &&
+      !showInterviewModal &&
+      !showInjuryModal &&
+      !showIntlModal
+    ) {
+      onUpdateSave(finalizeCareerRetirement(save));
+    }
+  }, [
+    save,
+    onUpdateSave,
+    activeLiveMatch,
+    isSimulating,
+    showInterviewModal,
+    showInjuryModal,
+    showIntlModal,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -543,6 +612,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       chips.push({ label: `+${match.ovrAfter - match.ovrBefore} OVR!`, tone: 'gold' });
     }
 
+    if (match.spotlightDoubleBonus) {
+      chips.push({ label: 'ชื่อเสียง & ขวัญ x2 (8.0+)', tone: 'gold' });
+    }
+
     const fatigueDiff = nextSave.player.fatigue - prevSave.player.fatigue;
     if (fatigueDiff !== 0) {
       chips.push({
@@ -552,7 +625,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     }
 
     const feedbackTitle =
-      match.playerGoals > 0
+      match.spotlightDoubleBonus && match.spotlightTitle
+        ? `ฟอร์มเทพ 8.0+ เกมใหญ่! · รับโบนัส x2`
+        : match.playerGoals > 0
         ? `ยิงประตู! (${match.playerGoals}G)${match.motm ? ' · Man of the Match!' : ''}`
         : match.spotlightMetExpectation && match.spotlightTitle
         ? `ชนะภารกิจเกมใหญ่! · ${match.spotlightTitle}`
@@ -703,11 +778,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
     const nextSave = prepared.nextSave;
     const hasInterview = Boolean(nextSave.pendingInterview && !nextSave.pendingInterview.outcome);
+    const hasPendingAwards = Boolean(nextSave.pendingAwardsCeremony && !nextSave.pendingAwardsCeremony.claimed);
     onUpdateSave(nextSave);
     emitMatchFeedback(save, nextSave);
     maybeCelebrateObjective(save, nextSave);
     maybeCelebrateMilestonesAndMarket(save, nextSave, { showTraitPopup: true });
-    maybeCelebrateIntlCallup(save, nextSave, hasInterview);
+    maybeCelebrateIntlCallup(save, nextSave, hasInterview || hasPendingAwards);
 
     if (nextSave.lastMatch) {
       setIsSimulating(true);
@@ -725,6 +801,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             }
             if (hasInterview) {
               setShowInterviewModal(true);
+            } else if (hasPendingAwards && nextSave.pendingAwardsCeremony) {
+              shownCeremonyIdRef.current = nextSave.pendingAwardsCeremony.id;
+              setShowAwardsModal(true);
             }
           }
           return next;
@@ -732,6 +811,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       }, 340);
     } else if (hasInterview) {
       setShowInterviewModal(true);
+    } else if (hasPendingAwards && nextSave.pendingAwardsCeremony) {
+      shownCeremonyIdRef.current = nextSave.pendingAwardsCeremony.id;
+      setShowAwardsModal(true);
     }
   };
 
@@ -806,6 +888,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
     const nextSave = commitInteractiveMatch(save, summary);
     const hasInterview = Boolean(nextSave.pendingInterview && !nextSave.pendingInterview.outcome);
+    const hasPendingAwards = Boolean(nextSave.pendingAwardsCeremony && !nextSave.pendingAwardsCeremony.claimed);
     setActiveLiveMatch(null);
     setIsSimulating(false);
     onUpdateSave(nextSave);
@@ -820,9 +903,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     emitMatchFeedback(save, nextSave);
     maybeCelebrateObjective(save, nextSave);
     maybeCelebrateMilestonesAndMarket(save, nextSave, { showTraitPopup: true });
-    maybeCelebrateIntlCallup(save, nextSave, hasInterview);
+    maybeCelebrateIntlCallup(save, nextSave, hasInterview || hasPendingAwards);
     if (hasInterview) {
       setShowInterviewModal(true);
+    } else if (hasPendingAwards && nextSave.pendingAwardsCeremony) {
+      shownCeremonyIdRef.current = nextSave.pendingAwardsCeremony.id;
+      setShowAwardsModal(true);
     }
   };
 
@@ -834,6 +920,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     }
     if (save.pendingInterview && !save.pendingInterview.outcome) {
       setShowInterviewModal(true);
+    } else if (save.pendingAwardsCeremony && !save.pendingAwardsCeremony.claimed) {
+      shownCeremonyIdRef.current = save.pendingAwardsCeremony.id;
+      setShowAwardsModal(true);
     }
   };
 
@@ -954,6 +1043,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const handleCloseInterview = () => {
     sfx.playTap();
     setShowInterviewModal(false);
+    const shouldPromptAwards = Boolean(
+      save.pendingAwardsCeremony && !save.pendingAwardsCeremony.claimed
+    );
     const shouldPromptInjury = Boolean(
       save.pendingInjuryEvent && !save.pendingInjuryEvent.outcome
     );
@@ -964,11 +1056,89 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         pendingInterview: null,
       });
     }
-    if (shouldPromptInjury) {
+    if (shouldPromptAwards && save.pendingAwardsCeremony) {
+      shownCeremonyIdRef.current = save.pendingAwardsCeremony.id;
+      setShowAwardsModal(true);
+    } else if (shouldPromptInjury) {
       setShowInjuryModal(true);
     } else if (shouldPromptIntl) {
       setShowIntlModal(true);
     }
+  };
+
+  const handleClaimAwardsCeremony = () => {
+    if (!save.pendingAwardsCeremony) {
+      setShowAwardsModal(false);
+      return;
+    }
+    const ceremony = save.pendingAwardsCeremony;
+    const nextSave = claimSeasonAwardsCeremony(save);
+    if (ceremony.userWonAwardIds.length > 0 || ceremony.userMadeBallonDorTop10) {
+      sfx.playObjectiveComplete();
+    } else {
+      sfx.playSign();
+    }
+    setShowAwardsModal(false);
+    onUpdateSave(nextSave);
+
+    const chips: ActionFeedbackChip[] = [];
+    if (ceremony.userWonAwardIds.length > 0) {
+      chips.push({
+        label: `คว้า ${ceremony.userWonAwardIds.length} รางวัลประจำปี`,
+        tone: 'gold',
+      });
+    } else {
+      chips.push({
+        label: `Ballon d’Or อันดับ #${ceremony.userBallonDorRank}`,
+        tone: ceremony.userMadeBallonDorTop10 ? 'gold' : 'sky',
+      });
+    }
+    if (ceremony.reputationGained > 0) {
+      chips.push({
+        label: `+${ceremony.reputationGained} ชื่อเสียง`,
+        tone: 'amber',
+      });
+    }
+    if (ceremony.marketValueBoostPctGained > 0) {
+      chips.push({
+        label: `มูลค่าตลาด +${ceremony.marketValueBoostPctGained}% (${formatMarketValueEur(ceremony.marketValueAfter)})`,
+        tone: 'emerald',
+      });
+    }
+
+    pushFeedback({
+      kind: 'award',
+      title: `สรุปรางวัลฤดูกาลที่ ${ceremony.season}`,
+      chips,
+    });
+    maybeCelebrateMilestonesAndMarket(save, nextSave);
+
+    if (nextSave.pendingInjuryEvent && !nextSave.pendingInjuryEvent.outcome) {
+      setShowInjuryModal(true);
+    } else if (nextSave.activeIntlCallup?.status === 'pending') {
+      setShowIntlModal(true);
+    }
+  };
+
+  const handleAnnounceRetirement = () => {
+    if (player.age < 34) return;
+    sfx.playSign();
+    onUpdateSave(announceRetirement(save));
+    pushFeedback({
+      kind: 'milestone',
+      title: `ประกาศอำลาสนามหลังจบฤดูกาลที่ ${save.season}`,
+      chips: [{ label: 'ฤดูกาลอำลาสนาม', tone: 'gold' }],
+    });
+  };
+
+  const handleCancelRetirement = () => {
+    sfx.playTap();
+    onUpdateSave(cancelRetirementAnnouncement(save));
+    pushFeedback({
+      kind: 'milestone',
+      title: 'ยกเลิกการประกาศแขวนสตั๊ดชั่วคราว',
+      chips: [{ label: 'ค้าแข้งต่อ', tone: 'emerald' }],
+    });
   };
 
   const handleSelectInjuryOption = (optionId: InjuryTreatmentId) => {
@@ -1089,6 +1259,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       goalBonus: offer.goalBonus,
       contractYears: offer.contractYears,
       role: offer.role,
+      releaseClause: offer.releaseClause,
     });
   };
 
@@ -1096,7 +1267,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     if (!negotiatingOfferId) return;
     const target = save.pendingOffers.find((o) => o.id === negotiatingOfferId);
     if (!target) return;
-    const updatedOffer = negotiateOffer(target, proposal, player.ovr);
+    const updatedOffer = negotiateOffer(target, proposal, player.ovr, save.personalAgent?.tier);
     if (updatedOffer.negotiationStatus === 'accepted') {
       sfx.playSign();
     } else {
@@ -1108,10 +1279,61 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       goalBonus: updatedOffer.goalBonus,
       contractYears: updatedOffer.contractYears,
       role: updatedOffer.role,
+      releaseClause: updatedOffer.releaseClause,
     });
     onUpdateSave({
       ...save,
       pendingOffers: save.pendingOffers.map((o) => (o.id === updatedOffer.id ? updatedOffer : o)),
+    });
+  };
+
+  const handleHireAgent = (tier: PersonalAgentTier) => {
+    const res = hirePersonalAgent(save, tier);
+    if (!res.ok) {
+      sfx.playTap();
+      setAgentNotice({ text: res.error || 'ไม่สามารถจ้างเอเย่นต์ได้', tone: 'rose' });
+      return;
+    }
+    sfx.playSign();
+    const def = getPersonalAgentDef(tier);
+    setAgentNotice({
+      text: `เซ็นสัญญาจ้าง ${def?.nameTh} เรียบร้อยแล้ว (ส่วนแบ่งค่าเหนื่อย ${def?.commissionPct}%)`,
+      tone: 'emerald',
+    });
+    onUpdateSave(res.nextSave);
+    pushFeedback({
+      kind: 'transfer',
+      title: `จ้าง ${def?.nameTh} สำเร็จ`,
+      chips: [
+        { label: `ค่านายหน้า ${def?.commissionPct}%`, tone: 'amber' },
+        { label: `เจรจา +${def?.negotiationCeilingBoostPct}%`, tone: 'emerald' },
+      ],
+    });
+  };
+
+  const handleDismissAgent = () => {
+    if (!save.personalAgent) return;
+    sfx.playTap();
+    const prevName = save.personalAgent.nameTh;
+    onUpdateSave(dismissPersonalAgent(save));
+    setAgentNotice({
+      text: `ยกเลิกสัญญากับ ${prevName} แล้ว (ไม่มีการหักส่วนแบ่งค่าเหนื่อย)`,
+      tone: 'emerald',
+    });
+  };
+
+  const handleRequestClubRenewal = () => {
+    sfx.playTap();
+    const res = createCurrentClubRenewalOffer(save);
+    onUpdateSave(res.nextSave);
+    setNegotiatingOfferId(res.offer.id);
+    setProposal({
+      wageWeekly: res.offer.wageWeekly,
+      appearanceBonus: res.offer.appearanceBonus,
+      goalBonus: res.offer.goalBonus,
+      contractYears: res.offer.contractYears,
+      role: res.offer.role,
+      releaseClause: res.offer.releaseClause,
     });
   };
 
@@ -1127,7 +1349,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     onUpdateSave(nextSave);
     pushFeedback({
       kind: 'transfer',
-      title: `ย้ายร่วมทีม ${newClub.name} สำเร็จ!`,
+      title: offer.isRenewal
+        ? `ต่อสัญญากับ ${newClub.name} สำเร็จ!`
+        : `ย้ายร่วมทีม ${newClub.name} สำเร็จ!`,
       chips: [
         { label: newLeague.name, tone: 'emerald' },
         { label: `€${offer.wageWeekly.toLocaleString()}/สัปดาห์`, tone: 'gold' },
@@ -1252,8 +1476,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     const seen = new Set<string>();
     return save.pendingOffers.filter((offer) => {
       const cid = resolveClubId(offer.clubId);
-      if (seen.has(cid) || cid === currentClub.id) return false;
-      seen.add(cid);
+      const isRenewal = Boolean(offer.isRenewal && cid === currentClub.id);
+      const key = isRenewal ? `renewal_${cid}` : cid;
+      if (seen.has(key) || (!isRenewal && cid === currentClub.id)) return false;
+      seen.add(key);
       return true;
     });
   }, [save.pendingOffers, currentClub.id]);
@@ -1277,7 +1503,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         player.ovr,
         contract.leagueId,
         displayedLeague,
-        club.foreignSlotsUsed
+        club.foreignSlotsUsed,
+        save.personalAgent?.tier
       );
       const eligibility = evaluateClubTransferEligibility(save, club, displayedLeague);
       const estimatedRole: SquadRole =
@@ -1506,6 +1733,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                   },
                 }
               : player;
+          const isBigMatchBanner =
+            !isIntlStage && !isEuroStage && Boolean(nextMatchSpotlight);
 
           return (
             <>
@@ -1514,6 +1743,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 homeColor={isEuroStage ? '#1D4ED8' : homeClub.primaryColor}
                 awayColor={isEuroStage ? '#F59E0B' : awayClub.primaryColor}
                 isSpotlight={Boolean(nextMatchSpotlight) || isIntlStage || isEuroStage}
+                theme={isBigMatchBanner ? 'derby' : 'default'}
               />
               <div
                 className="absolute inset-0 bg-gradient-to-b from-[#060B12]/58 via-[#071019]/18 to-[#050A10]/76 pointer-events-none"
@@ -1539,6 +1769,35 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
                   {/* ZONE 2 (Center): Broadcast Match Stage + Compact 2-Tile Bottom Dock */}
                   <div className="flex flex-col justify-between gap-3 min-w-0">
+                    {/* Pending End-of-Season Awards Ceremony Banner */}
+                    {save.pendingAwardsCeremony && !save.pendingAwardsCeremony.claimed && (
+                      <section className="rounded-xl border border-amber-300/80 bg-gradient-to-r from-[#241A06]/95 via-[#171B24]/92 to-[#0F1722]/92 backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-[0_12px_30px_rgba(251,191,36,0.24)]">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Trophy className="w-4 h-4 text-amber-300 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-amber-300 truncate">
+                              พิธีประกาศรางวัลจบฤดูกาลที่ {save.pendingAwardsCeremony.season} &amp; Ballon d’Or!
+                            </div>
+                            <div className="text-[11px] text-slate-200 truncate">
+                              {save.pendingAwardsCeremony.userWonAwardIds.length > 0
+                                ? `คุณได้รับ ${save.pendingAwardsCeremony.userWonAwardIds.length} รางวัล · กดเพื่อรับถ้วยและโบนัสมูลค่าตลาด`
+                                : `ตรวจผลรางวัลดาวซัลโว MVP ลีก และ 10 อันดับ Ballon d’Or`}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sfx.playTap();
+                            setShowAwardsModal(true);
+                          }}
+                          className="min-h-[34px] px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          เปิดงานประกาศรางวัล
+                        </button>
+                      </section>
+                    )}
+
                     {/* Pending National Team Call-up Banner */}
                     {intlCamp && intlCamp.status === 'pending' && (
                       <section className="rounded-xl border border-amber-400/75 bg-gradient-to-r from-[#1A2618]/92 via-[#181B12]/92 to-[#141C24]/92 backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-[0_12px_28px_rgba(245,158,11,0.22)]">
@@ -1591,16 +1850,22 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
                     {/* Broadcast Match Banner Card */}
                     <section
-                      className={`relative overflow-hidden rounded-2xl border backdrop-blur-md shadow-[0_22px_54px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.12)] p-4 xl:p-5 flex-1 flex flex-col justify-between gap-3.5 ${
+                      className={`relative overflow-hidden rounded-2xl border backdrop-blur-md p-4 xl:p-5 flex-1 flex flex-col justify-between gap-3.5 ${
                         isIntlStage
-                          ? 'bg-[#09131E]/74 border-amber-400/65'
+                          ? 'bg-[#09131E]/74 border-amber-400/65 shadow-[0_22px_54px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.12)]'
                           : isEuroStage
                           ? 'bg-[#07112B]/84 border-sky-400/65 shadow-[0_24px_60px_rgba(30,64,175,0.35),inset_0_1px_0_rgba(251,191,36,0.2)]'
-                          : 'bg-[#09131E]/74 border-slate-500/45'
+                          : isBigMatchBanner
+                          ? 'bg-gradient-to-b from-[#2A0812]/88 via-[#190910]/86 to-[#0E070B]/92 border-amber-400/80 shadow-[0_24px_64px_rgba(220,38,38,0.4),inset_0_1px_0_rgba(251,191,36,0.32)]'
+                          : 'bg-[#09131E]/74 border-slate-500/45 shadow-[0_22px_54px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.12)]'
                       }`}
                     >
                       {/* Atmospheric Pre-Match Stadium Backdrop Layer */}
-                      <div className="pointer-events-none absolute inset-x-0 top-0 h-44 opacity-35 overflow-hidden">
+                      <div
+                        className={`pointer-events-none absolute inset-x-0 top-0 h-44 overflow-hidden ${
+                          isBigMatchBanner ? 'opacity-50' : 'opacity-35'
+                        }`}
+                      >
                         {isEuroStage && pendingEuro ? (
                           <EuropeanNightBanner
                             variant={pendingEuro.competitionId}
@@ -1611,10 +1876,17 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             homeColor={homeClub.primaryColor}
                             awayColor={awayClub.primaryColor}
                             isSpotlight={Boolean(nextMatchSpotlight) || isIntlStage}
+                            theme={isBigMatchBanner ? 'derby' : 'default'}
                             className="h-44 rounded-none border-0"
                           />
                         )}
-                        <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#09131E]/60 to-[#09131E]" />
+                        <div
+                          className={`absolute inset-0 bg-gradient-to-b from-transparent ${
+                            isBigMatchBanner
+                              ? 'via-[#1D080E]/55 to-[#12070B]'
+                              : 'via-[#09131E]/60 to-[#09131E]'
+                          }`}
+                        />
                       </div>
 
                       {/* Broadcast League & Venue Strip */}
@@ -1727,23 +1999,23 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                           </button>
                         </div>
                       ) : nextMatchSpotlight && (
-                        <div
-                          className={`relative z-10 overflow-hidden rounded-xl px-3 py-1.5 backdrop-blur-md border flex flex-wrap items-center justify-between gap-2 text-xs ${
-                            nextMatchSpotlight.accentTone === 'rose'
-                              ? 'bg-rose-950/60 border-rose-400/55 text-rose-100'
-                              : 'bg-amber-950/55 border-amber-400/60 text-amber-100'
-                          }`}
-                        >
+                        <div className="relative z-10 overflow-hidden rounded-xl px-3 py-2 backdrop-blur-md border bg-gradient-to-r from-[#530A18]/92 via-[#7F1D1D]/80 to-[#451A03]/88 border-amber-400/75 text-amber-50 flex flex-wrap items-center justify-between gap-2 text-xs shadow-[0_8px_24px_rgba(220,38,38,0.3)]">
                           <div
-                            className="pointer-events-none absolute inset-y-0 w-24 bg-gradient-to-r from-transparent via-amber-200/18 to-transparent animate-card-sheen"
+                            className="pointer-events-none absolute inset-y-0 w-24 bg-gradient-to-r from-transparent via-amber-200/24 to-transparent animate-card-sheen"
                             aria-hidden="true"
                           />
-                          <div className="relative z-10 flex items-center gap-2 min-w-0">
-                            <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                            <span className="font-extrabold shrink-0">{nextMatchSpotlight.title}</span>
-                            <span className="text-white/40 hidden sm:inline" aria-hidden="true">·</span>
-                            <span className="text-[11px] opacity-90 truncate hidden sm:inline">
-                              {nextMatchSpotlight.expectationText}
+                          <div className="relative z-10 flex items-center gap-2 min-w-0 flex-wrap">
+                            <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 bg-gradient-to-r from-red-600 to-amber-500 text-white font-black text-[10px] tracking-widest uppercase shadow-sm shrink-0">
+                              <Flame className="w-3 h-3 fill-current shrink-0" />
+                              {nextMatchSpotlight.badgeLabel ??
+                                (nextMatchSpotlight.kind === 'derby' ? 'DERBY MATCH' : 'BIG MATCH')}
+                            </span>
+                            <span className="font-extrabold text-amber-200 truncate">
+                              {nextMatchSpotlight.title}
+                            </span>
+                            <span className="text-amber-300/45 hidden sm:inline" aria-hidden="true">·</span>
+                            <span className="text-[11px] text-amber-100/90 truncate hidden sm:inline">
+                              เรตติ้ง 8.0+ รับชื่อเสียง &amp; ขวัญ x2
                             </span>
                           </div>
                           <span className="relative z-10 font-mono-num text-[11px] font-bold text-amber-300 shrink-0">
@@ -1778,7 +2050,13 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
                         {/* Dramatic VS & Tactical Matchup */}
                         <div className="flex flex-col items-center justify-center shrink-0 px-1 sm:px-2">
-                          <div className="font-display text-2xl sm:text-4xl font-black italic tracking-widest text-amber-400 drop-shadow-[0_4px_14px_rgba(245,158,11,0.45)] leading-none">
+                          <div
+                            className={`font-display text-2xl sm:text-4xl font-black italic tracking-widest leading-none ${
+                              isBigMatchBanner
+                                ? 'text-amber-300 drop-shadow-[0_4px_18px_rgba(239,68,68,0.7)]'
+                                : 'text-amber-400 drop-shadow-[0_4px_14px_rgba(245,158,11,0.45)]'
+                            }`}
+                          >
                             VS
                           </div>
                           <div className="mt-1.5 font-mono-num text-[10px] sm:text-[11px] font-bold text-slate-300 whitespace-nowrap">
@@ -1875,6 +2153,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               ? 'text-slate-950 bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 shadow-[0_12px_32px_rgba(245,158,11,0.42),inset_0_1px_0_rgba(255,255,255,0.52)]'
                               : isEuroStage
                               ? 'text-slate-950 bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 shadow-[0_12px_36px_rgba(251,191,36,0.45),inset_0_1px_0_rgba(255,255,255,0.55)]'
+                              : isBigMatchBanner
+                              ? 'text-white bg-gradient-to-r from-red-600 via-rose-600 to-amber-500 hover:from-red-500 hover:via-rose-500 hover:to-amber-400 border border-amber-300/65 shadow-[0_12px_34px_rgba(220,38,38,0.48),inset_0_1px_0_rgba(255,255,255,0.28)]'
                               : 'text-slate-950 bg-gradient-to-b from-emerald-400 to-emerald-500 hover:from-emerald-300 hover:to-emerald-400 shadow-[0_12px_32px_rgba(16,185,129,0.42),inset_0_1px_0_rgba(255,255,255,0.52)]'
                           }`}
                         >
@@ -2683,7 +2963,100 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                     {player.reputation ?? 40}/100
                   </span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">มูลค่าตลาด (Market Value)</span>
+                  <span className="font-mono-num font-semibold text-emerald-400">
+                    {formatMarketValueEur(currentMarketValue)}
+                    {(player.marketValueBoostPct ?? 0) > 0 && (
+                      <span className="text-[11px] text-amber-300 ml-1">
+                        (+{player.marketValueBoostPct}%)
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">OVR สูงสุดในอาชีพ</span>
+                  <span className="font-mono-num font-semibold text-amber-300">
+                    {Math.max(player.peakOvr ?? player.ovr, player.ovr)}
+                  </span>
+                </div>
               </div>
+
+              {(() => {
+                const ageCurve = getAgeCurveProfile(player.age);
+                const fitnessProtected = hasActiveFitnessCoach(player);
+                return (
+                  <div className="bg-[#131C24] border border-slate-800 rounded-xl p-5 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-200 flex items-center gap-1.5">
+                        <Activity className="w-4 h-4 text-emerald-400 shrink-0" />
+                        วงจรพัฒนาการตามวัย
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          ageCurve.phase === 'prospect'
+                            ? 'text-sky-300'
+                            : ageCurve.phase === 'prime'
+                            ? 'text-emerald-300'
+                            : 'text-amber-300'
+                        }`}
+                      >
+                        {ageCurve.ageRangeLabel}
+                      </span>
+                    </div>
+                    <div className="text-sm font-semibold text-white">{ageCurve.titleTh}</div>
+                    <p className="text-slate-400 leading-relaxed">{ageCurve.growthHintTh}</p>
+                    {player.age >= 30 && (
+                      <div
+                        className={`rounded-lg px-3 py-2 border ${
+                          fitnessProtected
+                            ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
+                            : 'bg-amber-950/35 border-amber-500/35 text-amber-200'
+                        }`}
+                      >
+                        {fitnessProtected
+                          ? 'โค้ชฟิตเนสส่วนตัวทำงานอยู่ · ช่วยชะลอค่าพลัง Pace และ Physical ตกช่วงจบฤดูกาล'
+                          : 'คำแนะนำวัย 30+: จ้างโค้ชฟิตเนสส่วนตัวในร้านค้าเพื่อช่วยชะลอสภาพร่างกายตก'}
+                      </div>
+                    )}
+                    {player.age >= 34 && (
+                      <div className="pt-2 border-t border-slate-800 space-y-2.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-amber-300 flex items-center gap-1.5">
+                            <Crown className="w-4 h-4 shrink-0" />
+                            แผนอำลาสนามอาชีพ
+                          </span>
+                          <span className="text-slate-400 font-mono-num">
+                            สูงสุด 38 ปี
+                          </span>
+                        </div>
+                        {save.retireAtSeasonEnd ? (
+                          <div className="space-y-2">
+                            <div className="rounded-lg bg-amber-950/40 border border-amber-400/40 px-3 py-2 text-amber-200">
+                              ยืนยันแล้ว: จะแขวนสตั๊ดและบันทึกเข้าหอเกียรติยศหลังจบฤดูกาลที่ {save.season}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleCancelRetirement}
+                              className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-slate-200 font-semibold text-xs cursor-pointer"
+                            >
+                              ยกเลิกการประกาศแขวนสตั๊ด
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleAnnounceRetirement}
+                            className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer"
+                          >
+                            ประกาศแขวนสตั๊ดหลังจบฤดูกาล
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Attributes, Career History & Milestones Book */}
@@ -2725,7 +3098,13 @@ export const CareerHub: React.FC<CareerHubProps> = ({
               </div>
 
               {profileSubTab === 'honors' ? (
-                <CareerMilestonesBook save={save} />
+                <CareerMilestonesBook
+                  save={save}
+                  onInspectSeasonAwards={(ceremony) => {
+                    sfx.playTap();
+                    setReviewAwardsCeremony(ceremony);
+                  }}
+                />
               ) : (
                 <div className="space-y-6">
                   {(() => {
@@ -2846,6 +3225,203 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             <div className="font-mono-num text-2xl font-bold text-amber-400 mt-1">{player.careerTrophies}</div>
                           </div>
                         </section>
+
+                        {/* Career Rival Head-to-Head Comparison */}
+                        {save.careerRival && (() => {
+                          const rival = save.careerRival;
+                          const rivalClub = getClubById(rival.clubId);
+                          const rivalLeague = getLeagueById(rival.leagueId);
+                          const rivalNat = getCountryByCode(rival.nationalityCode);
+                          const playerIndivAwards = player.individualAwards?.length ?? 0;
+                          const playerHonorsTotal = player.careerTrophies + playerIndivAwards;
+                          const rivalHonorsTotal = rival.careerTrophies + rival.individualAwardsCount;
+
+                          const metrics = [
+                            {
+                              key: 'ovr',
+                              label: 'ค่าพลัง (OVR)',
+                              youVal: effectiveProfile.effectiveOvr,
+                              rivalVal: rival.ovr,
+                              youSub: `POT ${player.potential}`,
+                              rivalSub: `POT ${rival.potential}`,
+                            },
+                            {
+                              key: 'goals',
+                              label: 'ประตู (อาชีพ)',
+                              youVal: player.careerGoals,
+                              rivalVal: rival.careerGoals,
+                              youSub: `ซีซันนี้ ${player.seasonGoals}`,
+                              rivalSub: `ซีซันนี้ ${rival.seasonGoals}`,
+                            },
+                            {
+                              key: 'assists',
+                              label: 'แอสซิสต์ (อาชีพ)',
+                              youVal: player.careerAssists,
+                              rivalVal: rival.careerAssists,
+                              youSub: `ซีซันนี้ ${player.seasonAssists}`,
+                              rivalSub: `ซีซันนี้ ${rival.seasonAssists}`,
+                            },
+                            {
+                              key: 'honors',
+                              label: 'ถ้วย & รางวัล',
+                              youVal: playerHonorsTotal,
+                              rivalVal: rivalHonorsTotal,
+                              youSub: `${player.careerTrophies} แชมป์ · ${playerIndivAwards} รางวัล`,
+                              rivalSub: `${rival.careerTrophies} แชมป์ · ${rival.individualAwardsCount} รางวัล`,
+                            },
+                          ];
+
+                          const youScoreLeads = metrics.filter((m) => m.youVal > m.rivalVal).length;
+                          const rivalScoreLeads = metrics.filter((m) => m.rivalVal > m.youVal).length;
+
+                          return (
+                            <section className="relative overflow-hidden bg-gradient-to-br from-[#1C0B13] via-[#131C24] to-[#1A130B] border border-amber-500/40 rounded-xl p-5 space-y-4 shadow-[0_14px_34px_rgba(0,0,0,0.35)]">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                                <div className="flex items-center gap-2">
+                                  <Swords className="w-4 h-4 text-rose-400 shrink-0" />
+                                  <h3 className="text-sm sm:text-base font-bold text-white">
+                                    คู่ปรับรุ่นราวคราวเดียวกัน (Career Rival · Head-to-Head)
+                                  </h3>
+                                </div>
+                                <span
+                                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold font-mono-num border ${
+                                    youScoreLeads > rivalScoreLeads
+                                      ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                                      : rivalScoreLeads > youScoreLeads
+                                      ? 'bg-rose-950/60 border-rose-500/40 text-rose-300'
+                                      : 'bg-amber-950/60 border-amber-500/40 text-amber-300'
+                                  }`}
+                                >
+                                  {youScoreLeads > rivalScoreLeads
+                                    ? `คุณนำอยู่ ${youScoreLeads}-${rivalScoreLeads}`
+                                    : rivalScoreLeads > youScoreLeads
+                                    ? `คู่ปรับนำ ${rivalScoreLeads}-${youScoreLeads}`
+                                    : 'สูสีเท่ากัน'}
+                                </span>
+                              </div>
+
+                              {/* Head-to-Head Duel Header */}
+                              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-3 bg-[#0C131A]/85 border border-slate-800 rounded-xl p-3.5">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <ClubBadge club={currentClub} size={40} />
+                                  <div className="min-w-0">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                                      YOU · {player.primaryPos} · อายุ {player.age}
+                                    </div>
+                                    <div className="text-sm font-extrabold text-white truncate">
+                                      {nationality.flag} {player.name}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 truncate">
+                                      {currentClub.name} · {currentLeague.name}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-center px-2">
+                                  <span className="font-display text-lg font-black italic text-amber-400 tracking-wider">
+                                    VS
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center sm:flex-row-reverse sm:text-right gap-3 min-w-0">
+                                  <ClubBadge club={rivalClub} size={40} />
+                                  <div className="min-w-0">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
+                                      RIVAL · {rival.position} · อายุ {rival.age}
+                                    </div>
+                                    <div className="text-sm font-extrabold text-white truncate">
+                                      {rivalNat.flag} {rival.name}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 truncate">
+                                      {rivalClub.name} · {rivalLeague.name}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* 4 Key Head-to-Head Metrics */}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                {metrics.map((m) => {
+                                  const total = Math.max(1, m.youVal + m.rivalVal);
+                                  const youPct =
+                                    m.youVal === m.rivalVal
+                                      ? 50
+                                      : Math.max(16, Math.min(84, Math.round((m.youVal / total) * 100)));
+                                  const youLeads = m.youVal > m.rivalVal;
+                                  const rivalLeads = m.rivalVal > m.youVal;
+                                  return (
+                                    <div
+                                      key={m.key}
+                                      className="rounded-lg bg-[#0D151D] border border-slate-800/90 p-3 space-y-2"
+                                    >
+                                      <div className="flex items-center justify-between text-[11px]">
+                                        <span className="text-slate-300 font-semibold">{m.label}</span>
+                                        <span className="font-mono-num text-[10px] text-slate-400">
+                                          {youLeads ? 'คุณเหนือกว่า' : rivalLeads ? 'คู่ปรับนำ' : 'เสมอกัน'}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-baseline justify-between gap-2">
+                                        <div>
+                                          <div
+                                            className={`font-mono-num text-xl font-black ${
+                                              youLeads
+                                                ? 'text-emerald-400'
+                                                : rivalLeads
+                                                ? 'text-slate-200'
+                                                : 'text-amber-300'
+                                            }`}
+                                          >
+                                            {m.youVal}
+                                          </div>
+                                          <div className="text-[10px] text-slate-400 font-mono-num">
+                                            {m.youSub}
+                                          </div>
+                                        </div>
+                                        <div className="text-right">
+                                          <div
+                                            className={`font-mono-num text-xl font-black ${
+                                              rivalLeads
+                                                ? 'text-rose-400'
+                                                : youLeads
+                                                ? 'text-slate-300'
+                                                : 'text-amber-300'
+                                            }`}
+                                          >
+                                            {m.rivalVal}
+                                          </div>
+                                          <div className="text-[10px] text-slate-400 font-mono-num">
+                                            {m.rivalSub}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <div className="h-1.5 w-full rounded-full overflow-hidden bg-rose-500/75 flex">
+                                        <div
+                                          className="h-full bg-emerald-400 transition-all duration-300"
+                                          style={{ width: `${youPct}%` }}
+                                        />
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              {(rival.lastSeasonSummary || rival.individualAwardTitles.length > 0) && (
+                                <div className="rounded-lg bg-[#0B1218]/90 border border-slate-800 px-3 py-2 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                                  <span>
+                                    <strong className="text-amber-300">ฟอร์มล่าสุดคู่ปรับ:</strong>{' '}
+                                    {rival.lastSeasonSummary ??
+                                      `ลงเล่น ${rival.seasonApps} นัด (${rival.seasonGoals}G ${rival.seasonAssists}A)`}
+                                  </span>
+                                  {rival.individualAwardTitles.length > 0 && (
+                                    <span className="text-amber-200 font-semibold">
+                                      เกียรติยศ: {rival.individualAwardTitles[0]}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </section>
+                          );
+                        })()}
 
                         {/* National Team Career Card */}
                         <section className="bg-[#131C24] border border-slate-800 rounded-xl p-5 space-y-4">
@@ -3163,6 +3739,14 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
                   <button
                     type="button"
+                    onClick={handleRequestClubRenewal}
+                    className="min-h-[44px] px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Handshake className="w-3.5 h-3.5" />
+                    ขอเจรจาต่อสัญญาใหม่
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       setRequestMode('request');
                       setShowRequestModal(true);
@@ -3194,9 +3778,15 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                   <div className="font-mono-num text-base font-bold text-emerald-400 mt-1">
                     €{contract.wageWeekly.toLocaleString()}
                   </div>
-                  <div className="text-[11px] text-slate-400 font-mono-num">
-                    โบนัสลง €{(contract.appearanceBonus ?? 0).toLocaleString()} · ยิง €{(contract.goalBonus ?? 0).toLocaleString()}
-                  </div>
+                  {save.personalAgent ? (
+                    <div className="text-[11px] text-amber-300 font-mono-num mt-0.5">
+                      รับจริง €{computeNetWeeklyWage(contract.wageWeekly, save.personalAgent).netWage.toLocaleString()} (หัก {save.personalAgent.commissionPct}%)
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-400 font-mono-num">
+                      โบนัสลง €{(contract.appearanceBonus ?? 0).toLocaleString()} · ยิง €{(contract.goalBonus ?? 0).toLocaleString()}
+                    </div>
+                  )}
                 </div>
                 <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
                   <div className="text-xs text-slate-400">ระยะเวลาสัญญา</div>
@@ -3211,9 +3801,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                   </div>
                 </div>
                 <div className="col-span-2 sm:col-span-1 bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
-                  <div className="text-xs text-slate-400">ค่าฉีกสัญญา (Release Clause)</div>
-                  <div className="font-mono-num text-base font-bold text-white mt-1">
-                    €{contract.releaseClause.toLocaleString()}
+                  <div className="text-xs text-slate-400">มูลค่าตลาด · ค่าฉีกสัญญา</div>
+                  <div className="font-mono-num text-base font-bold text-emerald-400 mt-1">
+                    {formatMarketValueEur(currentMarketValue)}
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-num">
+                    ฉีกสัญญา €{contract.releaseClause.toLocaleString()}
                   </div>
                 </div>
               </div>
@@ -3297,6 +3890,39 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 </div>
               </div>
 
+              {player.age >= 34 && (
+                <div className="bg-[#0E151D] border border-amber-400/35 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                      <Crown className="w-4 h-4 shrink-0" />
+                      สถานะช่วงปลายอาชีพ · อายุ {player.age} ปี (บังคับแขวนสตั๊ดเมื่อครบ 38 ปี)
+                    </div>
+                    <p className="text-xs text-slate-300">
+                      {save.retireAtSeasonEnd
+                        ? `ประกาศอำลาสนามแล้ว · ระบบจะเปิดโปสเตอร์สรุปเกียรติยศและบันทึกเข้าหอเกียรติยศเมื่อจบฤดูกาลที่ ${save.season}`
+                        : 'คุณมีสิทธิ์ประกาศแขวนสตั๊ดหลังจบฤดูกาลนี้ เพื่อปิดฉากอาชีพอย่างสมเกียรติและจารึกชื่อใน Hall of Fame'}
+                    </p>
+                  </div>
+                  {save.retireAtSeasonEnd ? (
+                    <button
+                      type="button"
+                      onClick={handleCancelRetirement}
+                      className="min-h-[44px] px-4 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-slate-200 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      ยกเลิกประกาศแขวนสตั๊ด
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleAnnounceRetirement}
+                      className="min-h-[44px] px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      ประกาศแขวนสตั๊ดหลังจบฤดูกาล
+                    </button>
+                  )}
+                </div>
+              )}
+
               {(contract.transferRequested || contract.transferListed || contract.lastRequestVerdict) && (
                 <div
                   className={`rounded-lg px-4 py-3 text-xs border ${
@@ -3318,6 +3944,195 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                   )}
                 </div>
               )}
+            </section>
+
+            {/* Personal Agent Selection Section */}
+            <section className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <UserCheck className="w-5 h-5 text-amber-400" />
+                    เอเย่นต์ส่วนตัว (Personal Agent · 3 ระดับ)
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    เอเย่นต์ระดับสูงช่วยเพิ่มโอกาสได้ข้อเสนอจากสโมสรใหญ่ ดันเพดานต่อรองค่าเหนื่อย และผ่อนปรนเกณฑ์ Work Permit โดยหักส่วนแบ่ง % จากค่าเหนื่อยรายสัปดาห์
+                  </p>
+                </div>
+                {save.personalAgent && (
+                  <button
+                    type="button"
+                    onClick={handleDismissAgent}
+                    className="min-h-[44px] px-3.5 py-2 rounded-lg bg-[#0E151D] hover:bg-rose-950/40 border border-rose-800/60 text-rose-300 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    ยกเลิกสัญญาเอเย่นต์ (รับค่าเหนื่อย 100%)
+                  </button>
+                )}
+              </div>
+
+              {/* Current Active Agent Summary */}
+              {(() => {
+                const activeAgentDef = getPersonalAgentDef(save.personalAgent?.tier);
+                const netCalc = computeNetWeeklyWage(contract.wageWeekly, save.personalAgent);
+                return (
+                  <div
+                    className={`rounded-lg border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      activeAgentDef
+                        ? 'bg-amber-500/10 border-amber-500/35'
+                        : 'bg-[#0E151D] border-slate-800'
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <div className="text-xs font-bold text-white flex flex-wrap items-center gap-2">
+                        <span>
+                          สถานะปัจจุบัน:{' '}
+                          {activeAgentDef ? (
+                            <span className="text-amber-300">{activeAgentDef.nameTh}</span>
+                          ) : (
+                            <span className="text-slate-300">ไม่มีเอเย่นต์ (เจรจาด้วยตัวเอง)</span>
+                          )}
+                        </span>
+                        {activeAgentDef && (
+                          <span className="font-mono-num text-[11px] bg-amber-400/15 border border-amber-400/30 text-amber-300 px-2 py-0.5 rounded">
+                            ส่วนแบ่ง {activeAgentDef.commissionPct}%
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-300 font-mono-num">
+                        {activeAgentDef
+                          ? `ค่าเหนื่อยเต็ม €${netCalc.gross.toLocaleString()} − ค่านายหน้า €${netCalc.commissionFee.toLocaleString()} = รับสุทธิ €${netCalc.netWage.toLocaleString()}/สัปดาห์`
+                          : `รับค่าเหนื่อยเต็มจำนวน €${netCalc.gross.toLocaleString()}/สัปดาห์ ไม่มีค่าธรรมเนียมรายสัปดาห์`}
+                      </div>
+                    </div>
+                    {activeAgentDef && (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num">
+                        <span className="px-2.5 py-1 rounded bg-[#0E151D] border border-slate-700 text-emerald-300">
+                          เพดานสโมสร +{activeAgentDef.bigClubPrestigeBoost} Rep
+                        </span>
+                        <span className="px-2.5 py-1 rounded bg-[#0E151D] border border-slate-700 text-sky-300">
+                          ต่อรอง +{activeAgentDef.negotiationCeilingBoostPct}%
+                        </span>
+                        <span className="px-2.5 py-1 rounded bg-[#0E151D] border border-slate-700 text-amber-300">
+                          Work Permit +{activeAgentDef.workPermitPointsBonus}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {agentNotice && (
+                <div
+                  className={`rounded-lg px-3.5 py-2.5 text-xs border ${
+                    agentNotice.tone === 'emerald'
+                      ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200'
+                      : 'bg-rose-950/40 border-rose-700/60 text-rose-200'
+                  }`}
+                >
+                  {agentNotice.text}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                {PERSONAL_AGENTS.map((agent) => {
+                  const isHired = save.personalAgent?.tier === agent.tier;
+                  const canAfford = save.bankBalance >= agent.retainerFee;
+                  return (
+                    <div
+                      key={agent.tier}
+                      className={`rounded-xl border p-4 flex flex-col justify-between gap-4 transition-colors ${
+                        isHired
+                          ? 'bg-[#0E151D] border-amber-400/70 shadow-lg shadow-amber-950/20'
+                          : 'bg-[#0E151D] border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
+                              {agent.nameEn}
+                            </div>
+                            <h4 className="text-sm font-bold text-white mt-0.5">{agent.nameTh}</h4>
+                          </div>
+                          <span
+                            className={`font-mono-num text-xs font-bold px-2 py-1 rounded border shrink-0 ${
+                              agent.tier === 'super_agent'
+                                ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                                : agent.tier === 'continental'
+                                ? 'bg-sky-500/15 border-sky-400/40 text-sky-300'
+                                : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                            }`}
+                          >
+                            หัก {agent.commissionPct}%
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-slate-400 leading-relaxed">{agent.taglineTh}</p>
+
+                        <div className="grid grid-cols-3 gap-1.5 text-center text-[11px] font-mono-num">
+                          <div className="bg-[#131C24] border border-slate-800 rounded p-1.5">
+                            <span className="text-slate-400 block text-[10px]">ทีมใหญ่</span>
+                            <span className="text-emerald-400 font-bold">+{agent.bigClubPrestigeBoost} Rep</span>
+                          </div>
+                          <div className="bg-[#131C24] border border-slate-800 rounded p-1.5">
+                            <span className="text-slate-400 block text-[10px]">เพดานเจรจา</span>
+                            <span className="text-sky-400 font-bold">+{agent.negotiationCeilingBoostPct}%</span>
+                          </div>
+                          <div className="bg-[#131C24] border border-slate-800 rounded p-1.5">
+                            <span className="text-slate-400 block text-[10px]">ใบอนุญาต</span>
+                            <span className="text-amber-400 font-bold">+{agent.workPermitPointsBonus} แต้ม</span>
+                          </div>
+                        </div>
+
+                        <ul className="space-y-1.5 text-[11px] text-slate-300">
+                          {agent.perks.map((perk) => (
+                            <li key={perk} className="flex items-start gap-1.5">
+                              <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                              <span>{perk}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-slate-400">ค่าเซ็นสัญญาแรกเข้า</span>
+                          <span
+                            className={`font-mono-num font-bold ${
+                              agent.retainerFee === 0
+                                ? 'text-emerald-400'
+                                : canAfford
+                                ? 'text-white'
+                                : 'text-rose-400'
+                            }`}
+                          >
+                            {agent.retainerFee === 0 ? 'ฟรี (€0)' : `€${agent.retainerFee.toLocaleString()}`}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isHired || !canAfford}
+                          onClick={() => handleHireAgent(agent.tier)}
+                          className={`w-full min-h-[44px] py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                            isHired
+                              ? 'bg-amber-400/20 border border-amber-400/50 text-amber-300'
+                              : canAfford
+                              ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                              : 'bg-slate-800 text-slate-500 border border-slate-700'
+                          }`}
+                        >
+                          {isHired
+                            ? 'กำลังดูแลสัญญาของคุณ'
+                            : !canAfford
+                            ? 'ยอดเงินคงเหลือไม่พอ'
+                            : save.personalAgent
+                            ? `เปลี่ยนมาจ้าง (${agent.commissionPct}%)`
+                            : `จ้างเอเย่นต์นี้ (${agent.commissionPct}%)`}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </section>
 
             {/* Transfer Rumors Feed */}
@@ -3462,7 +4277,14 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                   onClick={() => {
                     sfx.playTap();
                     const freshOffers = generateTransferOffers(save, contract.requestReason);
-                    onUpdateSave({ ...save, pendingOffers: freshOffers, transferWindowOpen: true });
+                    const existingRenewal = save.pendingOffers.find(
+                      (o) => o.isRenewal && resolveClubId(o.clubId) === currentClub.id
+                    );
+                    onUpdateSave({
+                      ...save,
+                      pendingOffers: existingRenewal ? [existingRenewal, ...freshOffers] : freshOffers,
+                      transferWindowOpen: true,
+                    });
                   }}
                   className="min-h-[44px] px-4 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-xs font-medium text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
                 >
@@ -3474,7 +4296,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-8 text-center space-y-2">
                   <div className="text-sm font-medium text-slate-300">ยังไม่มีข้อเสนอใหม่เข้ามาในขณะนี้</div>
                   <p className="text-xs text-slate-400">
-                    คุณสามารถกดขอย้ายทีม, เช็กตลาด หรือไปที่แท็บ &quot;ลีกทั่วโลก&quot; เพื่อส่งโปรไฟล์ให้สโมสรที่สนใจ
+                    คุณสามารถกดขอเจรจาต่อสัญญา, ขอย้ายทีม, เช็กตลาด หรือไปที่แท็บ &quot;ลีกทั่วโลก&quot; เพื่อส่งโปรไฟล์ให้สโมสรที่สนใจ
                   </p>
                 </div>
               ) : (
@@ -3490,7 +4312,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                       <div
                         key={offer.id}
                         className={`bg-[#0E151D] border rounded-xl p-4 sm:p-5 space-y-4 flex flex-col justify-between ${
-                          walkedAway ? 'border-rose-800/70 opacity-75' : 'border-slate-800'
+                          walkedAway
+                            ? 'border-rose-800/70 opacity-75'
+                            : offer.isRenewal
+                            ? 'border-emerald-500/50'
+                            : 'border-slate-800'
                         }`}
                       >
                         <div className="space-y-3">
@@ -3498,8 +4324,19 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             <div className="flex items-start gap-2.5 min-w-0">
                               <ClubBadge club={offerClub} size={42} className="mt-0.5" />
                               <div className="min-w-0">
-                                <div className="text-xs text-slate-400">
-                                  {leagueCountry.flag} {offerLeague.name} · Tier {offerLeague.tier} (Strength {offerLeague.difficulty})
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                      offer.isRenewal
+                                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                        : 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+                                    }`}
+                                  >
+                                    {offer.isRenewal ? 'ต่อสัญญาฉบับใหม่' : 'ข้อเสนอย้ายทีม'}
+                                  </span>
+                                  <span>
+                                    {leagueCountry.flag} {offerLeague.name}
+                                  </span>
                                 </div>
                                 <h4 className="text-lg font-bold text-white mt-0.5 truncate">{offerClub.name}</h4>
                                 <div className="text-[11px] text-slate-400">
@@ -3589,7 +4426,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             onClick={() => handleAcceptOffer(offer)}
                             className="flex-1 min-h-[44px] py-2.5 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
                           >
-                            เซ็นสัญญาทันที
+                            {offer.isRenewal ? 'ตกลงต่อสัญญา' : 'ตกลงเซ็นสัญญา'}
                           </button>
                           {!walkedAway && offer.workPermit.eligible && (
                             <button
@@ -3598,7 +4435,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               className="min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
                             >
                               <Handshake className="w-3.5 h-3.5" />
-                              เจรจาสัญญา
+                              เจรจาต่อรอง
                             </button>
                           )}
                           <button
@@ -4227,6 +5064,23 @@ export const CareerHub: React.FC<CareerHubProps> = ({
               const startingProb = calculateStartingChance(player.ovr, negClub.prestige, proposal.role, 78);
               const walkedAway = negotiatingOffer.negotiationStatus === 'walked_away';
               const accepted = negotiatingOffer.negotiationStatus === 'accepted';
+              const liveEstimate = estimateNegotiationAcceptanceChance(
+                negotiatingOffer,
+                proposal,
+                player.ovr,
+                save.personalAgent?.tier
+              );
+              const baseClause = Math.max(
+                10000,
+                negotiatingOffer.initialReleaseClause ?? negotiatingOffer.releaseClause
+              );
+              const minClauseSlider = Math.max(10000, Math.round((baseClause * 0.45) / 5000) * 5000);
+              const maxClauseSlider = Math.max(
+                minClauseSlider + 50000,
+                Math.round((baseClause * 1.15) / 5000) * 5000
+              );
+              const proposalNetWage = computeNetWeeklyWage(proposal.wageWeekly, save.personalAgent);
+
               return (
                 <>
                   <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
@@ -4234,11 +5088,13 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                       <ClubBadge club={negClub} size={44} />
                       <div className="min-w-0">
                         <div className="text-xs text-slate-400">
-                          เจรจาสัญญา · {negLeague.name} (รอบที่ {negotiatingOffer.negotiationRound}/3)
+                          {negotiatingOffer.isRenewal ? 'เจรจาต่อสัญญาใหม่' : 'เจรจาสัญญาย้ายทีม'} · {negLeague.name} (รอบที่{' '}
+                          {negotiatingOffer.negotiationRound}/3)
                         </div>
                         <h3 className="text-xl font-bold text-white mt-0.5 truncate">{negClub.name}</h3>
                         <div className="text-xs text-slate-300 mt-0.5">
-                          Rep {negClub.prestige} · โอกาสลงตัวจริงกับบทบาทที่เลือก: <strong className="text-emerald-400 font-mono-num">{startingProb}%</strong>
+                          Rep {negClub.prestige} · โอกาสลงตัวจริงกับบทบาทที่เลือก:{' '}
+                          <strong className="text-emerald-400 font-mono-num">{startingProb}%</strong>
                         </div>
                       </div>
                     </div>
@@ -4257,6 +5113,67 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  {/* Live Club Acceptance Chance Meter */}
+                  {!walkedAway && !accepted && (
+                    <div className="bg-[#0E151D] border border-slate-800 rounded-xl p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-slate-200">โอกาสที่สโมสรจะยอมรับ</span>
+                          {liveEstimate.agentBoostPct > 0 && (
+                            <span className="font-mono-num text-[11px] px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                              เอเย่นต์ช่วย +{liveEstimate.agentBoostPct}%
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 font-mono-num">
+                          <span
+                            className={`font-bold text-base ${
+                              liveEstimate.tone === 'emerald'
+                                ? 'text-emerald-400'
+                                : liveEstimate.tone === 'amber'
+                                ? 'text-amber-400'
+                                : 'text-rose-400'
+                            }`}
+                          >
+                            {liveEstimate.acceptancePct}%
+                          </span>
+                          <span
+                            className={`text-[11px] font-medium ${
+                              liveEstimate.tone === 'emerald'
+                                ? 'text-emerald-300'
+                                : liveEstimate.tone === 'amber'
+                                ? 'text-amber-300'
+                                : 'text-rose-300'
+                            }`}
+                          >
+                            ({liveEstimate.statusLabel})
+                          </span>
+                        </div>
+                      </div>
+                      <div className="h-2.5 bg-[#131C24] border border-slate-800 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-200 ${
+                            liveEstimate.tone === 'emerald'
+                              ? 'bg-emerald-500'
+                              : liveEstimate.tone === 'amber'
+                              ? 'bg-amber-400'
+                              : 'bg-rose-500'
+                          }`}
+                          style={{ width: `${liveEstimate.acceptancePct}%` }}
+                        />
+                      </div>
+                      {liveEstimate.walkAwayRiskPct >= 40 && (
+                        <div className="flex items-center gap-1.5 text-[11px] text-rose-300 font-medium">
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                          <span>
+                            คำเตือน: ข้อเรียกร้องตึงเกินเพดาน (เสี่ยงล้มโต๊ะเจรจา{' '}
+                            <span className="font-mono-num font-bold">{liveEstimate.walkAwayRiskPct}%</span>)
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {negotiatingOffer.clubFeedback && (
                     <div
@@ -4285,12 +5202,18 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                         type="range"
                         disabled={walkedAway || accepted}
                         min={Math.max(800, Math.round(negotiatingOffer.wageWeekly * 0.7))}
-                        max={Math.round(negotiatingOffer.wageWeekly * 1.7)}
+                        max={Math.round(negotiatingOffer.wageWeekly * 1.85)}
                         step={100}
                         value={proposal.wageWeekly}
                         onChange={(e) => setProposal({ ...proposal, wageWeekly: Number(e.target.value) })}
                         className="w-full accent-emerald-500 cursor-pointer disabled:opacity-50"
                       />
+                      {save.personalAgent && (
+                        <div className="text-[11px] text-amber-300/90 font-mono-num">
+                          รับจริงหลังหักส่วนแบ่งเอเย่นต์ {save.personalAgent.commissionPct}%: €
+                          {proposalNetWage.netWage.toLocaleString()}/สัปดาห์
+                        </div>
+                      )}
                     </div>
 
                     {/* Appearance & Goal Bonuses */}
@@ -4316,7 +5239,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
                       <div className="space-y-1.5">
                         <div className="flex justify-between text-xs">
-                          <span className="text-slate-300">โบนัสยิงประตู / ลูก</span>
+                          <span className="text-slate-300">โบนัสทำประตู / ลูก</span>
                           <span className="font-mono-num font-semibold text-white">
                             €{proposal.goalBonus.toLocaleString()}
                           </span>
@@ -4331,6 +5254,58 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                           onChange={(e) => setProposal({ ...proposal, goalBonus: Number(e.target.value) })}
                           className="w-full accent-emerald-500 cursor-pointer disabled:opacity-50"
                         />
+                      </div>
+                    </div>
+
+                    {/* Lower Release Clause */}
+                    <div className="space-y-2 bg-[#0E151D] border border-slate-800 rounded-lg p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-300 font-medium">ค่าฉีกสัญญา (Release Clause)</span>
+                        <div className="flex items-center gap-2 font-mono-num">
+                          <span className="font-bold text-white">
+                            €{proposal.releaseClause.toLocaleString()}
+                          </span>
+                          {liveEstimate.releaseClauseDiscountPct > 0 && (
+                            <span className="text-[11px] font-semibold text-sky-400">
+                              (ขอลด -{liveEstimate.releaseClauseDiscountPct}%)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        disabled={walkedAway || accepted}
+                        min={minClauseSlider}
+                        max={maxClauseSlider}
+                        step={5000}
+                        value={Math.min(maxClauseSlider, Math.max(minClauseSlider, proposal.releaseClause))}
+                        onChange={(e) => setProposal({ ...proposal, releaseClause: Number(e.target.value) })}
+                        className="w-full accent-sky-400 cursor-pointer disabled:opacity-50"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        {[
+                          { label: 'ขอลด -25%', mult: 0.75 },
+                          { label: 'ขอลด -12%', mult: 0.88 },
+                          { label: 'ตามข้อเสนอเดิม', mult: 1.0 },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            disabled={walkedAway || accepted}
+                            onClick={() =>
+                              setProposal({
+                                ...proposal,
+                                releaseClause: Math.max(
+                                  10000,
+                                  Math.round((baseClause * preset.mult) / 5000) * 5000
+                                ),
+                              })
+                            }
+                            className="min-h-[34px] px-2.5 py-1 rounded bg-[#131C24] hover:bg-[#1B2734] border border-slate-700 text-[11px] text-slate-300 cursor-pointer disabled:opacity-40"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
@@ -4350,7 +5325,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                                 : 'bg-[#0E151D] border-slate-800 text-slate-300'
                             }`}
                           >
-                            {r}
+                            {r === 'Key Player' ? 'ตัวจริง (Key Player)' : r}
                           </button>
                         ))}
                       </div>
@@ -4754,6 +5729,53 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           onClose={() => {
             sfx.playTap();
             setShowIntlModal(false);
+          }}
+        />
+      )}
+      {/* End-of-Season Individual Awards & Ballon d'Or Ceremony Modal */}
+      {showAwardsModal && save.pendingAwardsCeremony && (
+        <AwardsCeremonyModal
+          ceremony={save.pendingAwardsCeremony}
+          onClaim={handleClaimAwardsCeremony}
+          onClose={() => {
+            if (save.pendingRetirement) {
+              handleClaimAwardsCeremony();
+              return;
+            }
+            sfx.playTap();
+            setShowAwardsModal(false);
+          }}
+        />
+      )}
+      {/* Career Retirement & Legacy Poster Modal */}
+      {save.retirementSummary && (
+        <RetirementLegacyModal
+          entry={save.retirementSummary}
+          mode="retirement"
+          onStartNewCareer={() => {
+            sfx.playTap();
+            if (onFinishRetirement) onFinishRetirement('new');
+            else onStartNewCareer();
+          }}
+          onBackToTitle={() => {
+            sfx.playTap();
+            if (onFinishRetirement) onFinishRetirement('title');
+            else onBackToTitle();
+          }}
+        />
+      )}
+      {/* Read-only Review of Past Season Awards Ceremony from Honors Book */}
+      {reviewAwardsCeremony && (
+        <AwardsCeremonyModal
+          ceremony={reviewAwardsCeremony}
+          readOnly
+          onClaim={() => {
+            sfx.playTap();
+            setReviewAwardsCeremony(null);
+          }}
+          onClose={() => {
+            sfx.playTap();
+            setReviewAwardsCeremony(null);
           }}
         />
       )}

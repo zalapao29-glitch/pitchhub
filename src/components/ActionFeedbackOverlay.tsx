@@ -122,6 +122,13 @@ const KIND_STYLE: Record<
     hasBurst: true,
     icon: <Trophy className="w-4 h-4 text-amber-300 shrink-0" />,
   },
+  award: {
+    border: 'border-amber-300/90 bg-gradient-to-r from-[#241A06]/96 to-[#131924]/96 shadow-[0_18px_44px_rgba(251,191,36,0.42)]',
+    ringColor: 'border-amber-300',
+    sweepClass: 'via-amber-200/40',
+    hasBurst: true,
+    icon: <Trophy className="w-4 h-4 text-amber-300 shrink-0" />,
+  },
 };
 
 export const ActionFeedbackOverlay: React.FC<ActionFeedbackOverlayProps> = ({ items }) => {

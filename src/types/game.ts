@@ -130,6 +130,12 @@ export interface PlayerProfile {
   intlCareer?: InternationalCareerRecord;
   /** European club competitions career stats & honors */
   europeanCareer?: EuropeanCareerRecord;
+  /** Permanent percentage bonus to market value from individual & world awards */
+  marketValueBoostPct?: number;
+  /** Recorded individual league & Ballon d'Or awards won */
+  individualAwards?: IndividualAwardRecord[];
+  /** Highest OVR achieved across career */
+  peakOvr?: number;
 }
 
 export interface Club {
@@ -207,10 +213,35 @@ export interface WorkPermitCheck {
 
 export type NegotiationStatus = 'initial' | 'countered' | 'accepted' | 'walked_away';
 
+export type PersonalAgentTier = 'local' | 'continental' | 'super_agent';
+
+export interface PersonalAgentDef {
+  tier: PersonalAgentTier;
+  nameTh: string;
+  nameEn: string;
+  taglineTh: string;
+  commissionPct: number;
+  retainerFee: number;
+  bigClubPrestigeBoost: number;
+  offerSpawnBonusPct: number;
+  negotiationCeilingBoostPct: number;
+  workPermitPointsBonus: number;
+  perks: string[];
+}
+
+export interface ActivePersonalAgent {
+  tier: PersonalAgentTier;
+  nameTh: string;
+  commissionPct: number;
+  hiredSeason: number;
+  hiredWeek: number;
+}
+
 export interface TransferOffer {
   id: string;
   clubId: string;
   leagueId: string;
+  isRenewal?: boolean;
   wageWeekly: number;
   appearanceBonus: number;
   goalBonus: number;
@@ -218,6 +249,7 @@ export interface TransferOffer {
   role: SquadRole;
   signingBonus: number;
   releaseClause: number;
+  initialReleaseClause?: number;
   transferFee: number;
   workPermit: WorkPermitCheck;
   pitchNote: string;
@@ -235,6 +267,7 @@ export interface NegotiationProposal {
   goalBonus: number;
   contractYears: number;
   role: SquadRole;
+  releaseClause: number;
 }
 
 export type TransferRumorTrigger = 'form' | 'ovr_up' | 'late_season' | 'market';
@@ -311,6 +344,7 @@ export interface SeasonSummaryRecord {
   avgRating: number;
   leagueRank: number;
   wonTitle: boolean;
+  awardsWon?: IndividualAwardId[];
 }
 
 export type TrainingFocus = keyof PlayerStats | 'recovery';
@@ -394,7 +428,8 @@ export interface ActionFeedbackItem {
     | 'milestone'
     | 'trait'
     | 'intl'
-    | 'euro';
+    | 'euro'
+    | 'award';
   title: string;
   chips: ActionFeedbackChip[];
 }
@@ -441,18 +476,19 @@ export interface PostMatchInterview {
   outcome?: PostMatchInterviewOutcome;
 }
 
-export type GearSlot = 'boots' | 'pro_kit';
+export type GearSlot = 'boots' | 'pro_kit' | 'tracker' | 'accessory';
 
 export interface EquippedGearBuff {
   id: string;
   name: string;
   slot: GearSlot;
   statBonuses: Partial<PlayerStats>;
+  trainingBonusChance?: number;
   remainingMatches: number;
   maxMatches: number;
 }
 
-export type PersonalStaffRole = 'fitness' | 'physio' | 'performance';
+export type PersonalStaffRole = 'fitness' | 'physio' | 'performance' | 'nutrition' | 'medical_team';
 
 export interface PersonalStaffContract {
   id: string;
@@ -466,7 +502,13 @@ export interface PersonalStaffContract {
   trainingBonusStatChance: number;
 }
 
-export type LifestyleAssetTier = 'condo' | 'sportscar' | 'villa';
+export type LifestyleAssetTier =
+  | 'condo'
+  | 'sportscar'
+  | 'pool_house'
+  | 'supercar'
+  | 'villa'
+  | 'private_jet';
 
 export interface OwnedLifestyleAsset {
   id: string;
@@ -492,6 +534,7 @@ export interface LifestyleShopItem {
   subtitle: string;
   price: number;
   effectSummary: string;
+  luxuryTier?: 1 | 2 | 3 | 4;
   fatigueDelta?: number;
   moraleDelta?: number;
   reputationDelta?: number;
@@ -502,6 +545,7 @@ export interface LifestyleShopItem {
   /** Equipment fields */
   gearSlot?: GearSlot;
   statBonuses?: Partial<PlayerStats>;
+  trainingBonusChance?: number;
   durationMatches?: number;
   /** Personal Staff fields */
   staffRole?: PersonalStaffRole;
@@ -510,9 +554,14 @@ export interface LifestyleShopItem {
   trainingFatigueReduction?: number;
   trainingInjuryReductionPct?: number;
   trainingBonusStatChance?: number;
+  slowsVeteranDecline?: boolean;
   /** Real estate & vehicle asset fields */
   assetTier?: LifestyleAssetTier;
   weeklyReputationGain?: number;
+  weeklyFatigueRecoveryBonus?: number;
+  weeklyTeammateGain?: number;
+  sponsorTriggerBonus?: boolean;
+  travelFatigueReduction?: number;
 }
 
 export interface ShopPurchaseResult {
@@ -742,6 +791,111 @@ export interface EuropeanCareerRecord {
   honorsHistory?: EuropeanHonorRecord[];
 }
 
+export type IndividualAwardId =
+  | 'golden_boot'
+  | 'playmaker'
+  | 'league_pots'
+  | 'golden_boy'
+  | 'ballon_dor';
+
+export interface LeagueAwardCandidate {
+  playerId: string;
+  playerName: string;
+  clubId: string;
+  nationalityCode: string;
+  position: Position;
+  age: number;
+  ovr: number;
+  apps: number;
+  goals: number;
+  assists: number;
+  motm: number;
+  avgRating: number;
+  leagueRank: number;
+  awardScore: number;
+  isUser: boolean;
+}
+
+export interface LeagueAwardWinner {
+  awardId: Exclude<IndividualAwardId, 'ballon_dor'>;
+  titleTh: string;
+  titleEn: string;
+  subtitleTh: string;
+  winner: LeagueAwardCandidate;
+  runnersUp: LeagueAwardCandidate[];
+  userRank: number | null;
+  userEligible: boolean;
+  userIneligibleReason?: string;
+  userStatsLine?: string;
+}
+
+export interface BallonDorNominee {
+  rank: number;
+  playerId: string;
+  playerName: string;
+  clubId: string;
+  leagueId: string;
+  nationalityCode: string;
+  position: Position;
+  ovr: number;
+  seasonGoals: number;
+  seasonAssists: number;
+  avgRating: number;
+  trophiesSummary: string;
+  votePoints: number;
+  voteSharePct: number;
+  isUser: boolean;
+}
+
+export interface IndividualAwardRecord {
+  id: string;
+  season: number;
+  awardId: IndividualAwardId;
+  titleTh: string;
+  titleEn: string;
+  clubId: string;
+  leagueId: string;
+  statSummary: string;
+  reputationBonus: number;
+  marketValueBoostPct: number;
+  ballonDorRank?: number;
+  voteSharePct?: number;
+}
+
+export interface SeasonAwardsCeremony {
+  id: string;
+  season: number;
+  leagueId: string;
+  leagueName: string;
+  userClubId: string;
+  userAgeInSeason: number;
+  userApps: number;
+  userGoals: number;
+  userAssists: number;
+  userAvgRating: number;
+  userLeagueRank: number;
+  userWonLeagueTitle: boolean;
+  goldenBoot: LeagueAwardWinner;
+  playmaker: LeagueAwardWinner;
+  playerOfSeason: LeagueAwardWinner;
+  goldenBoy: LeagueAwardWinner;
+  ballonDorTop10: BallonDorNominee[];
+  userBallonDorRank: number;
+  userBallonDorPoints: number;
+  userBallonDorVoteSharePct: number;
+  userBallonDorNote: string;
+  userWonAwardIds: IndividualAwardId[];
+  userMadeBallonDorTop10: boolean;
+  userBallonDorPodium: boolean;
+  reputationGained: number;
+  marketValueBoostPctGained: number;
+  reputationBefore: number;
+  reputationAfter: number;
+  marketValueBefore: number;
+  marketValueAfter: number;
+  claimed: boolean;
+}
+
 export interface MatchEvent {
   minute: number;
   type: 'KICKOFF' | 'GOAL' | 'ASSIST' | 'KEY_PASS' | 'TACKLE' | 'SAVE' | 'YELLOW' | 'CHANCE' | 'FULLTIME';
@@ -751,6 +905,8 @@ export interface MatchEvent {
 
 export interface MatchSpotlight {
   kind: 'derby' | 'title_decider' | 'top_clash' | 'relegation_clash' | 'season_finale';
+  badgeLabel?: 'DERBY MATCH' | 'BIG MATCH';
+  rivalryName?: string;
   title: string;
   subtitle: string;
   expectationText: string;
@@ -783,6 +939,7 @@ export interface MatchResult {
   spotlightTitle?: string;
   spotlightMetExpectation?: boolean;
   spotlightBonusEarned?: number;
+  spotlightDoubleBonus?: boolean;
 }
 
 export type MatchDecisionCategory =
@@ -1014,6 +1171,29 @@ export interface PendingInjuryEvent {
   outcome?: InjuryChoiceOutcome;
 }
 
+export interface CareerRival {
+  id: string;
+  name: string;
+  nationalityCode: string;
+  position: Position;
+  age: number;
+  clubId: string;
+  leagueId: string;
+  ovr: number;
+  potential: number;
+  seasonApps: number;
+  seasonGoals: number;
+  seasonAssists: number;
+  seasonAvgRating: number;
+  careerApps: number;
+  careerGoals: number;
+  careerAssists: number;
+  careerTrophies: number;
+  individualAwardsCount: number;
+  individualAwardTitles: string[];
+  lastSeasonSummary?: string;
+}
+
 export interface CareerSave {
   version: number;
   season: number;
@@ -1052,4 +1232,59 @@ export interface CareerSave {
   } | null;
   pendingEuropeanMatch?: PendingEuropeanMatch | null;
   europeanQualificationNote?: string | null;
+  pendingAwardsCeremony?: SeasonAwardsCeremony | null;
+  awardCeremonyHistory?: SeasonAwardsCeremony[];
+  personalAgent?: ActivePersonalAgent | null;
+  careerRival?: CareerRival | null;
+  retireAtSeasonEnd?: boolean;
+  pendingRetirement?: PendingRetirement | null;
+  retirementSummary?: HallOfFameEntry | null;
+}
+
+export type CareerPhase = 'prospect' | 'prime' | 'veteran';
+
+export type LegacyTier =
+  | 'Rising Cult Hero'
+  | 'Club Legend'
+  | 'World Icon'
+  | 'Legend of Football';
+
+export interface PendingRetirement {
+  forcedByMaxAge: boolean;
+  finalSeason: number;
+  retiredAge: number;
+}
+
+export interface HallOfFameEntry {
+  id: string;
+  retiredAtIso: string;
+  playerName: string;
+  nationalityCode: string;
+  primaryPos: Position;
+  secondaryPos: Position | null;
+  avatar: AvatarConfig;
+  retiredAge: number;
+  seasonsPlayed: number;
+  finalClubId: string;
+  peakOvr: number;
+  finalOvr: number;
+  careerApps: number;
+  careerGoals: number;
+  careerAssists: number;
+  careerTrophies: number;
+  careerMotm: number;
+  ballonDorWins: number;
+  individualAwardsCount: number;
+  intlCaps: number;
+  intlGoals: number;
+  intlTrophies: number;
+  championsCupTitles: number;
+  europaCupTitles: number;
+  clubsPlayedIds: string[];
+  careerBestRating: number;
+  reputation: number;
+  legacyTier: LegacyTier;
+  legacyTitleTh: string;
+  legacyQuote: string;
+  forcedByMaxAge: boolean;
 }

@@ -9,9 +9,13 @@ import {
   resolveClubId,
 } from '../data/worldData';
 import {
+  ActivePersonalAgent,
   AmbientMatchEvent,
+  BallonDorNominee,
   CareerLogEntry,
   CareerMilestoneDef,
+  CareerPhase,
+  CareerRival,
   CareerSave,
   Club,
   Contract,
@@ -25,13 +29,19 @@ import {
   EuropeanKnockoutRound,
   EuropeanTournamentState,
   FormationType,
+  HallOfFameEntry,
+  IndividualAwardId,
+  IndividualAwardRecord,
   InjuryChoiceOption,
   InjuryChoiceOutcome,
   InjuryTreatmentId,
   InteractiveMatchSummary,
   InternationalCareerRecord,
   League,
+  LeagueAwardCandidate,
+  LeagueAwardWinner,
   LeagueStandingRow,
+  LegacyTier,
   LifestyleAssetTier,
   LifestyleShopItem,
   LiveMatchPlan,
@@ -60,6 +70,8 @@ import {
   OwnedLifestyleAsset,
   PendingEuropeanMatch,
   PendingInjuryEvent,
+  PersonalAgentDef,
+  PersonalAgentTier,
   PersonalStaffContract,
   PlayerProfile,
   PlayerStats,
@@ -69,6 +81,7 @@ import {
   PostMatchInterview,
   PostMatchInterviewOption,
   PostMatchInterviewOutcome,
+  SeasonAwardsCeremony,
   SeasonSummaryRecord,
   ShopPurchaseResult,
   SmartTrainingRecommendation,
@@ -93,6 +106,7 @@ import {
   findDirectPositionRival,
   generateClubSquad,
   getTeamChemistrySummary,
+  pickLocalizedPlayerName,
   solveStartingXI,
   updateSquadFormAfterMatch,
 } from './squad';
@@ -106,6 +120,7 @@ export {
 };
 
 export const SAVE_STORAGE_KEY = 'pitchpro_career_save_v1';
+export const HALL_OF_FAME_STORAGE_KEY = 'pitchpro_hall_of_fame_v1';
 export const SEASON_TOTAL_WEEKS = 34;
 
 export interface FormationSlot {
@@ -360,8 +375,12 @@ export function getPersonalStaffSummary(player: PlayerProfile): {
   trainingFatigueReduction: number;
   trainingInjuryReductionPct: number;
   trainingBonusStatChance: number;
+  gearTrainingBonusChance: number;
 } {
   const activeStaff = (player.personalStaff || []).filter((s) => s.remainingWeeks > 0);
+  const gearTrainingBonusChance = (player.equippedGear || [])
+    .filter((g) => g.remainingMatches > 0)
+    .reduce((sum, g) => sum + (g.trainingBonusChance ?? 0), 0);
   return {
     activeStaff,
     postMatchFatigueReduction: activeStaff.reduce((sum, s) => sum + s.postMatchFatigueReduction, 0),
@@ -374,13 +393,69 @@ export function getPersonalStaffSummary(player: PlayerProfile): {
       0.55,
       activeStaff.reduce((sum, s) => sum + s.trainingBonusStatChance, 0)
     ),
+    gearTrainingBonusChance: Math.min(0.4, gearTrainingBonusChance),
+  };
+}
+
+export function hasActiveFitnessCoach(player: PlayerProfile): boolean {
+  return (player.personalStaff || []).some(
+    (s) =>
+      s.remainingWeeks > 0 &&
+      (s.role === 'fitness' ||
+        s.role === 'medical_team' ||
+        s.id === 'staff_fitness_coach' ||
+        s.id === 'staff_world_class_medical')
+  );
+}
+
+export interface AgeCurveProfile {
+  phase: CareerPhase;
+  ageRangeLabel: string;
+  titleTh: string;
+  subtitleTh: string;
+  growthHintTh: string;
+  trainingBonusChance: number;
+  postMatchGrowthChance: number;
+}
+
+export function getAgeCurveProfile(age: number): AgeCurveProfile {
+  if (age <= 22) {
+    return {
+      phase: 'prospect',
+      ageRangeLabel: '17–22 ปี',
+      titleTh: 'ช่วงดาวรุ่ง (Wonderkid)',
+      subtitleTh: 'พัฒนาไวจากการซ้อมและลงสนาม',
+      growthHintTh: 'มีโอกาสได้โบนัสค่าพลัง +1 จากการซ้อมเข้มข้นและลงเล่นสม่ำเสมอ',
+      trainingBonusChance: 0.42,
+      postMatchGrowthChance: 0.78,
+    };
+  }
+  if (age <= 29) {
+    return {
+      phase: 'prime',
+      ageRangeLabel: '23–29 ปี',
+      titleTh: 'ช่วงพีค (Prime Era)',
+      subtitleTh: 'สภาพร่างกายเต็ม 100% · ดึงศักยภาพ POT เต็มพิกัด',
+      growthHintTh: 'ฟื้นตัวไว รักษาความฟิตได้ยอดเยี่ยม และพัฒนาถึงเพดาน POT เต็ม 100%',
+      trainingBonusChance: 0.16,
+      postMatchGrowthChance: 0.62,
+    };
+  }
+  return {
+    phase: 'veteran',
+    ageRangeLabel: '30+ ปี',
+    titleTh: 'ช่วงจอมเก๋า (Veteran)',
+    subtitleTh: 'สปีด/กายภาพเริ่มลดตามวัย · ชดเชยด้วยเซนส์บอลและ Passing',
+    growthHintTh: 'ประสบการณ์ช่วยยกระดับฟอร์มในสนาม (จ้างโค้ชฟิตเนสช่วยชะลอค่าพลังตกได้)',
+    trainingBonusChance: 0,
+    postMatchGrowthChance: 0.45,
   };
 }
 
 export function getWeeklyAssetReputationBonus(player: PlayerProfile): number {
   const assets = player.ownedAssets || [];
   if (assets.length === 0) return 0;
-  return Math.min(4, assets.reduce((sum, a) => sum + a.weeklyReputationGain, 0));
+  return Math.min(6, assets.reduce((sum, a) => sum + a.weeklyReputationGain, 0));
 }
 
 export function createEmptyIntlCareer(): InternationalCareerRecord {
@@ -441,15 +516,91 @@ export function generateBaseStats(pos: Position, age: number): PlayerStats {
   };
 }
 
+export const PERSONAL_AGENTS: PersonalAgentDef[] = [
+  {
+    tier: 'local',
+    nameTh: 'เอเย่นต์ท้องถิ่น',
+    nameEn: 'Local Sports Agent',
+    taglineTh: 'นายหน้าประจำประเทศ ดูแลสัญญาเริ่มต้นคุ้มค่า ค่านายหน้าประหยัด',
+    commissionPct: 5,
+    retainerFee: 0,
+    bigClubPrestigeBoost: 2,
+    offerSpawnBonusPct: 10,
+    negotiationCeilingBoostPct: 8,
+    workPermitPointsBonus: 1,
+    perks: [
+      'เพิ่มโอกาสรับข้อเสนอใหม่ +10% (สโมสรระดับ +2 Rep)',
+      'ช่วยดันเพดานต่อรองค่าเหนื่อยและเงื่อนไข +8%',
+      'ผ่อนปรนเกณฑ์ Work Permit เบื้องต้น (+1 แต้ม GBE / -1 OVR)',
+    ],
+  },
+  {
+    tier: 'continental',
+    nameTh: 'เอเย่นต์ระดับทวีป',
+    nameEn: 'Continental Deal Broker',
+    taglineTh: 'เครือข่ายกว้างขวางระดับทวีป เปิดดีลทีมแกร่งพร้อมพลังต่อรองมืออาชีพ',
+    commissionPct: 10,
+    retainerFee: 12000,
+    bigClubPrestigeBoost: 5,
+    offerSpawnBonusPct: 25,
+    negotiationCeilingBoostPct: 18,
+    workPermitPointsBonus: 2,
+    perks: [
+      'เปิดทางสู่สโมสรใหญ่ระดับทวีป (+5 Rep, โอกาสข้อเสนอ +25%)',
+      'เพิ่มเพดานเจรจาค่าเหนื่อยและลดค่าฉีกสัญญา +18%',
+      'ผ่อนปรนเกณฑ์ Work Permit ลีกรอง/ยุโรป (+2 แต้ม GBE / -3 OVR)',
+    ],
+  },
+  {
+    tier: 'super_agent',
+    nameTh: 'ซูเปอร์เอเย่นต์ระดับโลก',
+    nameEn: 'Global Super-Agent',
+    taglineTh: 'นายหน้ามือทองระดับโลก ดีลตรงทีมยักษ์ใหญ่ 5 ลีกดัง พร้อมทีมกฎหมาย Work Permit',
+    commissionPct: 15,
+    retainerFee: 45000,
+    bigClubPrestigeBoost: 9,
+    offerSpawnBonusPct: 45,
+    negotiationCeilingBoostPct: 30,
+    workPermitPointsBonus: 4,
+    perks: [
+      'ดึงดูดยักษ์ใหญ่ระดับโลก & 5 ลีกดัง (+9 Rep, โอกาสข้อเสนอ +45%)',
+      'อำนาจต่อรองสูงสุด +30% ช่วยกดค่าฉีกสัญญาและขอตัวจริงง่ายขึ้น',
+      'ทีมกฎหมายผ่อนปรน Work Permit เข้มงวดสูงสุด (+4 แต้ม GBE / -5 OVR)',
+    ],
+  },
+];
+
+export function getPersonalAgentDef(tier?: PersonalAgentTier | null): PersonalAgentDef | null {
+  if (!tier) return null;
+  return PERSONAL_AGENTS.find((a) => a.tier === tier) ?? null;
+}
+
+export function computeNetWeeklyWage(
+  grossWage: number,
+  agent?: ActivePersonalAgent | null
+): { gross: number; commissionPct: number; commissionFee: number; netWage: number } {
+  const commissionPct = agent ? clamp(agent.commissionPct, 0, 25) : 0;
+  const commissionFee = commissionPct > 0 ? Math.round((grossWage * commissionPct) / 100) : 0;
+  return {
+    gross: grossWage,
+    commissionPct,
+    commissionFee,
+    netWage: Math.max(0, grossWage - commissionFee),
+  };
+}
+
 export function evaluateWorkPermit(
   nationalityCode: string,
   playerOvr: number,
   currentLeagueId: string,
   targetLeague: League,
-  clubForeignUsed: number
+  clubForeignUsed: number,
+  agentTier?: PersonalAgentTier | null
 ): WorkPermitCheck {
   const country = getCountryByCode(nationalityCode);
   const currentLeague = getLeagueById(currentLeagueId);
+  const agentDef = getPersonalAgentDef(agentTier);
+  const agentPointsBonus = agentDef?.workPermitPointsBonus ?? 0;
 
   if (country.code === targetLeague.countryCode) {
     return {
@@ -492,30 +643,48 @@ export function evaluateWorkPermit(
   }
 
   if (targetLeague.workPermitStrictness === 'Strict') {
-    const points =
+    const basePoints =
       (playerOvr >= 74 ? 12 : playerOvr >= 68 ? 7 : 3) +
       (country.footballRank >= 80 ? 8 : country.footballRank >= 65 ? 5 : 2) +
       (currentLeague.tier === 1 && currentLeague.prestige >= 75 ? 6 : 2);
-    if (points < 15) {
+    const totalPoints = basePoints + agentPointsBonus;
+    if (totalPoints < 15) {
       return {
         eligible: false,
         statusLabel: 'ไม่ผ่านเกณฑ์ Work Permit (GBE)',
-        reason: `คะแนน GBE (${points}/15) ไม่ถึงเกณฑ์ ต้องมี OVR 72+ หรือเล่นลีก Tier 1 ระดับสูงก่อน`,
+        reason: `คะแนน GBE (${totalPoints}/15) ไม่ถึงเกณฑ์ ต้องมี OVR 72+, เล่นลีก Tier 1 ระดับสูง หรือจ้างเอเย่นต์ระดับสูงช่วยยื่นอุทธรณ์`,
+      };
+    }
+    if (basePoints < 15 && agentDef) {
+      return {
+        eligible: true,
+        statusLabel: 'ผ่านเกณฑ์ Work Permit (อุทธรณ์ผ่านเอเย่นต์)',
+        reason: `${agentDef.nameTh} ช่วยยื่นเคสพิเศษผ่านเกณฑ์ GBE (${basePoints}+${agentPointsBonus}=${totalPoints}/15)`,
       };
     }
     return {
       eligible: true,
       statusLabel: 'ผ่านเกณฑ์ Work Permit',
-      reason: `คะแนน GBE (${points}/15) ผ่านเกณฑ์ลงทะเบียน`,
+      reason: `คะแนน GBE (${totalPoints}/15) ผ่านเกณฑ์ลงทะเบียน`,
     };
   }
 
   if (targetLeague.workPermitStrictness === 'Moderate') {
-    if (playerOvr < 62 && country.footballRank < 60) {
+    const ovrEase =
+      agentTier === 'super_agent' ? 5 : agentTier === 'continental' ? 3 : agentTier === 'local' ? 1 : 0;
+    const minOvrReq = Math.max(55, 62 - ovrEase);
+    if (playerOvr < minOvrReq && country.footballRank < 60) {
       return {
         eligible: false,
         statusLabel: 'รอการอนุมัติวีซ่านักกีฬา',
-        reason: 'ค่าพลัง OVR ยังไม่ถึงเกณฑ์ขั้นต่ำสำหรับผู้เล่นต่างชาติในลีกนี้ (62+)',
+        reason: `ค่าพลัง OVR ยังไม่ถึงเกณฑ์ขั้นต่ำสำหรับผู้เล่นต่างชาติในลีกนี้ (${minOvrReq}+)`,
+      };
+    }
+    if (playerOvr < 62 && agentDef) {
+      return {
+        eligible: true,
+        statusLabel: 'ผ่านเกณฑ์วีซ่า (รับรองโดยเอเย่นต์)',
+        reason: `${agentDef.nameTh} ลดเกณฑ์คัดกรองเหลือ OVR ${minOvrReq}+ (เหลือโควตาต่างชาติ ${clubForeignUsed}/${targetLeague.foreignQuotaMax})`,
       };
     }
     return {
@@ -629,6 +798,9 @@ export function createNewCareer(
     ownedAssets: [],
     intlCareer: createEmptyIntlCareer(),
     europeanCareer: createEmptyEuropeanCareer(),
+    marketValueBoostPct: 0,
+    individualAwards: [],
+    peakOvr: ovr,
   };
 
   const contract: Contract = {
@@ -690,6 +862,10 @@ export function createNewCareer(
     europeanCompetitions: initialEuropean,
     pendingEuropeanMatch: null,
     europeanQualificationNote: null,
+    pendingAwardsCeremony: null,
+    awardCeremonyHistory: [],
+    personalAgent: null,
+    careerRival: generateCareerRival(player, contract, 1),
   };
 
   const hydratedInitial: CareerSave = {
@@ -935,16 +1111,20 @@ export function migrateSave(raw: CareerSave): CareerSave {
   const migratedOffers: TransferOffer[] = [];
   for (const o of raw.pendingOffers || []) {
     const offerClub = getClubById(resolveClubId(o.clubId));
-    if (seenOfferClubs.has(offerClub.id) || offerClub.id === resolvedContractClub.id) {
+    const isRenewal = Boolean(o.isRenewal && offerClub.id === resolvedContractClub.id);
+    const dedupKey = isRenewal ? `renewal_${offerClub.id}` : offerClub.id;
+    if (seenOfferClubs.has(dedupKey) || (!isRenewal && offerClub.id === resolvedContractClub.id)) {
       continue;
     }
-    seenOfferClubs.add(offerClub.id);
+    seenOfferClubs.add(dedupKey);
     migratedOffers.push({
       ...o,
       clubId: offerClub.id,
       leagueId: offerClub.leagueId,
+      isRenewal,
       appearanceBonus: o.appearanceBonus ?? Math.round((o.wageWeekly * 0.12) / 50) * 50,
       goalBonus: o.goalBonus ?? Math.round((o.wageWeekly * 0.2) / 50) * 50,
+      initialReleaseClause: o.initialReleaseClause ?? o.releaseClause,
       negotiationStatus: o.negotiationStatus ?? 'initial',
       negotiationRound: o.negotiationRound ?? 1,
       clubPatience: o.clubPatience ?? 85,
@@ -1038,6 +1218,14 @@ export function migrateSave(raw: CareerSave): CareerSave {
             : [],
         }
       : createEmptyEuropeanCareer(),
+    marketValueBoostPct: raw.player.marketValueBoostPct ?? 0,
+    individualAwards: Array.isArray(raw.player.individualAwards)
+      ? raw.player.individualAwards.map((a) => ({
+          ...a,
+          clubId: resolveClubId(a.clubId),
+        }))
+      : [],
+    peakOvr: Math.max(raw.player.peakOvr ?? 0, raw.player.ovr || 50),
   };
 
   const seenRumorClubs = new Set<string>();
@@ -1147,10 +1335,29 @@ export function migrateSave(raw: CareerSave): CareerSave {
       : createEuropeanSeasonState(currentSeasonNum, mergedStandings, expectedTotalWeeks),
     pendingEuropeanMatch: raw.pendingEuropeanMatch ?? null,
     europeanQualificationNote: raw.europeanQualificationNote ?? null,
+    pendingAwardsCeremony: raw.pendingAwardsCeremony ?? null,
+    awardCeremonyHistory: Array.isArray(raw.awardCeremonyHistory)
+      ? raw.awardCeremonyHistory
+      : [],
+    personalAgent: raw.personalAgent ?? null,
+    careerRival:
+      raw.careerRival && raw.careerRival.clubId
+        ? {
+            ...raw.careerRival,
+            clubId: resolveClubId(raw.careerRival.clubId),
+            leagueId: getClubById(resolveClubId(raw.careerRival.clubId)).leagueId,
+            individualAwardTitles: Array.isArray(raw.careerRival.individualAwardTitles)
+              ? raw.careerRival.individualAwardTitles
+              : [],
+          }
+        : generateCareerRival(migratedPlayer, migratedContract, currentSeasonNum),
     weeklyEvents:
       raw.weeklyEvents && raw.weeklyEvents.length >= 4
         ? raw.weeklyEvents
         : undefined,
+    retireAtSeasonEnd: Boolean(raw.retireAtSeasonEnd),
+    pendingRetirement: raw.pendingRetirement ?? null,
+    retirementSummary: raw.retirementSummary ?? null,
   };
 
   let hydratedSave: CareerSave = {
@@ -1381,7 +1588,17 @@ export function performTraining(
     };
   }
 
-  const growthCapFactor = player.stats[focus] >= player.potential ? 0.25 : 1;
+  const ageCurve = getAgeCurveProfile(player.age);
+  const atPotentialCap = player.stats[focus] >= player.potential;
+  const isVeteranPhysicalDeclineStat =
+    player.age >= 32 && (focus === 'pace' || focus === 'physical');
+  const growthCapFactor = atPotentialCap
+    ? player.age >= 23 && player.age <= 29
+      ? 0.35
+      : 0.25
+    : isVeteranPhysicalDeclineStat
+    ? 0.65
+    : 1;
   const baseGain =
     intensity === 'light'
       ? 1
@@ -1393,12 +1610,39 @@ export function performTraining(
       ? 2
       : 3;
   const boostBonus = hasBoost ? 1 : 0;
+  const focusAlignedBonusChance = staffSummary.activeStaff.reduce((acc, s) => {
+    if (s.role === 'fitness' && (focus === 'physical' || focus === 'pace')) return acc + 0.2;
+    if (s.role === 'performance' && (focus === 'passing' || focus === 'shooting')) return acc + 0.2;
+    return acc;
+  }, 0);
+  const combinedTrainingBonusChance = Math.min(
+    0.72,
+    staffSummary.trainingBonusStatChance +
+      staffSummary.gearTrainingBonusChance +
+      focusAlignedBonusChance
+  );
   const staffBonusTriggered =
-    staffSummary.trainingBonusStatChance > 0 && Math.random() < staffSummary.trainingBonusStatChance;
+    combinedTrainingBonusChance > 0 && Math.random() < combinedTrainingBonusChance;
+  const ageBonusTriggered =
+    !atPotentialCap &&
+    intensity !== 'light' &&
+    ageCurve.trainingBonusChance > 0 &&
+    Math.random() < ageCurve.trainingBonusChance;
+  const veteranPassingBonus =
+    player.age >= 30 && focus === 'passing' && intensity !== 'light' && Math.random() < 0.28;
+  const computedBaseGain = isVeteranPhysicalDeclineStat
+    ? intensity === 'light'
+      ? Math.random() < 0.5
+        ? 1
+        : 0
+      : 1
+    : Math.max(1, Math.round(baseGain * growthCapFactor));
   const actualGain =
-    Math.max(1, Math.round(baseGain * growthCapFactor)) +
+    computedBaseGain +
     boostBonus +
-    (staffBonusTriggered ? 1 : 0);
+    (staffBonusTriggered ? 1 : 0) +
+    (ageBonusTriggered ? 1 : 0) +
+    (veteranPassingBonus ? 1 : 0);
   const nextStats: PlayerStats = {
     ...player.stats,
     [focus]: clamp(player.stats[focus] + actualGain, 30, 99),
@@ -1406,10 +1650,12 @@ export function performTraining(
   const nextOvr = calculateOvr(nextStats, player.primaryPos);
 
   const noteParts: string[] = [];
+  if (ageBonusTriggered) noteParts.push('ดาวรุ่งพัฒนาไว +1');
+  if (veteranPassingBonus) noteParts.push('เก๋าเกม Passing +1');
   if (hasBoost) noteParts.push('โภชนาการ +1');
   if (hasShield) noteParts.push('Prehab ลดเจ็บ');
-  if (staffSummary.activeStaff.length > 0) {
-    noteParts.push(staffBonusTriggered ? 'ทีมงานส่วนตัว +1' : 'ทีมงานส่วนตัวลดล้า');
+  if (staffSummary.activeStaff.length > 0 || staffSummary.gearTrainingBonusChance > 0) {
+    noteParts.push(staffBonusTriggered ? 'ทีมงาน/แทร็กเกอร์ +1' : 'ทีมงานส่วนตัวลดล้า');
   }
   const buffNote = noteParts.length > 0 ? ` (${noteParts.join(' · ')})` : '';
 
@@ -1418,6 +1664,7 @@ export function performTraining(
       ...player,
       stats: nextStats,
       ovr: nextOvr,
+      peakOvr: Math.max(player.peakOvr ?? player.ovr, nextOvr),
       fatigue: clamp(projectedFatigue, 0, 100),
       morale: clamp(
         player.morale + (intensity === 'intense' ? 1 : 3) + (staffSummary.activeStaff.length > 0 ? 1 : 0),
@@ -1436,7 +1683,10 @@ export function performTraining(
       moraleDelta: (intensity === 'intense' ? 1 : 3) + (staffSummary.activeStaff.length > 0 ? 1 : 0),
       injured: false,
       injuryWeeks: 0,
-      message: `ฝึกซ้อมสำเร็จ! ค่าพลัง ${focus.toUpperCase()} เพิ่มขึ้น +${actualGain}${buffNote}`,
+      message:
+        actualGain > 0
+          ? `ฝึกซ้อมสำเร็จ! ค่าพลัง ${focus.toUpperCase()} เพิ่มขึ้น +${actualGain}${buffNote}`
+          : `ฝึกซ้อมประคองความฟิตเรียบร้อย (วัย ${player.age} ปีเน้นรักษาสภาพร่างกาย${buffNote})`,
     },
   };
 }
@@ -1902,8 +2152,9 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
         player: nextPlayer,
         standingsByLeague: nextStandings,
         lastMatch: injuryMatch,
-        bankBalance: save.bankBalance + contract.wageWeekly,
+        bankBalance: save.bankBalance + computeNetWeeklyWage(contract.wageWeekly, save.personalAgent).netWage,
         pendingInterview,
+        careerRival: advanceCareerRivalMatchWeek(save),
       }),
       { kind: 'MATCH', match: injuryMatch }
     );
@@ -1987,8 +2238,9 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
         },
         standingsByLeague: nextStandings,
         lastMatch: benchedMatch,
-        bankBalance: save.bankBalance + contract.wageWeekly,
+        bankBalance: save.bankBalance + computeNetWeeklyWage(contract.wageWeekly, save.personalAgent).netWage,
         pendingInterview,
+        careerRival: advanceCareerRivalMatchWeek(save),
       }),
       { kind: 'MATCH', match: benchedMatch }
     );
@@ -2001,10 +2253,16 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     (contract.role === 'Key Player' ? 1 : contract.role === 'Rotation' ? 0.8 : 0.65) *
     (startingChance >= 70 ? 1 : startingChance >= 45 ? 0.85 : 0.72);
   const ovrEdge = (effectiveProfile.effectiveOvr - league.difficulty * 0.85) * 0.014;
+  const veteranComposureBonus =
+    player.age >= 30
+      ? Math.min(3.4, (player.age - 29) * 0.52) +
+        (effectiveProfile.stats.passing >= 76 ? 1.4 : 0)
+      : 0;
   const perfScore = clamp(
     66 +
       (effectiveProfile.effectiveOvr - opponent.prestige) * 0.55 +
       (fatiguePenalty + moraleBonus + ovrEdge) * 35 +
+      veteranComposureBonus +
       (Math.random() * 22 - 11),
     42,
     98
@@ -2186,14 +2444,24 @@ function finalizePlayedMatch(
 
   const statGrowth: Partial<PlayerStats> = {};
   const nextStats: PlayerStats = { ...player.stats };
-  if (rating >= 7.3 || player.age <= 22) {
-    const focusKeys: (keyof PlayerStats)[] = isAtk
-      ? ['shooting', 'dribbling', 'pace']
-      : isMid
-      ? ['passing', 'dribbling', 'physical']
-      : ['defending', 'physical', 'passing'];
+  const postMatchCurve = getAgeCurveProfile(player.age);
+  if (rating >= 7.0 || player.age <= 22) {
+    const focusKeys: (keyof PlayerStats)[] =
+      player.age >= 30
+        ? [
+            'passing',
+            'passing',
+            isAtk ? 'shooting' : isMid ? 'dribbling' : 'defending',
+          ]
+        : isAtk
+        ? ['shooting', 'dribbling', 'pace']
+        : isMid
+        ? ['passing', 'dribbling', 'physical']
+        : ['defending', 'physical', 'passing'];
     const picked = focusKeys[Math.floor(Math.random() * focusKeys.length)];
-    if (nextStats[picked] < player.potential && (rating >= 7.6 || Math.random() < 0.55)) {
+    const qualifies =
+      rating >= 7.6 || Math.random() < postMatchCurve.postMatchGrowthChance;
+    if (nextStats[picked] < player.potential && qualifies) {
       nextStats[picked] = clamp(nextStats[picked] + 1, 30, 99);
       statGrowth[picked] = 1;
     }
@@ -2227,17 +2495,22 @@ function finalizePlayedMatch(
     100
   );
 
+  const doubleBigMatchBonus = Boolean(spotlight) && rating >= 8.0;
   let spotlightMet = false;
   let spotlightBonusEarned = 0;
   let spotlightMoraleDelta = 0;
   let spotlightRepDelta = 0;
   if (spotlight) {
     spotlightMet =
-      teamScore > opponentScore || (teamScore === opponentScore && rating >= 7.2) || motm;
+      teamScore > opponentScore ||
+      (teamScore === opponentScore && rating >= 7.2) ||
+      motm ||
+      doubleBigMatchBonus;
     if (spotlightMet) {
+      const bonusMultiplier = doubleBigMatchBonus ? 2 : 1;
       spotlightBonusEarned = spotlight.moneyBonus;
-      spotlightMoraleDelta = spotlight.moraleBonus;
-      spotlightRepDelta = spotlight.reputationBonus;
+      spotlightMoraleDelta = spotlight.moraleBonus * bonusMultiplier;
+      spotlightRepDelta = spotlight.reputationBonus * bonusMultiplier;
     } else if (spotlight.kind === 'derby' && teamScore < opponentScore && rating < 6.5) {
       spotlightMoraleDelta = -4;
       spotlightRepDelta = -2;
@@ -2296,6 +2569,7 @@ function finalizePlayedMatch(
     ...player,
     stats: nextStats,
     ovr: nextOvr,
+    peakOvr: Math.max(player.peakOvr ?? player.ovr, nextOvr),
     fatigue: nextFatigue,
     morale: nextMorale,
     reputation: nextReputation,
@@ -2364,6 +2638,7 @@ function finalizePlayedMatch(
     spotlightTitle: spotlight?.title,
     spotlightMetExpectation: spotlight ? spotlightMet : undefined,
     spotlightBonusEarned: spotlightBonusEarned > 0 ? spotlightBonusEarned : undefined,
+    spotlightDoubleBonus: spotlightMet && doubleBigMatchBonus ? true : undefined,
   };
 
   const logEntries: CareerLogEntry[] = [
@@ -2381,7 +2656,9 @@ function finalizePlayedMatch(
       season,
       week,
       type: 'MATCH',
-      text: `ทำภารกิจเกมใหญ่สำเร็จ (${spotlight.title}): โบนัส +€${spotlightBonusEarned.toLocaleString()}, ขวัญ +${spotlight.moraleBonus}, ชื่อเสียง +${spotlight.reputationBonus}`,
+      text: doubleBigMatchBonus
+        ? `ฟอร์มระดับซูเปอร์สตาร์ในเกมหยุดโลก! (${spotlight.title}) เรตติ้ง ${rating} (8.0+) รับชื่อเสียง +${spotlightRepDelta} (x2) & ขวัญ +${spotlightMoraleDelta} (x2), โบนัส +€${spotlightBonusEarned.toLocaleString()}`
+        : `ทำภารกิจเกมใหญ่สำเร็จ (${spotlight.title}): โบนัส +€${spotlightBonusEarned.toLocaleString()}, ขวัญ +${spotlightMoraleDelta}, ชื่อเสียง +${spotlightRepDelta}`,
     });
   }
 
@@ -2402,6 +2679,7 @@ function finalizePlayedMatch(
   );
 
   const pendingInterview = generatePostMatchInterview(save, matchResult);
+  const nextRival = advanceCareerRivalMatchWeek(save);
 
   let postMatchSave = evaluateObjectiveProgress(
     advanceCalendar({
@@ -2415,10 +2693,14 @@ function finalizePlayedMatch(
       standingsByLeague: nextStandings,
       lastMatch: matchResult,
       careerLogs: [...expiredGearLogs, ...logEntries, ...save.careerLogs].slice(0, 60),
-      bankBalance: save.bankBalance + contract.wageWeekly + bonusEarned,
+      bankBalance:
+        save.bankBalance +
+        computeNetWeeklyWage(contract.wageWeekly, save.personalAgent).netWage +
+        bonusEarned,
       clubSquad: updatedSquad,
       pendingInterview,
       pendingInjuryEvent: postMatchPendingInjury,
+      careerRival: nextRival,
     }),
     { kind: 'MATCH', match: matchResult }
   );
@@ -2862,7 +3144,7 @@ export function prepareLiveMatch(
           },
           standingsByLeague: nextStandings,
           lastMatch: benchedMatch,
-          bankBalance: save.bankBalance + save.contract.wageWeekly,
+          bankBalance: save.bankBalance + computeNetWeeklyWage(save.contract.wageWeekly, save.personalAgent).netWage,
           pendingInterview,
         }),
         { kind: 'MATCH', match: benchedMatch }
@@ -3453,11 +3735,16 @@ function tickWeeklyStaffAndAssets(
   }
   const repBonus = getWeeklyAssetReputationBonus(player);
   const nextRep = repBonus > 0 ? clamp((player.reputation ?? 40) + repBonus, 0, 99) : player.reputation;
+  const hasVillaAsset = (player.ownedAssets || []).some((a) => a.tier === 'villa');
+  const nextTeammate = hasVillaAsset
+    ? clamp((player.teammateRelation ?? 75) + 1, 0, 100)
+    : player.teammateRelation;
   return {
     nextPlayer: {
       ...player,
       personalStaff: nextStaff,
       reputation: nextRep,
+      teammateRelation: nextTeammate,
     },
     logs,
   };
@@ -3469,9 +3756,17 @@ function advanceCalendar(save: CareerSave): CareerSave {
     save.season,
     save.week
   );
+  const primeRecoveryDrop = rawTickedPlayer.age >= 23 && rawTickedPlayer.age <= 29 ? 3 : 2;
+  const hasPoolHouseRecovery = (rawTickedPlayer.ownedAssets || []).some(
+    (a) => a.tier === 'pool_house' || a.tier === 'villa'
+  );
+  const weeklyRecoveryTotal = primeRecoveryDrop + (hasPoolHouseRecovery ? 2 : 0);
   const tickedPlayer: PlayerProfile =
     rawTickedPlayer.injuryWeeks === 0
-      ? { ...rawTickedPlayer, fatigue: clamp(rawTickedPlayer.fatigue - 2, 0, 100) }
+      ? {
+          ...rawTickedPlayer,
+          fatigue: clamp(rawTickedPlayer.fatigue - weeklyRecoveryTotal, 0, 100),
+        }
       : rawTickedPlayer;
   const totalWeeks = Math.max(
     getLeagueTotalMatches(save.contract.leagueId),
@@ -3495,6 +3790,23 @@ function advanceCalendar(save: CareerSave): CareerSave {
         ? Number((seasonRatings.reduce((a, b) => a + b, 0) / seasonRatings.length).toFixed(2))
         : 0;
 
+    const finishedEuro = finalizeEuropeanSeasonAtYearEnd(
+      save.europeanCompetitions,
+      save.season,
+      save.standingsByLeague,
+      totalWeeks
+    );
+
+    const awardsCeremony = buildSeasonAwardsCeremony({
+      save,
+      tickedPlayer,
+      standings,
+      finishedEuro,
+      leagueRank,
+      wonTitle,
+      seasonAvgRating,
+    });
+
     const seasonRecord: SeasonSummaryRecord = {
       season: save.season,
       clubId: resolvedClubId,
@@ -3506,6 +3818,7 @@ function advanceCalendar(save: CareerSave): CareerSave {
       avgRating: seasonAvgRating,
       leagueRank,
       wonTitle,
+      awardsWon: awardsCeremony.userWonAwardIds,
     };
 
     const logs = [...weeklyLogs, ...save.careerLogs];
@@ -3528,13 +3841,66 @@ function advanceCalendar(save: CareerSave): CareerSave {
       });
     }
 
-    // Finalize any remaining European Cup rounds for the finished season & determine next season qualifiers
-    const finishedEuro = finalizeEuropeanSeasonAtYearEnd(
-      save.europeanCompetitions,
-      save.season,
-      save.standingsByLeague,
-      totalWeeks
-    );
+    // Age Curve Season-End Progression & Decline
+    let agedStats: PlayerStats = { ...tickedPlayer.stats };
+    const fitnessCoachProtected = hasActiveFitnessCoach(tickedPlayer);
+    if (nextAge >= 30) {
+      const rawPaceDrop = nextAge >= 36 ? 3 : nextAge >= 33 ? 2 : 1;
+      const rawPhysDrop = nextAge >= 36 ? 2 : nextAge >= 33 ? 1 : 1;
+      const paceDrop = fitnessCoachProtected ? Math.max(0, rawPaceDrop - 1) : rawPaceDrop;
+      const physDrop = fitnessCoachProtected
+        ? nextAge <= 33
+          ? 0
+          : Math.max(0, rawPhysDrop - 1)
+        : rawPhysDrop;
+      const passingGain = tickedPlayer.seasonApps >= 8 && agedStats.passing < 96 ? 1 : 0;
+
+      agedStats = {
+        ...agedStats,
+        pace: clamp(agedStats.pace - paceDrop, 35, 99),
+        physical: clamp(agedStats.physical - physDrop, 38, 99),
+        passing: clamp(agedStats.passing + passingGain, 35, 99),
+      };
+
+      const ageSummaryParts: string[] = [];
+      if (paceDrop > 0) ageSummaryParts.push(`Pace -${paceDrop}`);
+      if (physDrop > 0) ageSummaryParts.push(`Physical -${physDrop}`);
+      if (passingGain > 0) ageSummaryParts.push(`Passing +${passingGain} (ประสบการณ์)`);
+      if (fitnessCoachProtected) ageSummaryParts.push('โค้ชฟิตเนสช่วยชะลอสภาพตก');
+      if (ageSummaryParts.length > 0) {
+        logs.unshift({
+          id: `age_curve_${save.season}_${Date.now()}`,
+          season: save.season,
+          week: save.week,
+          type: 'TRAINING',
+          text: `ช่วงอายุ ${nextAge} ปี (จอมเก๋า): ${ageSummaryParts.join(' · ')}`,
+        });
+      }
+    }
+    const agedOvr = calculateOvr(agedStats, tickedPlayer.primaryPos);
+    const updatedPeakOvr = Math.max(tickedPlayer.peakOvr ?? tickedPlayer.ovr, agedOvr);
+
+    const retiringNow = Boolean(save.retireAtSeasonEnd || nextAge >= 38);
+    const pendingRetirement = retiringNow
+      ? {
+          forcedByMaxAge: nextAge >= 38 && !save.retireAtSeasonEnd,
+          finalSeason: save.season,
+          retiredAge: nextAge,
+        }
+      : null;
+    if (retiringNow) {
+      logs.unshift({
+        id: `retire_pending_${save.season}_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'TROPHY',
+        text:
+          nextAge >= 38 && !save.retireAtSeasonEnd
+            ? `ปิดฉากเส้นทางลูกหนังอาชีพอย่างสมเกียรติในวัย ${nextAge} ปี!`
+            : `ปิดฉากฤดูกาลอำลาสนามอย่างยิ่งใหญ่ตามที่ประกาศไว้ในวัย ${nextAge} ปี!`,
+      });
+    }
+
     const nextSeasonEuro = createEuropeanSeasonState(
       save.season + 1,
       save.standingsByLeague,
@@ -3568,16 +3934,35 @@ function advanceCalendar(save: CareerSave): CareerSave {
       });
     }
 
+    const updatedCareerRival = save.careerRival
+      ? advanceCareerRivalSeasonEnd(
+          save.careerRival,
+          save.season,
+          nextAge,
+          save.standingsByLeague,
+          awardsCeremony.userWonAwardIds
+        )
+      : generateCareerRival(
+          { ...tickedPlayer, age: nextAge },
+          save.contract,
+          save.season + 1
+        );
+
+    const seasonResetFatigue = nextAge >= 23 && nextAge <= 29 ? 5 : 8;
+
     const updatedSave: CareerSave = {
       ...save,
-      season: save.season + 1,
-      week: 1,
+      season: retiringNow ? save.season : save.season + 1,
+      week: retiringNow ? save.totalWeeksInSeason : 1,
       totalWeeksInSeason: nextSeasonTotalWeeks,
-      transferWindowOpen: true,
+      transferWindowOpen: !retiringNow,
       player: {
         ...tickedPlayer,
         age: nextAge,
-        fatigue: 8,
+        stats: agedStats,
+        ovr: agedOvr,
+        peakOvr: updatedPeakOvr,
+        fatigue: seasonResetFatigue,
         careerTrophies: tickedPlayer.careerTrophies + (wonTitle ? 1 : 0),
         seasonApps: 0,
         seasonGoals: 0,
@@ -3595,10 +3980,23 @@ function advanceCalendar(save: CareerSave): CareerSave {
       seasonHistory: [seasonRecord, ...(save.seasonHistory ?? [])],
       europeanCompetitions: nextSeasonEuro,
       pendingEuropeanMatch: null,
-      europeanQualificationNote: euroQualNote,
+      europeanQualificationNote: retiringNow ? null : euroQualNote,
+      pendingAwardsCeremony: awardsCeremony,
+      careerRival: updatedCareerRival,
+      retireAtSeasonEnd: false,
+      pendingRetirement,
     };
-    updatedSave.pendingOffers = generateTransferOffers(updatedSave, save.contract.requestReason);
+    const transferOffers = generateTransferOffers(updatedSave, save.contract.requestReason);
+    if (nextYearsLeft <= 1) {
+      const renewalOffer = buildCurrentClubRenewalOffer(updatedSave);
+      updatedSave.pendingOffers = [renewalOffer, ...transferOffers];
+    } else {
+      updatedSave.pendingOffers = transferOffers;
+    }
     updatedSave.weeklyEvents = generateWeeklyOffPitchEvents(updatedSave);
+    if (retiringNow) {
+      return evaluateCareerMilestones(updatedSave);
+    }
     const withIntl = evaluateNationalTeamCallup(
       updatedSave,
       'season_end',
@@ -4258,6 +4656,46 @@ const VIP_ASSET_OFF_PITCH_TEMPLATES: {
       },
     },
   },
+  {
+    requiredTier: 'supercar',
+    template: {
+      key: 'vip_supercar_sponsor_deal',
+      category: 'FANS',
+      title: 'ดีลสปอนเซอร์แบรนด์หรูระดับโลกติดต่อส่วนตัว',
+      buildDescription: () =>
+        'ความโดดเด่นจากซุปเปอร์คาร์รุ่นท็อปและภาพลักษณ์ระดับดาวดัง ดึงดูดแบรนด์ระดับโลกยื่นข้อเสนอพรีเซนเตอร์พิเศษ',
+      buildOptions: ({ ovr }) => {
+        const fee = Math.round((7500 + Math.max(0, ovr - 68) * 350) / 100) * 100;
+        return [
+          {
+            id: 'sign_luxury_sponsor',
+            label: `เซ็นสัญญาสปอนเซอร์พรีเซนเตอร์ (+€${fee.toLocaleString()})`,
+            effectHint: `เงิน +€${fee.toLocaleString()} · ชื่อเสียง +6 · ขวัญ +4`,
+            moraleDelta: 4,
+            fatigueDelta: 2,
+            teammateDelta: 0,
+            managerDelta: 1,
+            boardDelta: 3,
+            reputationDelta: 6,
+            moneyDelta: fee,
+            resultText: `ดีลสปอนเซอร์ลุล่วงอย่างสวยงาม รับเงินสนับสนุนเข้าบัญชี €${fee.toLocaleString()}`,
+          },
+          {
+            id: 'invite_teammates_trackday',
+            label: 'เชิญเพื่อนร่วมทีมจัดทริป Track Day กระชับมิตร',
+            effectHint: 'เพื่อน +10 · ขวัญ +6 · ชื่อเสียง +4',
+            moraleDelta: 6,
+            fatigueDelta: 3,
+            teammateDelta: 10,
+            managerDelta: 2,
+            boardDelta: 1,
+            reputationDelta: 4,
+            resultText: 'บรรยากาศในทีมคึกคักสุดขีด เพื่อนร่วมทีมประทับใจความเป็นกันเองของคุณ',
+          },
+        ];
+      },
+    },
+  },
 ];
 
 const WEEKDAY_LABELS = ['วันจันทร์', 'วันอังคาร', 'วันพุธ', 'วันพฤหัสบดี', 'วันศุกร์'];
@@ -4560,15 +4998,221 @@ export function processTransferRequest(
   return { nextSave: finalSave, approved: true, verdictMessage };
 }
 
+export function hirePersonalAgent(
+  save: CareerSave,
+  tier: PersonalAgentTier
+): { ok: boolean; error?: string; nextSave: CareerSave } {
+  const def = getPersonalAgentDef(tier);
+  if (!def) {
+    return { ok: false, error: 'ไม่พบข้อมูลเอเย่นต์ระดับนี้', nextSave: save };
+  }
+  if (save.personalAgent?.tier === tier) {
+    return { ok: false, error: 'คุณกำลังใช้บริการเอเย่นต์รายนี้อยู่แล้ว', nextSave: save };
+  }
+  if (save.bankBalance < def.retainerFee) {
+    return {
+      ok: false,
+      error: `เงินไม่พอสำหรับค่าเซ็นเอเย่นต์ €${def.retainerFee.toLocaleString()}`,
+      nextSave: save,
+    };
+  }
+
+  const nextAgent: ActivePersonalAgent = {
+    tier: def.tier,
+    nameTh: def.nameTh,
+    commissionPct: def.commissionPct,
+    hiredSeason: save.season,
+    hiredWeek: save.week,
+  };
+
+  // Re-evaluate pending offers' work permits & negotiation ceilings immediately with the new agent
+  const refreshedOffers = (save.pendingOffers || []).map((offer) => {
+    const club = getClubById(offer.clubId);
+    const league = getLeagueById(offer.leagueId);
+    const workPermit = offer.isRenewal
+      ? offer.workPermit
+      : evaluateWorkPermit(
+          save.player.nationalityCode,
+          save.player.ovr,
+          save.contract.leagueId,
+          league,
+          club.foreignSlotsUsed,
+          def.tier
+        );
+    const boostedCeiling = Math.max(
+      offer.maxWageCeiling,
+      Math.round((offer.wageWeekly * (1.28 + def.negotiationCeilingBoostPct / 100)) / 50) * 50
+    );
+    return {
+      ...offer,
+      workPermit,
+      maxWageCeiling: offer.negotiationStatus === 'walked_away' ? offer.maxWageCeiling : boostedCeiling,
+    };
+  });
+
+  const nextSave: CareerSave = {
+    ...save,
+    bankBalance: save.bankBalance - def.retainerFee,
+    personalAgent: nextAgent,
+    pendingOffers: refreshedOffers,
+    careerLogs: [
+      {
+        id: `agent_hire_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'TRANSFER' as const,
+        text: `เซ็นสัญญาจ้าง ${def.nameTh} (ส่วนแบ่ง ${def.commissionPct}%${
+          def.retainerFee > 0 ? ` · ค่าดำเนินการ €${def.retainerFee.toLocaleString()}` : ''
+        })`,
+      },
+      ...save.careerLogs,
+    ].slice(0, 60),
+  };
+
+  return { ok: true, nextSave };
+}
+
+export function dismissPersonalAgent(save: CareerSave): CareerSave {
+  if (!save.personalAgent) return save;
+  const prevName = save.personalAgent.nameTh;
+  return {
+    ...save,
+    personalAgent: null,
+    careerLogs: [
+      {
+        id: `agent_dismiss_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'TRANSFER' as const,
+        text: `ยกเลิกสัญญากับ ${prevName} (กลับมาจัดการสัญญาด้วยตัวเอง ไม่มีหักค่านายหน้า)`,
+      },
+      ...save.careerLogs,
+    ].slice(0, 60),
+  };
+}
+
+function buildCurrentClubRenewalOffer(save: CareerSave): TransferOffer {
+  const { player, contract } = save;
+  const club = getClubById(contract.clubId);
+  const league = getLeagueById(contract.leagueId);
+  const agentDef = getPersonalAgentDef(save.personalAgent?.tier);
+
+  const recommendedRole: SquadRole =
+    player.ovr >= club.prestige + 4
+      ? 'Key Player'
+      : player.ovr >= club.prestige - 3
+      ? 'Rotation'
+      : contract.role;
+  const role: SquadRole =
+    recommendedRole === 'Key Player' || contract.role === 'Key Player'
+      ? 'Key Player'
+      : recommendedRole;
+
+  const targetLeagueMatches = getLeagueTotalMatches(league.id);
+  const annualWageScale = Math.max(0.75, Math.min(1.0, 26 / targetLeagueMatches));
+  const marketWage =
+    league.avgWeeklyWage *
+    club.wageBudgetTier *
+    (role === 'Key Player' ? 1.24 : role === 'Rotation' ? 0.96 : 0.75) *
+    annualWageScale;
+
+  const agentBump = 1 + (agentDef ? agentDef.negotiationCeilingBoostPct * 0.003 : 0);
+  const wageWeekly = Math.max(
+    Math.round((contract.wageWeekly * 1.1) / 50) * 50,
+    Math.round((marketWage * agentBump) / 50) * 50
+  );
+  const appearanceBonus = Math.max(
+    contract.appearanceBonus ?? 150,
+    Math.round((wageWeekly * 0.14) / 50) * 50
+  );
+  const goalBonus = Math.max(
+    contract.goalBonus ?? 200,
+    Math.round((wageWeekly * 0.2) / 50) * 50
+  );
+  const contractYears = player.age <= 24 ? 4 : 3;
+  const playerMarketVal = calculatePlayerMarketValue(save);
+  const releaseClause = Math.max(
+    Math.round((wageWeekly * 52 * 4.8) / 1000) * 1000,
+    Math.round((playerMarketVal * 1.25) / 1000) * 1000
+  );
+  const signingBonus = Math.round((wageWeekly * 4) / 100) * 100;
+  const ceilingMult = 1.26 + (agentDef ? agentDef.negotiationCeilingBoostPct / 100 : 0) + (player.ovr >= club.prestige ? 0.1 : 0);
+
+  return {
+    id: `renewal_${club.id}_${Date.now()}`,
+    clubId: club.id,
+    leagueId: league.id,
+    isRenewal: true,
+    wageWeekly,
+    appearanceBonus,
+    goalBonus,
+    contractYears,
+    role,
+    signingBonus,
+    releaseClause,
+    initialReleaseClause: releaseClause,
+    transferFee: 0,
+    workPermit: {
+      eligible: true,
+      statusLabel: 'ต่อสัญญาสโมสรปัจจุบัน',
+      reason: `สโมสร ${club.name} ยื่นข้อเสนอต่อสัญญาฉบับใหม่พร้อมปรับค่าเหนื่อย`,
+    },
+    pitchNote: `${club.name} ต้องการรั้งตัวคุณเป็นกำลังสำคัญในแผนระยะยาว`,
+    negotiationStatus: 'initial',
+    negotiationRound: 1,
+    clubPatience: agentDef?.tier === 'super_agent' ? 95 : 90,
+    maxWageCeiling: Math.round((wageWeekly * ceilingMult) / 50) * 50,
+  };
+}
+
+export function createCurrentClubRenewalOffer(save: CareerSave): {
+  nextSave: CareerSave;
+  offer: TransferOffer;
+  alreadyExists: boolean;
+} {
+  const currentClubId = resolveClubId(save.contract.clubId);
+  const existing = (save.pendingOffers || []).find(
+    (o) => o.isRenewal && resolveClubId(o.clubId) === currentClubId && o.negotiationStatus !== 'walked_away'
+  );
+  if (existing) {
+    return { nextSave: save, offer: existing, alreadyExists: true };
+  }
+  const offer = buildCurrentClubRenewalOffer(save);
+  const filteredOffers = (save.pendingOffers || []).filter(
+    (o) => !(o.isRenewal && resolveClubId(o.clubId) === currentClubId)
+  );
+  return {
+    nextSave: {
+      ...save,
+      pendingOffers: [offer, ...filteredOffers],
+      careerLogs: [
+        {
+          id: `req_renew_${Date.now()}`,
+          season: save.season,
+          week: save.week,
+          type: 'TRANSFER' as const,
+          text: `${getClubById(currentClubId).name} ยื่นข้อเสนอต่อสัญญาฉบับใหม่ €${offer.wageWeekly.toLocaleString()}/สัปดาห์ ให้พิจารณาแล้ว`,
+        },
+        ...save.careerLogs,
+      ].slice(0, 60),
+    },
+    offer,
+    alreadyExists: false,
+  };
+}
+
 function buildOfferForClub(save: CareerSave, club: Club, reason?: TransferReason, idx = 0): TransferOffer {
   const { player, contract } = save;
   const league = getLeagueById(club.leagueId);
+  const agentTier = save.personalAgent?.tier ?? null;
+  const agentDef = getPersonalAgentDef(agentTier);
   const workPermit = evaluateWorkPermit(
     player.nationalityCode,
     player.ovr,
     contract.leagueId,
     league,
-    club.foreignSlotsUsed
+    club.foreignSlotsUsed,
+    agentTier
   );
 
   const role: SquadRole =
@@ -4580,20 +5224,26 @@ function buildOfferForClub(save: CareerSave, club: Club, reason?: TransferReason
 
   const targetLeagueMatches = getLeagueTotalMatches(league.id);
   const annualWageScale = Math.max(0.75, Math.min(1.0, 26 / targetLeagueMatches));
+  const agentWageMult = 1 + (agentDef ? agentDef.negotiationCeilingBoostPct * 0.0035 : 0);
   const wageBase =
     league.avgWeeklyWage *
     club.wageBudgetTier *
     (role === 'Key Player' ? 1.25 : role === 'Rotation' ? 0.95 : 0.72) *
-    annualWageScale;
+    annualWageScale *
+    agentWageMult;
   const reasonWageBoost = reason === 'ค่าเหนื่อยไม่พอใจ' ? 1.22 : 1.0;
   const wageWeekly = Math.max(900, Math.round((wageBase * reasonWageBoost) / 50) * 50);
   const appearanceBonus = Math.max(150, Math.round((wageWeekly * 0.14) / 50) * 50);
   const goalBonus = Math.max(200, Math.round((wageWeekly * 0.2) / 50) * 50);
   const contractYears = player.age <= 22 ? 4 : 3;
-  const transferFee =
-    Math.round((contract.releaseClause * (contract.transferListed ? 0.65 : 0.92)) / 1000) * 1000;
-  const releaseClause = Math.round((wageWeekly * 52 * 5.2) / 1000) * 1000;
-  const signingBonus = Math.round((wageWeekly * 6) / 100) * 100;
+  const playerMarketVal = calculatePlayerMarketValue(save);
+  const transferFeeBase = Math.max(contract.releaseClause * (contract.transferListed ? 0.65 : 0.92), playerMarketVal);
+  const transferFee = Math.round(transferFeeBase / 1000) * 1000;
+  const releaseClause = Math.max(
+    Math.round((wageWeekly * 52 * 5.2) / 1000) * 1000,
+    Math.round((playerMarketVal * 1.35) / 1000) * 1000
+  );
+  const signingBonus = Math.round((wageWeekly * (agentDef?.tier === 'super_agent' ? 7 : 6)) / 100) * 100;
 
   const pitchNote =
     role === 'Key Player'
@@ -4601,6 +5251,8 @@ function buildOfferForClub(save: CareerSave, club: Club, reason?: TransferReason
       : role === 'Rotation'
       ? `โอกาสหมุนเวียนลงสนามสม่ำเสมอใน ${league.name}`
       : `โปรเจกต์ปั้นดาวรุ่งระยะยาวพร้อมค่าฉีกสัญญาชัดเจน`;
+
+  const ceilingPct = 1.28 + (player.ovr >= club.prestige ? 0.14 : 0.04) + (agentDef ? agentDef.negotiationCeilingBoostPct / 100 : 0);
 
   return {
     id: `offer_${club.id}_${Date.now()}_${idx}`,
@@ -4613,13 +5265,14 @@ function buildOfferForClub(save: CareerSave, club: Club, reason?: TransferReason
     role,
     signingBonus,
     releaseClause,
+    initialReleaseClause: releaseClause,
     transferFee,
     workPermit,
     pitchNote,
     negotiationStatus: 'initial',
     negotiationRound: 1,
-    clubPatience: 88,
-    maxWageCeiling: Math.round((wageWeekly * (1.28 + (player.ovr >= club.prestige ? 0.14 : 0.04))) / 50) * 50,
+    clubPatience: agentDef?.tier === 'super_agent' ? 94 : agentDef?.tier === 'continental' ? 91 : 88,
+    maxWageCeiling: Math.round((wageWeekly * ceilingPct) / 50) * 50,
   };
 }
 
@@ -4632,6 +5285,11 @@ export function evaluateClubTransferEligibility(
   const { player, contract } = save;
   const currentClub = getClubById(contract.clubId);
   const currentLeague = getLeagueById(contract.leagueId);
+  const agentTier = save.personalAgent?.tier ?? null;
+  const agentDef = getPersonalAgentDef(agentTier);
+  const agentPrestigeBoost = agentDef?.bigClubPrestigeBoost ?? 0;
+  const agentOvrEase = agentTier === 'super_agent' ? 3 : agentTier === 'continental' ? 2 : agentTier === 'local' ? 1 : 0;
+
   if (club.id === currentClub.id) {
     return { eligible: false, blockReason: 'สโมสรปัจจุบัน' };
   }
@@ -4641,7 +5299,8 @@ export function evaluateClubTransferEligibility(
     player.ovr,
     contract.leagueId,
     targetLeague,
-    club.foreignSlotsUsed
+    club.foreignSlotsUsed,
+    agentTier
   );
   if (!wp.eligible) {
     return { eligible: false, blockReason: wp.statusLabel };
@@ -4662,28 +5321,32 @@ export function evaluateClubTransferEligibility(
 
   // 1. Top European & Global Super Leagues (EPL, La Liga, Bundesliga, Serie A, Ligue 1 or prestige >= 82 clubs)
   if (targetLeague.prestige >= 85 || club.prestige >= 82) {
-    if (currentLeague.tier === 2 && (ovr < 75 || rep < 58)) {
+    const minTier2Ovr = Math.max(71, 75 - agentOvrEase);
+    const minTier2Rep = Math.max(48, 58 - agentPrestigeBoost);
+    if (currentLeague.tier === 2 && (ovr < minTier2Ovr || rep < minTier2Rep)) {
       return {
         eligible: false,
-        blockReason: 'ต้องมี OVR 75+ และชื่อเสียง 58+ เพื่อข้ามจากลีกรองสู่ทีมใหญ่ระดับทวีป/โลก',
+        blockReason: `ต้องมี OVR ${minTier2Ovr}+ และชื่อเสียง ${minTier2Rep}+ เพื่อข้ามจากลีกรองสู่ทีมใหญ่ระดับทวีป/โลก`,
       };
     }
-    const meetsTopGate = ovr >= 75 || (ovr >= 73 && hasIntlCap && rep >= 60);
+    const reqTopOvr = Math.max(71, 75 - agentOvrEase);
+    const meetsTopGate = ovr >= reqTopOvr || (ovr >= reqTopOvr - 2 && hasIntlCap && rep >= 56);
     if (!meetsTopGate) {
       return {
         eligible: false,
-        blockReason: 'ลีก/สโมสรระดับโลกสนใจเฉพาะนักเตะ OVR 75+ (หรือ 73+ ที่ติดทีมชาติแล้ว)',
+        blockReason: `ลีก/สโมสรระดับโลกสนใจเฉพาะนักเตะ OVR ${reqTopOvr}+ (หรือติดทีมชาติระดับสูง)`,
       };
     }
   }
 
   // 2. Major Global / High-Budget Destination Leagues (Saudi Pro League, MLS, Liga MX, Brazil, Argentina, Eredivisie)
   if (isMajorDestinationLeague) {
-    const meetsMajorGate = ovr >= 73 || (ovr >= 71 && hasIntlCap && rep >= 55);
+    const reqMajorOvr = Math.max(69, 73 - agentOvrEase);
+    const meetsMajorGate = ovr >= reqMajorOvr || (ovr >= reqMajorOvr - 2 && hasIntlCap && rep >= 52);
     if (!meetsMajorGate) {
       return {
         eligible: false,
-        blockReason: 'ต้องมี OVR 73+ หรือติดทีมชาติแล้ว (71+ & ชื่อเสียง 55+) จึงจะได้รับความสนใจ',
+        blockReason: `ต้องมี OVR ${reqMajorOvr}+ หรือติดทีมชาติแล้วจึงจะได้รับความสนใจ`,
       };
     }
   }
@@ -4692,7 +5355,7 @@ export function evaluateClubTransferEligibility(
   if (targetLeague.prestige >= 69 && targetLeague.prestige < 74) {
     const isSameCountry = currentLeague.countryCode === targetLeague.countryCode;
     const minOvr = isSameCountry ? 64 : targetLeague.continent === currentLeague.continent ? 68 : 70;
-    const adjustedMin = hasIntlCap || rep >= 55 ? minOvr - 2 : minOvr;
+    const adjustedMin = Math.max(61, (hasIntlCap || rep >= 55 ? minOvr - 2 : minOvr) - (agentOvrEase >= 2 ? 1 : 0));
     if (ovr < adjustedMin) {
       return {
         eligible: false,
@@ -4701,7 +5364,7 @@ export function evaluateClubTransferEligibility(
     }
   }
 
-  // 4. Reputation & Prestige ladder cap so early OVR 65-70 stays grounded in Thai League 1 / regional clubs
+  // 4. Reputation & Prestige ladder cap so early OVR stays grounded unless backed by high-tier agent
   const avgRating =
     player.seasonRatings.length > 0
       ? player.seasonRatings.reduce((a, b) => a + b, 0) / player.seasonRatings.length
@@ -4709,31 +5372,32 @@ export function evaluateClubTransferEligibility(
   const formBonus = clamp((avgRating - 6.8) * 2.4, -3, 3.5);
   const repBonus = clamp((rep - 50) * 0.12, -2, 3.5);
   const intlBoost = hasIntlCap ? 2.5 : 0;
-  const effectiveRating = ovr + formBonus + repBonus + intlBoost;
+  const effectiveRating = ovr + formBonus + repBonus + intlBoost + agentPrestigeBoost * 0.45;
   const diff = club.prestige - effectiveRating;
 
-  // Before OVR 73 & without national cap, cap club prestige tightly to realistic stepping stones (<= 73)
-  if (ovr < 73 && !hasIntlCap && club.prestige > 73) {
+  const earlyPrestigeCap = 73 + agentPrestigeBoost;
+  if (ovr < 73 - (agentOvrEase >= 2 ? 2 : 0) && !hasIntlCap && club.prestige > earlyPrestigeCap) {
     return {
       eligible: false,
-      blockReason: 'ต้องมี OVR 73+ หรือผ่านการติดทีมชาติก่อน ทีมระดับสูงจึงจะยื่นข้อเสนอ',
+      blockReason: `ต้องมี OVR 73+ ติดทีมชาติ หรือจ้างเอเย่นต์ระดับสูงเพื่อผลักดันดีลเกิน Rep ${earlyPrestigeCap}`,
     };
   }
 
+  const extraStep = agentPrestigeBoost * 0.5;
   if (reason === 'อยากลุ้นแชมป์ระดับสูง') {
-    if (diff < -3 || diff > (ovr >= 73 || hasIntlCap ? 10 : 7)) {
+    if (diff < -3 || diff > (ovr >= 73 || hasIntlCap ? 10 : 7) + extraStep) {
       return { eligible: false, blockReason: 'ระดับทีมยังไม่สอดคล้องกับค่าพลังและชื่อเสียงปัจจุบัน' };
     }
   } else if (reason === 'อยากย้ายไปท้าทายลีกใหม่') {
-    if (cSameLeague(club, currentLeague) || diff < -9 || diff > (ovr >= 73 || hasIntlCap ? 10 : 7)) {
+    if (cSameLeague(club, currentLeague) || diff < -9 || diff > (ovr >= 73 || hasIntlCap ? 10 : 7) + extraStep) {
       return { eligible: false, blockReason: 'ระดับทีมยังไม่สอดคล้องกับค่าพลังและชื่อเสียงปัจจุบัน' };
     }
   } else if (reason === 'ต้องการลงเล่นมากขึ้น') {
-    if (diff < -12 || diff > 3) {
+    if (diff < -12 || diff > 3 + extraStep * 0.4) {
       return { eligible: false, blockReason: 'ระดับทีมยังไม่สอดคล้องกับโอกาสลงตัวจริง' };
     }
   } else {
-    const maxStepUp = ovr >= 73 || hasIntlCap ? 9.5 : 6.5;
+    const maxStepUp = (ovr >= 73 || hasIntlCap ? 9.5 : 6.5) + extraStep;
     if (diff < -10 || diff > maxStepUp) {
       return { eligible: false, blockReason: 'ระดับสโมสรต่างจากค่าพลังและชื่อเสียงปัจจุบันมากเกินไป' };
     }
@@ -4751,26 +5415,31 @@ export function generateTransferOffers(save: CareerSave, reason?: TransferReason
   const currentClub = getClubById(contract.clubId);
   const currentLeague = getLeagueById(contract.leagueId);
   const hasIntlCap = (player.intlCareer?.totalCaps ?? 0) > 0;
+  const agentTier = save.personalAgent?.tier ?? null;
+  const agentDef = getPersonalAgentDef(agentTier);
+  const maxOffersCount = agentTier === 'super_agent' ? 5 : 4;
 
   const candidates = CLUBS.filter((c) => {
     const targetLeague = getLeagueById(c.leagueId);
     return evaluateClubTransferEligibility(save, c, targetLeague, reason).eligible;
   });
 
-  // Sort to prioritize realistic progression (domestic Tier 1 step-up, same continent when OVR < 73)
+  // Sort to prioritize realistic progression + higher-prestige clubs when represented by stronger agent
   const prioritized = [...candidates].sort((a, b) => {
     const la = getLeagueById(a.leagueId);
     const lb = getLeagueById(b.leagueId);
     const score = (c: Club, lg: League) => {
       let s = Math.random() * 6;
-      if (player.ovr < 73 && !hasIntlCap) {
+      if (player.ovr < 73 && !hasIntlCap && !agentDef) {
         if (lg.countryCode === currentLeague.countryCode && lg.tier === 1) s += 16;
         else if (lg.continent === currentLeague.continent) s += 9;
       } else {
-        if (c.prestige >= currentClub.prestige) s += 5;
+        if (c.prestige >= currentClub.prestige) s += 5 + (agentDef?.bigClubPrestigeBoost ?? 0) * 0.7;
         if (lg.continent === currentLeague.continent) s += 2;
       }
-      if (c.prestige > currentClub.prestige && c.prestige <= player.ovr + 6) s += 4;
+      if (c.prestige > currentClub.prestige && c.prestige <= player.ovr + 6 + (agentDef?.bigClubPrestigeBoost ?? 0)) {
+        s += 4;
+      }
       return s;
     };
     return score(b, lb) - score(a, la);
@@ -4779,7 +5448,7 @@ export function generateTransferOffers(save: CareerSave, reason?: TransferReason
   const picked: Club[] = [];
   const pickedIds = new Set<string>();
   for (const club of prioritized) {
-    if (picked.length >= 4) break;
+    if (picked.length >= maxOffersCount) break;
     if (pickedIds.has(club.id)) continue;
     if (!picked.some((p) => p.leagueId === club.leagueId) || picked.length >= 2) {
       pickedIds.add(club.id);
@@ -4797,11 +5466,12 @@ export function generateTransferOffers(save: CareerSave, reason?: TransferReason
         player.ovr,
         contract.leagueId,
         lg,
-        c.foreignSlotsUsed
+        c.foreignSlotsUsed,
+        agentTier
       );
       if (!wp.eligible) return false;
-      if (player.ovr < 73 && !hasIntlCap && lg.prestige >= 74) return false;
-      return c.prestige <= player.ovr + 7;
+      if (player.ovr < 73 && !hasIntlCap && lg.prestige >= 74 + (agentDef?.bigClubPrestigeBoost ?? 0)) return false;
+      return c.prestige <= player.ovr + 7 + (agentDef?.bigClubPrestigeBoost ?? 0);
     }).sort((a, b) => {
       const la = getLeagueById(a.leagueId);
       const lb = getLeagueById(b.leagueId);
@@ -4826,49 +5496,171 @@ export function createDirectClubOffer(save: CareerSave, club: Club): TransferOff
   return buildOfferForClub(save, club, save.contract.requestReason, 99);
 }
 
+export interface NegotiationChanceEstimate {
+  acceptancePct: number;
+  walkAwayRiskPct: number;
+  statusLabel: string;
+  tone: 'emerald' | 'amber' | 'rose';
+  agentBoostPct: number;
+  releaseClauseDiscountPct: number;
+  patienceDropEstimate: number;
+}
+
+export function estimateNegotiationAcceptanceChance(
+  offer: TransferOffer,
+  proposal: NegotiationProposal,
+  playerOvr: number,
+  agentTier?: PersonalAgentTier | null
+): NegotiationChanceEstimate {
+  const club = getClubById(offer.clubId);
+  const agentDef = getPersonalAgentDef(agentTier);
+  const agentLeverageBonus =
+    agentTier === 'super_agent' ? 18 : agentTier === 'continental' ? 11 : agentTier === 'local' ? 5 : 0;
+  const agentCeilingMult =
+    agentTier === 'super_agent' ? 1.12 : agentTier === 'continental' ? 1.07 : agentTier === 'local' ? 1.03 : 1.0;
+
+  const effectiveCeiling = Math.max(500, Math.round(offer.maxWageCeiling * agentCeilingMult));
+  const wageRatio = proposal.wageWeekly / effectiveCeiling;
+  const baseBonuses = Math.max(300, offer.appearanceBonus + offer.goalBonus);
+  const bonusRatio = (proposal.appearanceBonus + proposal.goalBonus) / baseBonuses;
+
+  const baseClause = Math.max(10000, offer.initialReleaseClause ?? offer.releaseClause);
+  const releaseClauseDiscountPct =
+    proposal.releaseClause < baseClause
+      ? Math.round(((baseClause - proposal.releaseClause) / baseClause) * 100)
+      : 0;
+
+  const roleRank = (r: SquadRole) => (r === 'Key Player' ? 3 : r === 'Rotation' ? 2 : 1);
+  const roleStepsUp = Math.max(0, roleRank(proposal.role) - roleRank(offer.role));
+  const roleTooGreedy = roleStepsUp > 0 && playerOvr < club.prestige - (agentTier === 'super_agent' ? 5 : 2);
+  const yearsDelta = Math.abs(proposal.contractYears - offer.contractYears);
+
+  // Penalty math
+  const wagePenalty =
+    wageRatio <= 0.85
+      ? -12
+      : wageRatio <= 1.0
+      ? (wageRatio - 0.85) * 90
+      : 14 + (wageRatio - 1.0) * 145;
+  const bonusPenalty = bonusRatio <= 1.15 ? 0 : (bonusRatio - 1.15) * 28;
+  const clausePenalty = releaseClauseDiscountPct > 0 ? releaseClauseDiscountPct * 0.85 : -4;
+  const rolePenalty = roleTooGreedy ? 30 : roleStepsUp * 10;
+  const yearsPenalty = yearsDelta * 4;
+  const roundFatiguePenalty = Math.max(0, (offer.negotiationRound - 1) * 6);
+  const patienceBonus = (offer.clubPatience - 70) * 0.18;
+
+  const rawAcceptance =
+    88 -
+    wagePenalty -
+    bonusPenalty -
+    clausePenalty -
+    rolePenalty -
+    yearsPenalty -
+    roundFatiguePenalty +
+    patienceBonus +
+    agentLeverageBonus;
+
+  const acceptancePct = clamp(Math.round(rawAcceptance), 4, 98);
+
+  const greedScore =
+    Math.max(0, (wageRatio - 0.9) * 70) +
+    Math.max(0, (bonusRatio - 1.15) * 22) +
+    releaseClauseDiscountPct * 0.45 +
+    (roleTooGreedy ? 24 : roleStepsUp * 8) +
+    yearsDelta * 3;
+  const agentShield = agentTier === 'super_agent' ? 7 : agentTier === 'continental' ? 4 : agentTier === 'local' ? 2 : 0;
+  const patienceDropEstimate = clamp(Math.round(14 + greedScore * 0.52 - agentShield), 6, 85);
+
+  const instantWalkTriggered =
+    wageRatio > 1.36 ||
+    bonusRatio > 2.25 ||
+    releaseClauseDiscountPct > 60 ||
+    offer.clubPatience - patienceDropEstimate <= 0 ||
+    offer.negotiationRound >= 4;
+
+  const walkAwayRiskPct = instantWalkTriggered
+    ? clamp(Math.max(65, 100 - acceptancePct), 65, 97)
+    : clamp(Math.round(Math.max(0, (100 - acceptancePct - 25) * 0.72)), 2, 75);
+
+  let statusLabel = 'โอกาสตอบรับสูง';
+  let tone: 'emerald' | 'amber' | 'rose' = 'emerald';
+  if (acceptancePct >= 70) {
+    statusLabel = 'สโมสรพร้อมปิดดีลสูง';
+    tone = 'emerald';
+  } else if (acceptancePct >= 42) {
+    statusLabel = 'มีลุ้นต่อรองครึ่งทาง';
+    tone = 'amber';
+  } else {
+    statusLabel = walkAwayRiskPct >= 55 ? 'เสี่ยงสูง! อาจล้มโต๊ะเจรจา' : 'ข้อเสนอค่อนข้างตึง';
+    tone = 'rose';
+  }
+
+  return {
+    acceptancePct,
+    walkAwayRiskPct,
+    statusLabel,
+    tone,
+    agentBoostPct: agentDef ? agentLeverageBonus : 0,
+    releaseClauseDiscountPct,
+    patienceDropEstimate,
+  };
+}
+
 export function negotiateOffer(
   offer: TransferOffer,
   proposal: NegotiationProposal,
-  playerOvr: number
+  playerOvr: number,
+  agentTier?: PersonalAgentTier | null
 ): TransferOffer {
   if (offer.negotiationStatus === 'walked_away' || offer.negotiationStatus === 'accepted') {
     return offer;
   }
 
   const club = getClubById(offer.clubId);
-  const roleRank = (r: SquadRole) => (r === 'Key Player' ? 3 : r === 'Rotation' ? 2 : 1);
+  const agentCeilingMult =
+    agentTier === 'super_agent' ? 1.12 : agentTier === 'continental' ? 1.07 : agentTier === 'local' ? 1.03 : 1.0;
+  const effectiveCeiling = Math.max(500, Math.round(offer.maxWageCeiling * agentCeilingMult));
+  const estimate = estimateNegotiationAcceptanceChance(offer, proposal, playerOvr, agentTier);
 
-  const wageRatio = proposal.wageWeekly / Math.max(500, offer.maxWageCeiling);
+  const roleRank = (r: SquadRole) => (r === 'Key Player' ? 3 : r === 'Rotation' ? 2 : 1);
+  const wageRatio = proposal.wageWeekly / effectiveCeiling;
   const bonusRatio =
     (proposal.appearanceBonus + proposal.goalBonus) /
     Math.max(300, offer.appearanceBonus + offer.goalBonus);
-
+  const baseClause = Math.max(10000, offer.initialReleaseClause ?? offer.releaseClause);
+  const clauseDiscountPct = estimate.releaseClauseDiscountPct;
   const roleTooGreedy =
-    roleRank(proposal.role) > roleRank(offer.role) && playerOvr < club.prestige - 2;
-  const yearsDelta = Math.abs(proposal.contractYears - offer.contractYears);
+    roleRank(proposal.role) > roleRank(offer.role) &&
+    playerOvr < club.prestige - (agentTier === 'super_agent' ? 5 : 2);
 
-  // Compute greed penalty against club patience
-  const demandScore =
-    (wageRatio - 0.85) * 65 +
-    (bonusRatio - 1) * 18 +
-    (roleTooGreedy ? 24 : roleRank(proposal.role) > roleRank(offer.role) ? 10 : 0) +
-    yearsDelta * 4;
-
-  const patienceDrop = Math.max(12, Math.round(18 + Math.max(0, demandScore * 0.6)));
-  const nextPatience = clamp(offer.clubPatience - patienceDrop, 0, 100);
+  const nextPatience = clamp(offer.clubPatience - estimate.patienceDropEstimate, 0, 100);
 
   // Instant walk away if extremely greedy or out of patience
-  if (wageRatio > 1.35 || bonusRatio > 2.2 || nextPatience <= 0 || offer.negotiationRound >= 4) {
+  if (
+    wageRatio > 1.36 ||
+    bonusRatio > 2.25 ||
+    clauseDiscountPct > 62 ||
+    nextPatience <= 0 ||
+    offer.negotiationRound >= 4
+  ) {
     return {
       ...offer,
       negotiationStatus: 'walked_away',
       clubPatience: 0,
-      clubFeedback: `${club.name} ยุติการเจรจาและถอนข้อเสนอ เนื่องจากเงื่อนไขค่าเหนื่อย/บทบาทเกินเพดานงบประมาณของสโมสร`,
+      clubFeedback: `${club.name} ยุติการเจรจาและถอนข้อเสนอ เนื่องจากเงื่อนไขค่าเหนื่อย/ค่าฉีกสัญญา/บทบาทตึงเกินเพดานสโมสร`,
     };
   }
 
-  // Accepted if within ceiling and role is reasonable
-  if (wageRatio <= 1.0 && bonusRatio <= 1.35 && !roleTooGreedy) {
+  // Accepted cleanly if terms fit club ceiling and reasonable release clause discount
+  const maxAllowedDiscount =
+    agentTier === 'super_agent' ? 32 : agentTier === 'continental' ? 24 : agentTier === 'local' ? 18 : 14;
+  if (
+    wageRatio <= 1.0 &&
+    bonusRatio <= 1.38 &&
+    clauseDiscountPct <= maxAllowedDiscount &&
+    !roleTooGreedy &&
+    estimate.acceptancePct >= 58
+  ) {
     return {
       ...offer,
       wageWeekly: proposal.wageWeekly,
@@ -4876,26 +5668,35 @@ export function negotiateOffer(
       goalBonus: proposal.goalBonus,
       contractYears: proposal.contractYears,
       role: proposal.role,
-      releaseClause: Math.round((proposal.wageWeekly * 52 * 5.2) / 1000) * 1000,
+      releaseClause: Math.max(10000, Math.round(proposal.releaseClause / 1000) * 1000),
       negotiationStatus: 'accepted',
       clubPatience: nextPatience,
-      clubFeedback: `${club.name} ตอบรับข้อเสนอของคุณครบทุกเงื่อนไข! พร้อมเซ็นสัญญาได้ทันที`,
+      clubFeedback: `${club.name} ตอบรับข้อเสนอของคุณครบทุกเงื่อนไข${
+        clauseDiscountPct > 0 ? ` (รวมลดค่าฉีกสัญญาเหลือ €${Math.round(proposal.releaseClause).toLocaleString()})` : ''
+      }! พร้อมเซ็นสัญญาได้ทันที`,
     };
   }
 
-  // Counter-offer halfway between original offer and user's demand capped by maxWageCeiling
+  // Counter-offer halfway toward user's demand capped by agent-boosted ceiling
   const counteredWage = Math.min(
-    offer.maxWageCeiling,
+    effectiveCeiling,
     Math.round(((offer.wageWeekly + proposal.wageWeekly) / 2) / 50) * 50
   );
   const counteredAppBonus = Math.min(
-    Math.round((offer.appearanceBonus * 1.45) / 50) * 50,
+    Math.round((offer.appearanceBonus * (agentTier === 'super_agent' ? 1.7 : 1.48)) / 50) * 50,
     Math.round(((offer.appearanceBonus + proposal.appearanceBonus) / 2) / 50) * 50
   );
   const counteredGoalBonus = Math.min(
-    Math.round((offer.goalBonus * 1.45) / 50) * 50,
+    Math.round((offer.goalBonus * (agentTier === 'super_agent' ? 1.7 : 1.48)) / 50) * 50,
     Math.round(((offer.goalBonus + proposal.goalBonus) / 2) / 50) * 50
   );
+  const minAcceptedClause = Math.max(
+    10000,
+    Math.round((baseClause * (agentTier === 'super_agent' ? 0.62 : agentTier === 'continental' ? 0.7 : 0.78)) / 1000) * 1000
+  );
+  const midClause = Math.round(((offer.releaseClause + proposal.releaseClause) / 2) / 1000) * 1000;
+  const counteredClause = Math.max(minAcceptedClause, midClause);
+
   const counteredRole = roleTooGreedy ? offer.role : proposal.role;
   const counteredYears = clamp(proposal.contractYears, 1, 5);
 
@@ -4903,10 +5704,13 @@ export function negotiateOffer(
   if (wageRatio > 1.0) {
     feedbackParts.push(`ปรับค่าเหนื่อยสูงสุดได้ถึง €${counteredWage.toLocaleString()}/สัปดาห์`);
   }
+  if (clauseDiscountPct > maxAllowedDiscount) {
+    feedbackParts.push(`ลดค่าฉีกสัญญาลงได้ที่ €${counteredClause.toLocaleString()}`);
+  }
   if (roleTooGreedy) {
     feedbackParts.push(`ยังไม่สามารถการันตีบทบาท ${proposal.role} ได้`);
   }
-  if (bonusRatio > 1.35) {
+  if (bonusRatio > 1.38) {
     feedbackParts.push(`ขอปรับเพดานโบนัสลงสนาม/ยิงประตูลงเล็กน้อย`);
   }
 
@@ -4917,7 +5721,7 @@ export function negotiateOffer(
     goalBonus: counteredGoalBonus,
     contractYears: counteredYears,
     role: counteredRole,
-    releaseClause: Math.round((counteredWage * 52 * 5.2) / 1000) * 1000,
+    releaseClause: counteredClause,
     negotiationStatus: 'countered',
     negotiationRound: offer.negotiationRound + 1,
     clubPatience: nextPatience,
@@ -4931,6 +5735,44 @@ export function negotiateOffer(
 export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): CareerSave {
   const club = getClubById(offer.clubId);
   const league = getLeagueById(offer.leagueId);
+  const currentClubId = resolveClubId(save.contract.clubId);
+
+  // Contract Renewal / Renegotiation with Current Club
+  if (offer.isRenewal && club.id === currentClubId) {
+    const renewLog: CareerLogEntry = {
+      id: `renew_${Date.now()}`,
+      season: save.season,
+      week: save.week,
+      type: 'TRANSFER',
+      text: `เซ็นต่อสัญญากับ ${club.name} ${offer.contractYears} ปี · ค่าเหนื่อย €${offer.wageWeekly.toLocaleString()}/สัปดาห์ (ค่าฉีก €${offer.releaseClause.toLocaleString()})`,
+    };
+    const nextPlayer: PlayerProfile = {
+      ...save.player,
+      morale: clamp(save.player.morale + 10, 0, 100),
+    };
+    const updatedSave: CareerSave = {
+      ...save,
+      player: nextPlayer,
+      contract: {
+        ...save.contract,
+        wageWeekly: offer.wageWeekly,
+        appearanceBonus: offer.appearanceBonus,
+        goalBonus: offer.goalBonus,
+        yearsLeft: offer.contractYears,
+        role: offer.role,
+        releaseClause: offer.releaseClause,
+        transferListed: false,
+        transferRequested: false,
+        managerRelation: clamp((save.contract.managerRelation ?? 75) + 8, 0, 100),
+        boardRelation: clamp((save.contract.boardRelation ?? 75) + 10, 0, 100),
+      },
+      pendingOffers: (save.pendingOffers || []).filter((o) => o.id !== offer.id && !o.isRenewal),
+      bankBalance: save.bankBalance + offer.signingBonus,
+      careerLogs: [renewLog, ...save.careerLogs].slice(0, 60),
+    };
+    return evaluateCareerMilestones(updatedSave);
+  }
+
   const newLog: CareerLogEntry = {
     id: `tr_${Date.now()}`,
     season: save.season,
@@ -4939,7 +5781,7 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     text: `เซ็นสัญญาย้ายร่วมทีม ${club.name} (${league.name}) สัญญา ${offer.contractYears} ปี · ค่าเหนื่อย €${offer.wageWeekly.toLocaleString()}/สัปดาห์`,
   };
 
-  const prevClubsPlayed = save.player.careerClubsPlayed ?? [resolveClubId(save.contract.clubId)];
+  const prevClubsPlayed = save.player.careerClubsPlayed ?? [currentClubId];
   const nextClubsPlayed = prevClubsPlayed.includes(club.id)
     ? prevClubsPlayed
     : [...prevClubsPlayed, club.id];
@@ -5034,6 +5876,7 @@ function pickTargetClubsForMarket(save: CareerSave, excludeClubIds: Set<string>)
   const currentClub = getClubById(contract.clubId);
   const currentLeague = getLeagueById(contract.leagueId);
   const hasIntlCap = (player.intlCareer?.totalCaps ?? 0) > 0;
+  const agentDef = getPersonalAgentDef(save.personalAgent?.tier);
 
   const eligiblePool = CLUBS.filter((c) => {
     if (c.id === currentClub.id || excludeClubIds.has(c.id)) return false;
@@ -5047,11 +5890,11 @@ function pickTargetClubsForMarket(save: CareerSave, excludeClubIds: Set<string>)
       const lb = getLeagueById(b.leagueId);
       const rankClub = (c: Club, lg: League) => {
         let r = Math.random() * 4;
-        if (player.ovr < 73 && !hasIntlCap) {
+        if (player.ovr < 73 && !hasIntlCap && !agentDef) {
           if (lg.countryCode === currentLeague.countryCode && lg.tier === 1) r += 12;
           else if (lg.continent === currentLeague.continent) r += 6;
         } else {
-          if (c.prestige >= currentClub.prestige) r += 5;
+          if (c.prestige >= currentClub.prestige) r += 5 + (agentDef?.bigClubPrestigeBoost ?? 0) * 0.65;
         }
         return r;
       };
@@ -5133,6 +5976,10 @@ export function evaluateTransferMarketActivity(
   const { player, contract } = save;
   const currentClubId = resolveClubId(contract.clubId);
   const currentClub = getClubById(currentClubId);
+  const agentDef = getPersonalAgentDef(save.personalAgent?.tier);
+  const agentBonusProb = (agentDef?.offerSpawnBonusPct ?? 0) / 100;
+  const maxOffers = agentDef?.tier === 'super_agent' ? 5 : 4;
+
   const seasonAvg =
     player.seasonRatings.length >= 3
       ? player.seasonRatings.reduce((a, b) => a + b, 0) / player.seasonRatings.length
@@ -5152,7 +5999,7 @@ export function evaluateTransferMarketActivity(
   }
 
   const existingOffers = (save.pendingOffers || []).filter(
-    (o) => resolveClubId(o.clubId) !== currentClubId
+    (o) => o.isRenewal || resolveClubId(o.clubId) !== currentClubId
   );
   const existingRumors = (save.transferRumors || []).filter(
     (r) => resolveClubId(r.clubId) !== currentClubId
@@ -5160,7 +6007,7 @@ export function evaluateTransferMarketActivity(
 
   const usedClubIds = new Set<string>([
     currentClubId,
-    ...existingOffers.map((o) => resolveClubId(o.clubId)),
+    ...existingOffers.filter((o) => !o.isRenewal).map((o) => resolveClubId(o.clubId)),
     ...existingRumors.map((r) => resolveClubId(r.clubId)),
   ]);
 
@@ -5175,17 +6022,20 @@ export function evaluateTransferMarketActivity(
     ? 'form'
     : 'late_season';
 
-  // Escalate an existing rumor into a concrete offer when form/OVR/late season aligns
+  // Escalate an existing rumor into a concrete offer when form/OVR/late season/agent aligns
   const unlinkedRumor = nextRumors.find(
-    (r) => !r.convertedToOffer && !nextOffers.some((o) => resolveClubId(o.clubId) === resolveClubId(r.clubId))
+    (r) => !r.convertedToOffer && !nextOffers.some((o) => !o.isRenewal && resolveClubId(o.clubId) === resolveClubId(r.clubId))
   );
   const shouldSpawnOffer =
     isOvrUp ||
     Boolean(context.endOfSeason) ||
-    (isLateSeason && Math.random() < 0.55) ||
-    (isStrongForm && ((context.matchRating ?? 0) >= 8.1 || Boolean(context.motm) || Math.random() < 0.42));
+    (isLateSeason && Math.random() < 0.55 + agentBonusProb * 0.5) ||
+    (isStrongForm &&
+      ((context.matchRating ?? 0) >= 8.1 ||
+        Boolean(context.motm) ||
+        Math.random() < 0.42 + agentBonusProb * 0.65));
 
-  if (shouldSpawnOffer && nextOffers.length < 4) {
+  if (shouldSpawnOffer && nextOffers.length < maxOffers) {
     if (unlinkedRumor) {
       const club = getClubById(unlinkedRumor.clubId);
       const offer = buildOfferForClub(save, club, contract.requestReason, nextOffers.length + 1);
@@ -5226,7 +6076,8 @@ export function evaluateTransferMarketActivity(
   }
 
   // Generate fresh transfer rumor when triggered (or OVR > club prestige)
-  const rumorChance = isOvrUp ? 0.95 : isLateSeason ? 0.72 : isStrongForm ? 0.6 : 0;
+  const rumorChance =
+    (isOvrUp ? 0.95 : isLateSeason ? 0.72 : isStrongForm ? 0.6 : 0) + agentBonusProb * 0.4;
   const ovrOutgrewClub = player.ovr >= currentClub.prestige + 4;
   if ((Math.random() < rumorChance || ovrOutgrewClub) && nextRumors.length < 4) {
     const candidates = pickTargetClubsForMarket(save, usedClubIds);
@@ -5250,7 +6101,7 @@ export function evaluateTransferMarketActivity(
   return {
     ...save,
     transferWindowOpen: openWindow,
-    pendingOffers: nextOffers.slice(0, 4),
+    pendingOffers: nextOffers.slice(0, maxOffers + 1),
     transferRumors: nextRumors.slice(0, 4),
     careerLogs: nextLogs.slice(0, 60),
   };
@@ -5523,6 +6374,42 @@ export const CAREER_MILESTONES: CareerMilestoneDef[] = [
     targetValue: 1,
     unitLabel: 'สมัย',
   },
+  {
+    id: 'first_individual_award',
+    category: 'honors',
+    title: 'ยอดแข้งแห่งลีก',
+    description: 'คว้ารางวัลส่วนบุคคลประจำฤดูกาลของลีก (Golden Boot, Playmaker, POTS หรือ Golden Boy)',
+    badgeTone: 'gold',
+    targetValue: 1,
+    unitLabel: 'รางวัล',
+  },
+  {
+    id: 'golden_boot_winner',
+    category: 'scoring',
+    title: 'รองเท้าทองคำประจำลีก',
+    description: 'คว้ารางวัลดาวซัลโวสูงสุดประจำฤดูกาล (Golden Boot)',
+    badgeTone: 'amber',
+    targetValue: 1,
+    unitLabel: 'สมัย',
+  },
+  {
+    id: 'ballon_dor_top10',
+    category: 'honors',
+    title: 'ท็อป 10 นักเตะโลก',
+    description: 'ติดโผผู้เข้าชิง 10 อันดับแรกของรางวัล Ballon d’Or',
+    badgeTone: 'sky',
+    targetValue: 1,
+    unitLabel: 'ครั้ง',
+  },
+  {
+    id: 'ballon_dor_winner',
+    category: 'honors',
+    title: 'บัลลงดอร์แห่งโลกฟุตบอล',
+    description: 'คว้ารางวัลนักเตะยอดเยี่ยมแห่งปีของโลก (Ballon d’Or #1)',
+    badgeTone: 'gold',
+    targetValue: 1,
+    unitLabel: 'สมัย',
+  },
 ];
 
 export function getMilestoneProgress(
@@ -5609,6 +6496,21 @@ export function getMilestoneProgress(
       current = (ec?.championsCupTitles ?? 0) + (ec?.europaCupTitles ?? 0);
       break;
     }
+    case 'first_individual_award':
+      current = (p.individualAwards ?? []).filter((a) => a.awardId !== 'ballon_dor').length;
+      break;
+    case 'golden_boot_winner':
+      current = (p.individualAwards ?? []).filter((a) => a.awardId === 'golden_boot').length;
+      break;
+    case 'ballon_dor_top10': {
+      const inHistory = (save.awardCeremonyHistory ?? []).some((c) => c.userMadeBallonDorTop10);
+      const hasAward = (p.individualAwards ?? []).some((a) => a.awardId === 'ballon_dor');
+      current = inHistory || hasAward ? 1 : 0;
+      break;
+    }
+    case 'ballon_dor_winner':
+      current = (p.individualAwards ?? []).filter((a) => a.awardId === 'ballon_dor').length;
+      break;
     default:
       current = 0;
   }
@@ -5927,14 +6829,15 @@ export function evaluatePlayerTraits(
 }
 
 export const LIFESTYLE_SHOP_ITEMS: LifestyleShopItem[] = [
-  // 1. Sports Equipment (Temporary Stat Boosts)
+  // 1. Sports Equipment (6 items)
   {
     id: 'pro_speed_boots',
     category: 'equipment',
-    name: 'รองเท้าสตั๊ดคาร์บอนโปร (Pro Speed Boots)',
-    subtitle: 'พื้นคาร์บอนน้ำหนักเบาพิเศษ เพิ่มสปีดออกตัวและความเฉียบคมหน้าประตู',
+    name: 'รองเท้าสตั๊ด Pro Speed',
+    subtitle: 'สตั๊ดความเร็วสูงน้ำหนักเบา',
     price: 4500,
-    effectSummary: 'PAC +2 · SHO +2 (ใช้งานได้ 6 นัด)',
+    effectSummary: '+2 PAC | +2 SHO (6 นัด)',
+    luxuryTier: 1,
     gearSlot: 'boots',
     statBonuses: { pace: 2, shooting: 2 },
     durationMatches: 6,
@@ -5942,10 +6845,11 @@ export const LIFESTYLE_SHOP_ITEMS: LifestyleShopItem[] = [
   {
     id: 'playmaker_boots',
     category: 'equipment',
-    name: 'รองเท้าสตั๊ดสายคอนโทรล (Maestro Boots)',
-    subtitle: 'หนังจิงโจ้สัมผัสบอลนุ่มเท้า เสริมความแม่นยำในการจ่ายบอลและเลี้ยงบอล',
+    name: 'รองเท้าสตั๊ด Maestro Control',
+    subtitle: 'สตั๊ดคุมจังหวะและการจ่ายบอล',
     price: 4500,
-    effectSummary: 'PAS +2 · DRI +2 (ใช้งานได้ 6 นัด)',
+    effectSummary: '+2 PAS | +2 DRI (6 นัด)',
+    luxuryTier: 1,
     gearSlot: 'boots',
     statBonuses: { passing: 2, dribbling: 2 },
     durationMatches: 6,
@@ -5953,139 +6857,265 @@ export const LIFESTYLE_SHOP_ITEMS: LifestyleShopItem[] = [
   {
     id: 'carbon_protectors',
     category: 'equipment',
-    name: 'เกราะคาร์บอน & ชุดเสริมแกร่ง Pro Kit',
-    subtitle: 'สนับแข้งคาร์บอนและชุดรัดกล้ามเนื้อ ช่วยปะทะหนักและคุมเกมรับได้แน่นขึ้น',
+    name: 'เกราะคาร์บอน & ชุดรัดกล้ามเนื้อ',
+    subtitle: 'ชุดป้องกันและเสริมแรงปะทะ',
     price: 5200,
-    effectSummary: 'DEF +2 · PHY +2 · DRI +1 (ใช้งานได้ 6 นัด)',
+    effectSummary: '+2 DEF | +2 PHY | +1 DRI (6 นัด)',
+    luxuryTier: 1,
     gearSlot: 'pro_kit',
     statBonuses: { defending: 2, physical: 2, dribbling: 1 },
     durationMatches: 6,
   },
-
-  // 2. Personal Staff (Post-match recovery & weekly training efficiency)
   {
-    id: 'staff_fitness_coach',
-    category: 'staff',
-    name: 'โค้ชฟิตเนสส่วนตัว (Personal Fitness Coach)',
-    subtitle: 'ดูแลคูลดาวน์หลังแข่งและวางโปรแกรมซ้อม ลดอาการล้าสะสมอย่างต่อเนื่อง',
-    price: 9500,
-    effectSummary: 'ลดล้าหลังแข่ง -4%/นัด · ลดล้าซ้อม -3%/สัปดาห์ (10 สัปดาห์)',
-    staffRole: 'fitness',
-    durationWeeks: 10,
-    postMatchFatigueReduction: 4,
-    trainingFatigueReduction: 3,
-    trainingInjuryReductionPct: 15,
-    trainingBonusStatChance: 0.1,
+    id: 'pro_grip_gloves_kit',
+    category: 'equipment',
+    name: 'ถุงมือ & อุปกรณ์เสริมเฉพาะทาง Pro',
+    subtitle: 'อุปกรณ์เสริมแรงจับและการควบคุม',
+    price: 8500,
+    effectSummary: '+2 PHY | +2 PAS (8 นัด)',
+    luxuryTier: 2,
+    gearSlot: 'accessory',
+    statBonuses: { physical: 2, passing: 2 },
+    durationMatches: 8,
   },
+  {
+    id: 'smart_tracker_watch',
+    category: 'equipment',
+    name: 'นาฬิกา Smart Tracker วิเคราะห์การวิ่ง',
+    subtitle: 'สมาร์ตวอตช์เก็บข้อมูลการซ้อม',
+    price: 12000,
+    effectSummary: 'เพิ่มประสิทธิภาพการซ้อม +15% (12 นัด)',
+    luxuryTier: 2,
+    gearSlot: 'tracker',
+    statBonuses: {},
+    trainingBonusChance: 0.15,
+    durationMatches: 12,
+  },
+  {
+    id: 'golden_edition_boots',
+    category: 'equipment',
+    name: 'สตั๊ดรุ่นลิมิเต็ด Golden Edition',
+    subtitle: 'รุ่นพิเศษระดับไอคอน',
+    price: 18000,
+    effectSummary: '+3 PAC | +3 SHO | +2 DRI (10 นัด)',
+    luxuryTier: 4,
+    gearSlot: 'boots',
+    statBonuses: { pace: 3, shooting: 3, dribbling: 2 },
+    durationMatches: 10,
+  },
+
+  // 2. Personal Staff (5 items)
   {
     id: 'staff_private_physio',
     category: 'staff',
-    name: 'ทีมนักกายภาพส่วนตัว (Private Physio Team)',
-    subtitle: 'บำบัดกล้ามเนื้อหลังจบแมตช์และซ้อมทุกสัปดาห์ ลดเสี่ยงอาการบาดเจ็บหนัก',
-    price: 12000,
-    effectSummary: 'ลดล้าหลังแข่ง -4%/นัด · ลดเสี่ยงเจ็บซ้อม -45% (10 สัปดาห์)',
+    name: 'นักกายภาพบำบัดส่วนตัว',
+    subtitle: 'กายภาพบำบัดรายฤดูกาล',
+    price: 6000,
+    effectSummary: 'ลดความล้าหลังแข่ง -10% (ทั้งฤดูกาล)',
+    luxuryTier: 1,
     staffRole: 'physio',
-    durationWeeks: 10,
-    postMatchFatigueReduction: 4,
-    trainingFatigueReduction: 2,
-    trainingInjuryReductionPct: 45,
-    trainingBonusStatChance: 0.08,
+    durationWeeks: SEASON_TOTAL_WEEKS,
+    postMatchFatigueReduction: 3,
+    trainingFatigueReduction: 1,
+    trainingInjuryReductionPct: 20,
+    trainingBonusStatChance: 0.05,
+  },
+  {
+    id: 'staff_fitness_coach',
+    category: 'staff',
+    name: 'โค้ชฟิตเนส & ความเร็ว',
+    subtitle: 'เร่งสปีดและกายภาพรายฤดูกาล',
+    price: 9500,
+    effectSummary: 'ซ้อมกายภาพ/สปีดเห็นผลไวขึ้น +20%',
+    luxuryTier: 2,
+    staffRole: 'fitness',
+    durationWeeks: SEASON_TOTAL_WEEKS,
+    postMatchFatigueReduction: 2,
+    trainingFatigueReduction: 3,
+    trainingInjuryReductionPct: 15,
+    trainingBonusStatChance: 0.2,
+    slowsVeteranDecline: true,
   },
   {
     id: 'staff_skill_mentor',
     category: 'staff',
-    name: 'โค้ชพัฒนาทักษะ & โภชนาการส่วนตัว',
-    subtitle: 'วิเคราะห์วิดีโอการเล่นรายสัปดาห์ เพิ่มโอกาสพัฒนาค่าพลังโบนัสระหว่างซ้อม',
-    price: 14000,
-    effectSummary: 'ลุ้น +1 พลังโบนัสซ้อม (38%) · ลดล้าหลังแข่ง -2%/นัด (10 สัปดาห์)',
+    name: 'นักวิเคราะห์วิดีโอแท็กติก',
+    subtitle: 'เจาะจงทักษะจ่ายบอลและยิง',
+    price: 10000,
+    effectSummary: 'ซ้อมจ่ายบอล/ยิงประตูเห็นผลไวขึ้น +20%',
+    luxuryTier: 2,
     staffRole: 'performance',
-    durationWeeks: 10,
-    postMatchFatigueReduction: 2,
+    durationWeeks: SEASON_TOTAL_WEEKS,
+    postMatchFatigueReduction: 1,
     trainingFatigueReduction: 2,
-    trainingInjuryReductionPct: 12,
-    trainingBonusStatChance: 0.38,
+    trainingInjuryReductionPct: 10,
+    trainingBonusStatChance: 0.2,
+  },
+  {
+    id: 'staff_private_chef',
+    category: 'staff',
+    name: 'เชฟส่วนตัว & นักโภชนาการ',
+    subtitle: 'โภชนาการระดับโปร',
+    price: 12000,
+    effectSummary: 'ฟื้นฟูฟิตไว +15% | ลดโอกาสบาดเจ็บ',
+    luxuryTier: 3,
+    staffRole: 'nutrition',
+    durationWeeks: SEASON_TOTAL_WEEKS,
+    postMatchFatigueReduction: 3,
+    trainingFatigueReduction: 4,
+    trainingInjuryReductionPct: 35,
+    trainingBonusStatChance: 0.12,
+  },
+  {
+    id: 'staff_world_class_medical',
+    category: 'staff',
+    name: 'ทีมแพทย์ & ผู้เชี่ยวชาญระดับโลก',
+    subtitle: 'ทีมแพทย์ระดับท็อปยุโรป',
+    price: 35000,
+    effectSummary: 'ลดล้า -25% | ชะลอพลังตกวัย 30+',
+    luxuryTier: 4,
+    staffRole: 'medical_team',
+    durationWeeks: SEASON_TOTAL_WEEKS,
+    postMatchFatigueReduction: 6,
+    trainingFatigueReduction: 5,
+    trainingInjuryReductionPct: 50,
+    trainingBonusStatChance: 0.22,
+    slowsVeteranDecline: true,
   },
 
-  // 3. Real Estate & Vehicles (Weekly Reputation + Exclusive Off-Pitch Events)
+  // 3. Property & Cars (6 items)
   {
     id: 'asset_luxury_condo',
     category: 'assets',
-    name: 'คอนโดหรูใจกลางเมือง (Luxury City Condo)',
-    subtitle: 'ที่พักระดับพรีเมียม เพิ่มภาพลักษณ์มืออาชีพและปลดล็อกอีเวนต์ปาร์ตี้ทีมที่คอนโด',
+    name: 'คอนโดใจกลางเมือง',
+    subtitle: 'ที่พักถาวรระดับโปร',
     price: 25000,
-    effectSummary: 'ชื่อเสียง +1/สัปดาห์ · ปลดล็อกอีเวนต์คอนโดหรู (ถาวร)',
+    effectSummary: '+3 ชื่อเสียง | ขวัญกำลังใจ +5%',
+    luxuryTier: 2,
     assetTier: 'condo',
     weeklyReputationGain: 1,
-    reputationDelta: 4,
+    reputationDelta: 3,
     moraleDelta: 5,
   },
   {
     id: 'asset_sports_car',
     category: 'assets',
-    name: 'รถสปอร์ตสมรรถนะสูง (Performance Sports Car)',
-    subtitle: 'รถสปอร์ตคู่ใจดึงดูดแสงแฟลชสื่อ เพิ่มชื่อเสียงรายสัปดาห์และอีเวนต์สปอนเซอร์',
-    price: 60000,
-    effectSummary: 'ชื่อเสียง +1/สัปดาห์ · ปลดล็อกอีเวนต์รถสปอร์ต & สื่อ (ถาวร)',
+    name: 'รถสปอร์ตคูเป้',
+    subtitle: 'ยานพาหนะถาวร',
+    price: 45000,
+    effectSummary: '+5 ชื่อเสียง | ปลดล็อกอีเวนต์ปาร์ตี้/สื่อ',
+    luxuryTier: 3,
     assetTier: 'sportscar',
     weeklyReputationGain: 1,
-    reputationDelta: 6,
-    moraleDelta: 6,
+    reputationDelta: 5,
+    moraleDelta: 4,
+  },
+  {
+    id: 'asset_pool_house',
+    category: 'assets',
+    name: 'บ้านเดี่ยวพร้อมสระว่ายน้ำ',
+    subtitle: 'บ้านพักพร้อมโซนฟื้นฟู',
+    price: 120000,
+    effectSummary: '+10 ชื่อเสียง | ฟื้นฟูความฟิตดีขึ้น',
+    luxuryTier: 3,
+    assetTier: 'pool_house',
+    weeklyReputationGain: 2,
+    reputationDelta: 10,
+    weeklyFatigueRecoveryBonus: 2,
+  },
+  {
+    id: 'asset_supercar',
+    category: 'assets',
+    name: 'ซุปเปอร์คาร์รุ่นท็อป',
+    subtitle: 'ไฮเปอร์คาร์ระดับดาราโลก',
+    price: 250000,
+    effectSummary: '+15 ชื่อเสียง | เพิ่มโอกาสสปอนเซอร์เข้าหา',
+    luxuryTier: 4,
+    assetTier: 'supercar',
+    weeklyReputationGain: 2,
+    reputationDelta: 15,
+    sponsorTriggerBonus: true,
   },
   {
     id: 'asset_penthouse_villa',
     category: 'assets',
-    name: 'เพนต์เฮาส์ & ซูเปอร์คาร์ระดับไอคอน',
-    subtitle: 'การลงทุนระดับซูเปอร์สตาร์ ยกระดับชื่อเสียงทุกสัปดาห์และปลดล็อกงานกาล่า VIP',
-    price: 140000,
-    effectSummary: 'ชื่อเสียง +2/สัปดาห์ · ปลดล็อกอีเวนต์งานกาล่า VIP (ถาวร)',
+    name: 'คฤหาสน์หรูระดับซุปตาร์',
+    subtitle: 'คฤหาสน์หรูระดับไอคอน',
+    price: 600000,
+    effectSummary: '+25 ชื่อเสียง | ความสัมพันธ์เพื่อนร่วมทีมพุ่งไว',
+    luxuryTier: 4,
     assetTier: 'villa',
-    weeklyReputationGain: 2,
-    reputationDelta: 10,
-    moraleDelta: 8,
+    weeklyReputationGain: 3,
+    reputationDelta: 25,
+    teammateDelta: 12,
+    weeklyTeammateGain: 1,
+  },
+  {
+    id: 'asset_private_jet',
+    category: 'assets',
+    name: 'เครื่องบินเจ็ตส่วนตัว',
+    subtitle: 'เจ็ตส่วนตัวเดินทางไร้ขีดจำกัด',
+    price: 1500000,
+    effectSummary: '+40 ชื่อเสียง | ลดล้าเดินทางทีมชาติ/ยุโรป',
+    luxuryTier: 4,
+    assetTier: 'private_jet',
+    weeklyReputationGain: 4,
+    reputationDelta: 40,
+    travelFatigueReduction: 4,
   },
 
-  // 4. Quick Recovery & Match Prep Consumables
+  // 4. Instant Recovery (5 items)
+  {
+    id: 'sports_massage',
+    category: 'recovery',
+    name: 'นวดสปอร์ตผ่อนคลาย',
+    subtitle: 'คลายกล้ามเนื้อทันที',
+    price: 800,
+    effectSummary: 'ลดความล้าทันที -15%',
+    luxuryTier: 1,
+    fatigueDelta: -15,
+  },
+  {
+    id: 'ice_bath_session',
+    category: 'recovery',
+    name: 'แช่อ่างน้ำแข็ง Ice Bath',
+    subtitle: 'บำบัดความเย็นฟื้นตัวไว',
+    price: 1500,
+    effectSummary: 'ลดความล้าทันที -25%',
+    luxuryTier: 1,
+    fatigueDelta: -25,
+  },
+  {
+    id: 'hyperbaric_oxygen',
+    category: 'recovery',
+    name: 'ห้องบำบัดออกซิเจนแรงดันสูง',
+    subtitle: 'ออกซิเจนบริสุทธิ์แรงดันสูง',
+    price: 3500,
+    effectSummary: 'ลดความล้า -45% | ขวัญ +5%',
+    luxuryTier: 2,
+    fatigueDelta: -45,
+    moraleDelta: 5,
+  },
   {
     id: 'cryo_session',
     category: 'recovery',
-    name: 'ไครโอเธอราพีฟื้นฟูกล้ามเนื้อ',
-    subtitle: 'เข้าห้องบำบัดความเย็นเฉียบพลัน ลดอาการล้าสะสมอย่างรวดเร็วหลังเกมหนัก',
-    price: 1800,
-    effectSummary: 'ความล้า -18% · ขวัญกำลังใจ +3',
-    fatigueDelta: -18,
-    moraleDelta: 3,
+    name: 'ไครโอเธอราพีความเย็นติดลบ',
+    subtitle: 'รีเซ็ตความสดใหม่ทั้งร่าง',
+    price: 6000,
+    effectSummary: 'รีเซ็ตความล้าเหลือ 0% ทันที',
+    luxuryTier: 3,
+    fatigueDelta: -100,
   },
   {
-    id: 'private_physio',
+    id: 'vip_weekend_trip',
     category: 'recovery',
-    name: 'คอร์สกายภาพเร่งด่วน (ลดสัปดาห์พักเจ็บ)',
-    subtitle: 'ฟื้นฟูอาการบาดเจ็บเฉพาะจุด ช่วยร่นระยะเวลาพักรักษาตัวทันที 1 สัปดาห์',
-    price: 4200,
-    effectSummary: 'ความล้า -32% · ขวัญ +6 · ลดเวลาพักเจ็บ 1 สัปดาห์',
-    fatigueDelta: -32,
-    moraleDelta: 6,
-    injuryWeeksDelta: -1,
-  },
-  {
-    id: 'nutrition_pack',
-    category: 'recovery',
-    name: 'โปรโภชนาการ & สปอร์ตซายน์ (1 สัปดาห์)',
-    subtitle: 'อาหารเสริมเฉพาะทางสำหรับการฝึกซ้อมทักษะครั้งถัดไป',
-    price: 2500,
-    effectSummary: 'การซ้อมทักษะถัดไป +1 พลังพิเศษ · ความล้าจากการซ้อม -4% · ขวัญ +3',
-    moraleDelta: 3,
-    grantTrainingBoost: true,
-  },
-  {
-    id: 'team_dinner',
-    category: 'recovery',
-    name: 'เลี้ยงมื้อค่ำกระชับมิตรห้องแต่งตัว',
-    subtitle: 'เหมาปิดร้านอาหารต้อนรับเพื่อนร่วมทีมทั้งสโมสร สร้างสปิริตและภาพลักษณ์ผู้นำ',
-    price: 5500,
-    effectSummary: 'เพื่อนร่วมทีม +10 · ขวัญ +8 · ชื่อเสียง +4',
-    teammateDelta: 10,
-    moraleDelta: 8,
-    reputationDelta: 4,
+    name: 'ทริปพักผ่อนสุดสัปดาห์ระดับ VIP',
+    subtitle: 'พักผ่อนหรูรีเฟรชเต็มร้อย',
+    price: 10000,
+    effectSummary: 'ความล้า 0% + ขวัญกำลังใจ 100%',
+    luxuryTier: 4,
+    fatigueDelta: -100,
+    moraleDelta: 100,
   },
 ];
 
@@ -6117,17 +7147,16 @@ export function purchaseLifestyleItem(
       error: 'คุณมีโปรแกรมป้องกันบาดเจ็บพร้อมใช้งานสำหรับการซ้อมครั้งถัดไปแล้ว',
     };
   }
-  if (item.id === 'cryo_session' && player.fatigue === 0) {
-    return {
-      ok: false,
-      error: 'ความฟิตของคุณเต็ม 100% อยู่แล้ว ไม่มีความล้าสะสม',
-    };
-  }
-  if (item.id === 'private_physio' && player.fatigue === 0 && player.injuryWeeks === 0) {
-    return {
-      ok: false,
-      error: 'ร่างกายฟิตสมบูรณ์ 100% และไม่มีอาการบาดเจ็บอยู่แล้ว',
-    };
+  if (item.category === 'recovery') {
+    const helpsFatigue = (item.fatigueDelta ?? 0) < 0 && player.fatigue > 0;
+    const helpsMorale = (item.moraleDelta ?? 0) > 0 && player.morale < 100;
+    const helpsInjury = (item.injuryWeeksDelta ?? 0) < 0 && player.injuryWeeks > 0;
+    if (!helpsFatigue && !helpsMorale && !helpsInjury) {
+      return {
+        ok: false,
+        error: 'สภาพร่างกายและขวัญกำลังใจของคุณเต็ม 100% อยู่แล้ว',
+      };
+    }
   }
   if (item.assetTier && (player.ownedAssets || []).some((a) => a.id === item.id)) {
     return {
@@ -6153,12 +7182,13 @@ export function purchaseLifestyleItem(
 
   let nextEquippedGear = [...(player.equippedGear || [])];
   let equippedGear: EquippedGearBuff | undefined;
-  if (item.gearSlot && item.statBonuses && item.durationMatches) {
+  if (item.gearSlot && item.durationMatches) {
     equippedGear = {
       id: item.id,
       name: item.name,
       slot: item.gearSlot,
-      statBonuses: item.statBonuses,
+      statBonuses: item.statBonuses ?? {},
+      trainingBonusChance: item.trainingBonusChance,
       remainingMatches: item.durationMatches,
       maxMatches: item.durationMatches,
     };
@@ -6222,10 +7252,10 @@ export function purchaseLifestyleItem(
   };
 
   const nextSquad =
-    item.id === 'team_dinner' && save.clubSquad
+    (item.teammateDelta ?? 0) > 0 && save.clubSquad
       ? save.clubSquad.map((mate) => ({
           ...mate,
-          bond: clamp((mate.bond ?? 65) + 7, 5, 100),
+          bond: clamp((mate.bond ?? 65) + Math.min(8, Math.ceil((item.teammateDelta ?? 0) * 0.6)), 5, 100),
         }))
       : save.clubSquad;
 
@@ -6641,6 +7671,7 @@ const DERBY_PAIR_LIST: [string, string][] = [
   ['eng_t1_che', 'eng_t1_tot'],
   ['eng_t1_whu', 'eng_t1_tot'],
   ['eng_t1_avl', 'eng_t1_wol'],
+  ['eng_t1_mun', 'eng_t1_new'],
   ['eng_t2_lee', 'eng_t2_shu'],
   ['eng_t2_bur', 'eng_t2_bla'],
   ['esp_t1_rma', 'esp_t1_fcb'],
@@ -6655,15 +7686,19 @@ const DERBY_PAIR_LIST: [string, string][] = [
   ['ita_t1_int', 'ita_t1_juv'],
   ['ita_t1_rom', 'ita_t1_laz'],
   ['ita_t1_juv', 'ita_t1_tor'],
+  ['ita_t1_nap', 'ita_t1_rom'],
   ['fra_t1_psg', 'fra_t1_om'],
   ['fra_t1_ol', 'fra_t1_om'],
   ['fra_t1_nic', 'fra_t1_asm'],
   ['ned_t1_aja', 'ned_t1_fey'],
   ['ned_t1_psv', 'ned_t1_aja'],
   ['tha_t1_bur', 'tha_t1_mtu'],
+  ['tha_t1_mtu', 'tha_t1_prt'],
+  ['tha_t1_bur', 'tha_t1_bku'],
   ['tha_t1_bur', 'tha_t1_bgp'],
   ['tha_t1_bku', 'tha_t1_prt'],
   ['tha_t1_bgp', 'tha_t1_prt'],
+  ['tha_t1_cru', 'tha_t1_lpw'],
   ['jpn_t1_urw', 'jpn_t1_yfm'],
   ['jpn_t1_gam', 'jpn_t1_cer'],
   ['jpn_t1_kwf', 'jpn_t1_yfm'],
@@ -6686,6 +7721,37 @@ const DERBY_PAIR_LIST: [string, string][] = [
   ['usa_t1_laf', 'usa_t1_lag'],
   ['usa_t1_nyr', 'usa_t1_nyc'],
 ];
+
+const DERBY_TITLE_MAP: Record<string, string> = {
+  'eng_t1_mci::eng_t1_mun': 'Manchester Derby · ดาร์บีเมืองแมนเชสเตอร์',
+  'eng_t1_liv::eng_t1_mun': 'แดงเดือด · North West Derby',
+  'eng_t1_eve::eng_t1_liv': 'Merseyside Derby · ดาร์บีเมอร์ซีย์ไซด์',
+  'eng_t1_ars::eng_t1_tot': 'North London Derby · ดาร์บีลอนดอนเหนือ',
+  'eng_t1_ars::eng_t1_che': 'London Derby · ศึกแห่งลอนดอน',
+  'eng_t1_che::eng_t1_tot': 'London Derby · ศึกเดือดเมืองหลวง',
+  'esp_t1_fcb::esp_t1_rma': 'El Clásico · เอล กลาซิโก้',
+  'esp_t1_atm::esp_t1_rma': 'El Derbi Madrileño · ดาร์บีกรุงมาดริด',
+  'esp_t1_esp::esp_t1_fcb': 'Derbi Barceloní',
+  'esp_t1_bet::esp_t1_sev': 'El Gran Derbi',
+  'ger_t1_bvb::ger_t1_fcb': 'Der Klassiker · แดร์ คลาสสิเกอร์',
+  'ita_t1_acm::ita_t1_int': 'Derby della Madonnina · ดาร์บีเมืองมิลาน',
+  'ita_t1_int::ita_t1_juv': 'Derby d’Italia · ดาร์บีแห่งอิตาลี',
+  'ita_t1_laz::ita_t1_rom': 'Derby della Capitale · ดาร์บีกรุงโรม',
+  'ita_t1_nap::ita_t1_rom': 'Derby del Sole',
+  'fra_t1_om::fra_t1_psg': 'Le Classique · เลอ กลาซิก',
+  'ned_t1_aja::ned_t1_fey': 'De Klassieker',
+  'tha_t1_bur::tha_t1_mtu': 'ศึกซูเปอร์บิ๊กแมตช์ · เมืองทอง vs บุรีรัมย์',
+  'tha_t1_mtu::tha_t1_prt': 'ดาร์บีเมืองหลวง · เมืองทอง vs ท่าเรือ',
+  'tha_t1_bku::tha_t1_bur': 'ศึกชิงบัลลังก์ไทยลีก · บุรีรัมย์ vs แบงค็อก',
+  'tha_t1_bgp::tha_t1_bur': 'ศึกใหญ่ไทยลีก · บุรีรัมย์ vs บีจี ปทุม',
+  'tha_t1_cru::tha_t1_lpw': 'Lanna Derby · ดาร์บีล้านนา',
+  'arg_t1_boc::arg_t1_riv': 'Superclásico · ซูเปอร์กลาซิโก้',
+  'usa_t1_laf::usa_t1_lag': 'El Tráfico · LA Derby',
+};
+
+function getDerbyPairKey(a: string, b: string): string {
+  return a < b ? `${a}::${b}` : `${b}::${a}`;
+}
 
 export function detectMatchSpotlight(
   save: CareerSave,
@@ -6714,11 +7780,14 @@ export function detectMatchSpotlight(
   );
 
   if (isDerby) {
+    const iconicName = DERBY_TITLE_MAP[getDerbyPairKey(club.id, opponent.id)];
     return {
       kind: 'derby',
-      title: 'ศึกดาร์บีแมตช์แห่งศักดิ์ศรี',
-      subtitle: `${club.name} vs ${opponent.name} · คู่ปรับร่วมศักดิ์ศรี`,
-      expectationText: 'เป้าหมาย: ชนะ หรือเสมอด้วยเรตติ้ง 7.2+ / MOTM',
+      badgeLabel: 'DERBY MATCH',
+      rivalryName: iconicName ?? `${club.name} vs ${opponent.name}`,
+      title: iconicName ?? 'ศึกดาร์บีแมตช์แห่งศักดิ์ศรี',
+      subtitle: `${club.name} vs ${opponent.name} · คู่ปรับตลอดกาล`,
+      expectationText: 'เป้าหมาย: ชนะ/เสมอ 7.2+ · เรตติ้ง 8.0+ รับชื่อเสียง & ขวัญ x2',
       moraleBonus: 6,
       reputationBonus: 5,
       moneyBonus: moneyUnit * 2,
@@ -6729,9 +7798,11 @@ export function detectMatchSpotlight(
   if (save.week >= save.totalWeeksInSeason) {
     return {
       kind: 'season_finale',
+      badgeLabel: 'BIG MATCH',
+      rivalryName: `นัดปิดฤดูกาล ${save.week}/${save.totalWeeksInSeason}`,
       title: 'นัดปิดฤดูกาลชี้ชะตา',
       subtitle: `สัปดาห์สุดท้าย ${save.week}/${save.totalWeeksInSeason} · เดิมพันอันดับปลายซีซัน`,
-      expectationText: 'เป้าหมาย: ชนะ หรือทำเรตติ้ง 7.2+ ปิดฤดูกาลอย่างสมศักดิ์ศรี',
+      expectationText: 'เป้าหมาย: ชนะ/เสมอ 7.2+ · เรตติ้ง 8.0+ รับชื่อเสียง & ขวัญ x2',
       moraleBonus: 6,
       reputationBonus: 4,
       moneyBonus: Math.round((moneyUnit * 1.8) / 100) * 100,
@@ -6741,16 +7812,22 @@ export function detectMatchSpotlight(
 
   if (
     save.week >= Math.round(save.totalWeeksInSeason * 0.65) &&
-    clubRank > 0 &&
     oppRank > 0 &&
-    clubRank <= 3 &&
-    oppRank <= 3
+    (oppRank <= 2 || (clubRank > 0 && clubRank <= 2 && oppRank <= 3))
   ) {
     return {
       kind: 'title_decider',
-      title: 'นัดชี้ชะตาแชมป์ (6 แต้มสำคัญ)',
-      subtitle: `อันดับ ${clubRank} ปะทะ อันดับ ${oppRank} ช่วงโค้งสุดท้ายลุ้นแชมป์`,
-      expectationText: 'เป้าหมาย: เก็บชัยชนะหรือเล่น 7.2+ เพื่อรักษาโมเมนตัมแชมป์',
+      badgeLabel: 'BIG MATCH',
+      rivalryName:
+        oppRank === 1
+          ? `ปะทะจ่าฝูง (#1) โค้งสุดท้าย`
+          : `ปะทะรองจ่าฝูง (#${oppRank}) โค้งสุดท้าย`,
+      title:
+        oppRank <= 2 && clubRank > 2
+          ? `เกมหยุดโลกปะทะทีมอันดับ ${oppRank} ของตาราง`
+          : 'เกมชี้ชะตาแชมป์โค้งสุดท้าย (6 แต้มสำคัญ)',
+      subtitle: `อันดับ ${clubRank || '-'} ปะทะ อันดับ ${oppRank} ช่วงโค้งสุดท้ายลุ้นแชมป์`,
+      expectationText: 'ปะทะทีมลุ้นแชมป์! ชนะ/เรต 7.2+ · เรตติ้ง 8.0+ รับชื่อเสียง & ขวัญ x2',
       moraleBonus: 7,
       reputationBonus: 5,
       moneyBonus: moneyUnit * 2,
@@ -6761,9 +7838,11 @@ export function detectMatchSpotlight(
   if (clubRank > 0 && oppRank > 0 && clubRank <= 4 && oppRank <= 4) {
     return {
       kind: 'top_clash',
+      badgeLabel: 'BIG MATCH',
+      rivalryName: `Top-4 Clash · #${clubRank} vs #${oppRank}`,
       title: 'บิ๊กแมตช์หัวตาราง (Top-4 Clash)',
       subtitle: `ทีมอันดับ ${clubRank} พบ อันดับ ${oppRank} · สื่อจับตาทั้งลีก`,
-      expectationText: 'เป้าหมาย: ชนะ หรือเสมอด้วยฟอร์ม 7.2+ ต่อหน้าสื่อใหญ่',
+      expectationText: 'เป้าหมาย: ชนะ/เสมอ 7.2+ · เรตติ้ง 8.0+ รับชื่อเสียง & ขวัญ x2',
       moraleBonus: 5,
       reputationBonus: 4,
       moneyBonus: Math.round((moneyUnit * 1.5) / 100) * 100,
@@ -6779,9 +7858,11 @@ export function detectMatchSpotlight(
   ) {
     return {
       kind: 'relegation_clash',
+      badgeLabel: 'BIG MATCH',
+      rivalryName: `Six-Pointer · อันดับ #${clubRank} vs #${oppRank}`,
       title: 'ศึกหนีตกชั้นเดิมพันสูง',
       subtitle: `อันดับ ${clubRank} พบ อันดับ ${oppRank} · ชี้ชะตาอยู่รอดในลีก`,
-      expectationText: 'เป้าหมาย: คว้าชัยหรือเก็บแต้มสำคัญหนีโซนอันตราย',
+      expectationText: 'เป้าหมาย: คว้าชัยหรือเก็บแต้ม · เรตติ้ง 8.0+ รับชื่อเสียง & ขวัญ x2',
       moraleBonus: 6,
       reputationBonus: 3,
       moneyBonus: moneyUnit,
@@ -8190,8 +9271,9 @@ export function commitNationalTeamMatch(
     honorsHistory: nextHonors,
   };
 
+  const hasPrivateJet = (player.ownedAssets || []).some((a) => a.tier === 'private_jet');
   const nextFatigue = clamp(
-    player.fatigue + 9 - staffSummary.postMatchFatigueReduction,
+    player.fatigue + 9 - staffSummary.postMatchFatigueReduction - (hasPrivateJet ? 4 : 0),
     0,
     100
   );
@@ -9355,8 +10437,9 @@ export function commitEuropeanMatch(
     (wonEuropeanTitle ? 4 : 0) +
     (motm ? 1 : 0);
 
+  const hasPrivateJet = (player.ownedAssets || []).some((a) => a.tier === 'private_jet');
   const nextFatigue = clamp(
-    player.fatigue + 7 - staffSummary.postMatchFatigueReduction,
+    player.fatigue + 7 - staffSummary.postMatchFatigueReduction - (hasPrivateJet ? 3 : 0),
     0,
     100
   );
@@ -9464,6 +10547,1388 @@ export function commitEuropeanMatch(
   });
 
   return nextSave;
+}
+
+// =====================================================================
+// MARKET VALUE, END-OF-SEASON INDIVIDUAL AWARDS & BALLON D'OR SYSTEM
+// =====================================================================
+
+function hashAwardSeed(seedStr: string): () => number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return () => {
+    h += 0x6d2b79f5;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function formatMarketValueEur(value: number): string {
+  if (value >= 1_000_000) {
+    const m = value / 1_000_000;
+    return `€${m >= 100 ? m.toFixed(0) : m >= 10 ? m.toFixed(1) : m.toFixed(2)}M`;
+  }
+  if (value >= 1_000) {
+    return `€${Math.round(value / 1_000)}K`;
+  }
+  return `€${value.toLocaleString()}`;
+}
+
+export function calculatePlayerMarketValueFromParts(
+  player: PlayerProfile,
+  leaguePrestige: number,
+  totalWeeksInSeason = 34
+): number {
+  const ovr = clamp(player.ovr || 60, 45, 99);
+  const baseValue = Math.pow(1.178, Math.max(0, ovr - 55)) * 220_000;
+
+  let ageMultiplier = 1.0;
+  if (player.age <= 20) {
+    ageMultiplier = player.potential >= 86 ? 1.3 : 1.2;
+  } else if (player.age === 21) {
+    ageMultiplier = 1.18;
+  } else if (player.age <= 24) {
+    ageMultiplier = 1.12;
+  } else if (player.age <= 27) {
+    ageMultiplier = 1.06;
+  } else if (player.age <= 29) {
+    ageMultiplier = 0.96;
+  } else if (player.age <= 32) {
+    ageMultiplier = 0.78;
+  } else {
+    ageMultiplier = 0.56;
+  }
+
+  const leagueMult = 0.78 + (clamp(leaguePrestige, 40, 100) / 100) * 0.34;
+  const repMult = 0.85 + (clamp(player.reputation ?? 40, 15, 100) / 100) * 0.36;
+  const formContrib =
+    (player.seasonGoals * 0.9 + player.seasonAssists * 0.7) /
+    Math.max(12, totalWeeksInSeason);
+  const formMult = 1 + Math.min(0.22, formContrib * 0.16);
+  const awardBoostMult = 1 + Math.min(2.5, (player.marketValueBoostPct ?? 0) / 100);
+
+  const raw = baseValue * ageMultiplier * leagueMult * repMult * formMult * awardBoostMult;
+  if (raw >= 1_000_000) {
+    return Math.round(raw / 50_000) * 50_000;
+  }
+  return Math.max(100_000, Math.round(raw / 10_000) * 10_000);
+}
+
+export function calculatePlayerMarketValue(save: CareerSave): number {
+  const league = getLeagueById(save.contract.leagueId);
+  return calculatePlayerMarketValueFromParts(
+    save.player,
+    league.prestige,
+    save.totalWeeksInSeason || 34
+  );
+}
+
+interface WorldStarTemplate {
+  id: string;
+  name: string;
+  clubId: string;
+  nationalityCode: string;
+  position: Position;
+  ovr: number;
+  baseGoalRate: number;
+  baseAssistRate: number;
+}
+
+const WORLD_BALLON_DOR_STARS: WorldStarTemplate[] = [
+  { id: 'ws_mbappe', name: 'Kylian Mbappé', clubId: 'esp_t1_rma', nationalityCode: 'FRA', position: 'ST', ovr: 92, baseGoalRate: 1.0, baseAssistRate: 0.36 },
+  { id: 'ws_vini', name: 'Vinícius Júnior', clubId: 'esp_t1_rma', nationalityCode: 'BRA', position: 'LW', ovr: 91, baseGoalRate: 0.74, baseAssistRate: 0.52 },
+  { id: 'ws_bellingham', name: 'Jude Bellingham', clubId: 'esp_t1_rma', nationalityCode: 'ENG', position: 'CAM', ovr: 90, baseGoalRate: 0.58, baseAssistRate: 0.45 },
+  { id: 'ws_yamal', name: 'Lamine Yamal', clubId: 'esp_t1_fcb', nationalityCode: 'ESP', position: 'RW', ovr: 89, baseGoalRate: 0.48, baseAssistRate: 0.62 },
+  { id: 'ws_raphinha', name: 'Raphinha', clubId: 'esp_t1_fcb', nationalityCode: 'BRA', position: 'LW', ovr: 89, baseGoalRate: 0.66, baseAssistRate: 0.50 },
+  { id: 'ws_rodri', name: 'Rodri Hernández', clubId: 'eng_t1_mci', nationalityCode: 'ESP', position: 'CDM', ovr: 91, baseGoalRate: 0.24, baseAssistRate: 0.42 },
+  { id: 'ws_haaland', name: 'Erling Haaland', clubId: 'eng_t1_mci', nationalityCode: 'ENG', position: 'ST', ovr: 91, baseGoalRate: 1.04, baseAssistRate: 0.22 },
+  { id: 'ws_salah', name: 'Mohamed Salah', clubId: 'eng_t1_liv', nationalityCode: 'EGY', position: 'RW', ovr: 90, baseGoalRate: 0.82, baseAssistRate: 0.54 },
+  { id: 'ws_saka', name: 'Bukayo Saka', clubId: 'eng_t1_ars', nationalityCode: 'ENG', position: 'RW', ovr: 88, baseGoalRate: 0.52, baseAssistRate: 0.55 },
+  { id: 'ws_palmer', name: 'Cole Palmer', clubId: 'eng_t1_che', nationalityCode: 'ENG', position: 'CAM', ovr: 88, baseGoalRate: 0.64, baseAssistRate: 0.48 },
+  { id: 'ws_kane', name: 'Harry Kane', clubId: 'ger_t1_fcb', nationalityCode: 'ENG', position: 'ST', ovr: 90, baseGoalRate: 0.96, baseAssistRate: 0.34 },
+  { id: 'ws_musiala', name: 'Jamal Musiala', clubId: 'ger_t1_fcb', nationalityCode: 'GER', position: 'CAM', ovr: 89, baseGoalRate: 0.54, baseAssistRate: 0.48 },
+  { id: 'ws_wirtz', name: 'Florian Wirtz', clubId: 'ger_t1_b04', nationalityCode: 'GER', position: 'CAM', ovr: 89, baseGoalRate: 0.48, baseAssistRate: 0.58 },
+  { id: 'ws_lautaro', name: 'Lautaro Martínez', clubId: 'ita_t1_int', nationalityCode: 'ARG', position: 'ST', ovr: 89, baseGoalRate: 0.80, baseAssistRate: 0.28 },
+  { id: 'ws_dembele', name: 'Ousmane Dembélé', clubId: 'fra_t1_psg', nationalityCode: 'FRA', position: 'RW', ovr: 88, baseGoalRate: 0.62, baseAssistRate: 0.50 },
+  { id: 'ws_messi', name: 'Lionel Messi', clubId: 'usa_t1_mia', nationalityCode: 'ARG', position: 'RW', ovr: 88, baseGoalRate: 0.72, baseAssistRate: 0.60 },
+];
+
+function buildLeagueSeasonCandidates(
+  save: CareerSave,
+  tickedPlayer: PlayerProfile,
+  standings: LeagueStandingRow[],
+  userLeagueRank: number,
+  userAvgRating: number
+): LeagueAwardCandidate[] {
+  const league = getLeagueById(save.contract.leagueId);
+  const userClubId = resolveClubId(save.contract.clubId);
+  const totalWeeks = Math.max(12, save.totalWeeksInSeason || standings[0]?.played || 34);
+  const candidates: LeagueAwardCandidate[] = [];
+  const usedNames = new Set<string>([tickedPlayer.name.toLowerCase()]);
+
+  // 1. User's own stats for the completed season
+  candidates.push({
+    playerId: 'user_player',
+    playerName: tickedPlayer.name,
+    clubId: userClubId,
+    nationalityCode: tickedPlayer.nationalityCode,
+    position: tickedPlayer.primaryPos,
+    age: tickedPlayer.age,
+    ovr: tickedPlayer.ovr,
+    apps: tickedPlayer.seasonApps,
+    goals: tickedPlayer.seasonGoals,
+    assists: tickedPlayer.seasonAssists,
+    motm: tickedPlayer.seasonMotm ?? 0,
+    avgRating: Number(userAvgRating.toFixed(2)),
+    leagueRank: userLeagueRank,
+    awardScore: 0,
+    isUser: true,
+  });
+
+  // 2. User's teammates (using actual clubSquad & remaining club goals in standings)
+  const userRow = standings.find((r) => resolveClubId(r.clubId) === userClubId);
+  const clubTotalGoals = Math.max(tickedPlayer.seasonGoals, userRow?.gf ?? totalWeeks * 1.4);
+  const remainingGoals = Math.max(0, clubTotalGoals - tickedPlayer.seasonGoals);
+  const matePool = (save.clubSquad ?? [])
+    .filter((m) => m.position !== 'GK')
+    .sort((a, b) => b.ovr - a.ovr || (b.isStarter ? 1 : 0) - (a.isStarter ? 1 : 0));
+
+  const selectedMates = matePool.slice(0, 4);
+  const mateRng = hashAwardSeed(`mates_${save.season}_${userClubId}`);
+  let allocatedMateGoals = 0;
+  selectedMates.forEach((mate, idx) => {
+    usedNames.add(mate.name.toLowerCase());
+    const isAtt = mate.position === 'ST' || mate.position === 'LW' || mate.position === 'RW';
+    const isMid = mate.position === 'CAM' || mate.position === 'CM';
+    const rawShare = isAtt ? 0.34 - idx * 0.05 : isMid ? 0.22 : 0.1;
+    const g =
+      idx === selectedMates.length - 1
+        ? Math.max(1, Math.min(remainingGoals - allocatedMateGoals, Math.round(remainingGoals * rawShare)))
+        : Math.max(1, Math.round(remainingGoals * rawShare * (0.85 + mateRng() * 0.3)));
+    allocatedMateGoals += g;
+    const a = Math.max(
+      1,
+      Math.round((isMid ? 0.26 : isAtt ? 0.16 : 0.1) * clubTotalGoals * (0.78 + mateRng() * 0.4))
+    );
+    const apps = Math.min(totalWeeks, Math.max(18, Math.round(totalWeeks * (mate.isStarter ? 0.88 : 0.62) - mateRng() * 3)));
+    const avgRat = clamp(
+      Number((6.75 + (g * 0.025 + a * 0.022) + (10 - Math.min(10, userLeagueRank)) * 0.03 + (mate.ovr - 70) * 0.014).toFixed(2)),
+      6.4,
+      8.15
+    );
+    candidates.push({
+      playerId: mate.id,
+      playerName: mate.name,
+      clubId: userClubId,
+      nationalityCode: mate.nationalityCode,
+      position: mate.position,
+      age: mate.age,
+      ovr: mate.ovr,
+      apps,
+      goals: Math.max(0, Math.min(remainingGoals, g)),
+      assists: a,
+      motm: Math.max(0, Math.round((g + a) / 7)),
+      avgRating: avgRat,
+      leagueRank: userLeagueRank,
+      awardScore: 0,
+      isUser: false,
+    });
+  });
+
+  // 3. Rival clubs across the league grounded to their actual standings row (gf, won, rank)
+  const rolesBlueprint: { position: Position; ageMin: number; ageMax: number; goalShare: number; assistShare: number }[] = [
+    { position: 'ST', ageMin: 22, ageMax: 30, goalShare: 0.35, assistShare: 0.13 },
+    { position: 'CAM', ageMin: 22, ageMax: 29, goalShare: 0.17, assistShare: 0.28 },
+    { position: 'LW', ageMin: 21, ageMax: 28, goalShare: 0.22, assistShare: 0.2 },
+    { position: 'CM', ageMin: 18, ageMax: 21, goalShare: 0.12, assistShare: 0.17 },
+  ];
+
+  standings.forEach((row, idx) => {
+    const clubId = resolveClubId(row.clubId);
+    if (clubId === userClubId) return;
+    const club = getClubById(clubId);
+    const rank = idx + 1;
+    const teamGf = Math.max(18, row.gf || Math.round(totalWeeks * (1.55 - rank * 0.035)));
+    const rng = hashAwardSeed(`league_award_${save.season}_${league.id}_${clubId}`);
+    const winRatio = row.played > 0 ? row.won / row.played : 0.45;
+
+    rolesBlueprint.forEach((bp, roleIdx) => {
+      let picked = pickLocalizedPlayerName(league.countryCode, league.continent, `${save.season}_${clubId}_${roleIdx}`);
+      if (usedNames.has(picked.name.toLowerCase())) {
+        picked = pickLocalizedPlayerName(
+          league.countryCode,
+          league.continent,
+          `${save.season}_${clubId}_${roleIdx}_alt`
+        );
+      }
+      usedNames.add(picked.name.toLowerCase());
+
+      // Ensure realistic mix of U21 attackers/wingers too for Golden Boy competition
+      const age =
+        roleIdx === 3
+          ? 18 + Math.floor(rng() * 4) // strictly 18..21
+          : roleIdx === 2 && rng() < 0.4
+          ? 19 + Math.floor(rng() * 3) // 19..21 young winger
+          : bp.ageMin + Math.floor(rng() * (bp.ageMax - bp.ageMin + 1));
+
+      const ovr = clamp(
+        Math.round(club.prestige + (roleIdx === 0 ? 3 : roleIdx === 3 ? -2 : 1) + (rng() - 0.45) * 6),
+        56,
+        93
+      );
+      const formSpike = rank <= 3 ? 1.08 + rng() * 0.18 : 0.85 + rng() * 0.3;
+      const goals = Math.max(1, Math.round(teamGf * bp.goalShare * formSpike));
+      const assists = Math.max(1, Math.round(teamGf * bp.assistShare * (0.85 + rng() * 0.34)));
+      const apps = clamp(
+        Math.round(totalWeeks * (roleIdx === 3 ? 0.72 + rng() * 0.24 : 0.84 + rng() * 0.14)),
+        Math.min(18, totalWeeks),
+        totalWeeks
+      );
+      const avgRating = clamp(
+        Number(
+          (
+            6.62 +
+            winRatio * 0.46 +
+            (goals / apps) * 0.92 +
+            (assists / apps) * 0.75 +
+            Math.max(0, 5 - rank) * 0.04 +
+            rng() * 0.18
+          ).toFixed(2)
+        ),
+        6.35,
+        8.28
+      );
+      const motm = Math.max(0, Math.min(11, Math.round((goals * 0.45 + assists * 0.3 + winRatio * 4) / 3)));
+
+      candidates.push({
+        playerId: `${clubId}_p${roleIdx}`,
+        playerName: picked.name,
+        clubId,
+        nationalityCode: picked.nationalityCode,
+        position: roleIdx === 3 && rng() < 0.5 ? 'RW' : bp.position,
+        age,
+        ovr,
+        apps,
+        goals,
+        assists,
+        motm,
+        avgRating,
+        leagueRank: rank,
+        awardScore: 0,
+        isUser: false,
+      });
+    });
+  });
+
+  return candidates;
+}
+
+function buildLeagueAwardWinner(
+  awardId: Exclude<IndividualAwardId, 'ballon_dor'>,
+  titleTh: string,
+  titleEn: string,
+  subtitleTh: string,
+  scoredCandidates: LeagueAwardCandidate[],
+  userEligibility: { eligible: boolean; ineligibleReason?: string; statsLine: string }
+): LeagueAwardWinner {
+  const sorted = [...scoredCandidates].sort((a, b) => b.awardScore - a.awardScore);
+  const winner = sorted[0];
+  const runnersUp = sorted.slice(1, 4);
+  const userIdx = sorted.findIndex((c) => c.isUser);
+  return {
+    awardId,
+    titleTh,
+    titleEn,
+    subtitleTh,
+    winner,
+    runnersUp,
+    userRank: userIdx >= 0 ? userIdx + 1 : null,
+    userEligible: userEligibility.eligible,
+    userIneligibleReason: userEligibility.ineligibleReason,
+    userStatsLine: userEligibility.statsLine,
+  };
+}
+
+function getClubStandingsFinish(
+  standingsByLeague: Record<string, LeagueStandingRow[]>,
+  clubId: string
+): { rank: number; gf: number; played: number; wonTitle: boolean } {
+  const resolved = resolveClubId(clubId);
+  const club = getClubById(resolved);
+  const rows = standingsByLeague[club.leagueId] || [];
+  const idx = rows.findIndex((r) => resolveClubId(r.clubId) === resolved);
+  const row = idx >= 0 ? rows[idx] : rows[0];
+  return {
+    rank: idx >= 0 ? idx + 1 : 4,
+    gf: row?.gf ?? 58,
+    played: row?.played ?? 34,
+    wonTitle: idx === 0,
+  };
+}
+
+function getEuroTournamentStageBonus(
+  euroComp: EuropeanTournamentState | undefined,
+  clubId: string,
+  isChampionsCup: boolean
+): { scoreBonus: number; label: string } {
+  if (!euroComp) return { scoreBonus: 0, label: '' };
+  const resolved = resolveClubId(clubId);
+  const scale = isChampionsCup ? 1.0 : 0.58;
+  if (euroComp.championClubId && resolveClubId(euroComp.championClubId) === resolved) {
+    return {
+      scoreBonus: Math.round(38 * scale),
+      label: isChampionsCup ? 'แชมป์ Champions Cup' : 'แชมป์ Europa Cup',
+    };
+  }
+  const finalMatch = euroComp.knockout?.final;
+  if (
+    (euroComp.runnerUpClubId && resolveClubId(euroComp.runnerUpClubId) === resolved) ||
+    (finalMatch &&
+      (resolveClubId(finalMatch.homeClubId) === resolved ||
+        resolveClubId(finalMatch.awayClubId) === resolved))
+  ) {
+    return {
+      scoreBonus: Math.round(23 * scale),
+      label: isChampionsCup ? 'รองแชมป์ Champions Cup' : 'รองแชมป์ Europa Cup',
+    };
+  }
+  const sfMatch = (euroComp.knockout?.sf ?? []).find(
+    (m) =>
+      resolveClubId(m.homeClubId) === resolved || resolveClubId(m.awayClubId) === resolved
+  );
+  if (sfMatch) {
+    return {
+      scoreBonus: Math.round(14 * scale),
+      label: isChampionsCup ? 'รอบรองฯ Champions Cup' : 'รอบรองฯ Europa Cup',
+    };
+  }
+  if (tournamentContainsClub(euroComp, resolved)) {
+    return {
+      scoreBonus: Math.round(6 * scale),
+      label: isChampionsCup ? 'เล่น Champions Cup' : 'เล่น Europa Cup',
+    };
+  }
+  return { scoreBonus: 0, label: '' };
+}
+
+function buildSeasonAwardsCeremony(params: {
+  save: CareerSave;
+  tickedPlayer: PlayerProfile;
+  standings: LeagueStandingRow[];
+  finishedEuro: { championsCup: EuropeanTournamentState; europaCup: EuropeanTournamentState };
+  leagueRank: number;
+  wonTitle: boolean;
+  seasonAvgRating: number;
+}): SeasonAwardsCeremony {
+  const {
+    save,
+    tickedPlayer,
+    standings,
+    finishedEuro,
+    leagueRank,
+    wonTitle,
+    seasonAvgRating,
+  } = params;
+  const league = getLeagueById(save.contract.leagueId);
+  const userClubId = resolveClubId(save.contract.clubId);
+  const totalWeeks = Math.max(12, save.totalWeeksInSeason || 34);
+  const minPotsApps = Math.max(8, Math.floor(totalWeeks * 0.35));
+  const minGoldenBoyApps = Math.max(6, Math.floor(totalWeeks * 0.25));
+
+  const candidates = buildLeagueSeasonCandidates(
+    save,
+    tickedPlayer,
+    standings,
+    leagueRank,
+    seasonAvgRating
+  );
+
+  // 1. Golden Boot (Top Goalscorer)
+  const goldenBootScored = candidates.map((c) => ({
+    ...c,
+    awardScore: c.goals * 1000 + c.assists * 10 + c.avgRating - c.apps * 0.01,
+  }));
+  const goldenBoot = buildLeagueAwardWinner(
+    'golden_boot',
+    'รางวัลดาวซัลโว (Golden Boot)',
+    'Golden Boot',
+    'ผู้ทำประตูสูงสุดประจำฤดูกาลในลีก',
+    goldenBootScored,
+    {
+      eligible: tickedPlayer.seasonApps > 0,
+      statsLine: `${tickedPlayer.seasonGoals} ประตู (${tickedPlayer.seasonApps} นัด)`,
+    }
+  );
+
+  // 2. Playmaker Award (Top Assists)
+  const playmakerScored = candidates.map((c) => ({
+    ...c,
+    awardScore: c.assists * 1000 + c.avgRating * 10 + c.goals,
+  }));
+  const playmaker = buildLeagueAwardWinner(
+    'playmaker',
+    'รางวัลจอมแอสซิสต์ (Playmaker Award)',
+    'Playmaker Award',
+    'ผู้ทำแอสซิสต์สูงสุดประจำฤดูกาลในลีก',
+    playmakerScored,
+    {
+      eligible: tickedPlayer.seasonApps > 0,
+      statsLine: `${tickedPlayer.seasonAssists} แอสซิสต์ (${tickedPlayer.seasonApps} นัด)`,
+    }
+  );
+
+  // 3. League Player of the Season (Rating + Goals + Assists + Team Standing)
+  const potsPool = candidates.filter((c) => c.apps >= minPotsApps);
+  const effectivePotsPool = potsPool.length > 0 ? potsPool : candidates;
+  const potsScored = effectivePotsPool.map((c) => {
+    const rankBonus = Math.max(0, 15 - c.leagueRank * 1.35);
+    const score =
+      c.avgRating * 10.5 +
+      c.goals * 1.45 +
+      c.assists * 1.25 +
+      c.motm * 1.15 +
+      rankBonus;
+    return { ...c, awardScore: Number(score.toFixed(2)) };
+  });
+  const potsEligible = tickedPlayer.seasonApps >= minPotsApps && seasonAvgRating > 0;
+  const playerOfSeason = buildLeagueAwardWinner(
+    'league_pots',
+    'รางวัลนักเตะยอดเยี่ยมประจำลีก',
+    'League Player of the Season',
+    'คำนวณจากเรตติ้งเฉลี่ย ประตู แอสซิสต์ และอันดับทีม',
+    potsScored,
+    {
+      eligible: potsEligible,
+      ineligibleReason: potsEligible
+        ? undefined
+        : `ต้องลงสนามอย่างน้อย ${minPotsApps} นัด (คุณลง ${tickedPlayer.seasonApps} นัด)`,
+      statsLine: `เรต ${seasonAvgRating > 0 ? seasonAvgRating.toFixed(2) : '-'} · ${tickedPlayer.seasonGoals}G ${tickedPlayer.seasonAssists}A · ทีมอันดับ #${leagueRank}`,
+    }
+  );
+
+  // 4. Golden Boy (U21 Best Performer)
+  const u21EligiblePool = candidates.filter((c) => c.age <= 21 && c.apps >= minGoldenBoyApps);
+  const fallbackU21 =
+    u21EligiblePool.length > 0
+      ? u21EligiblePool
+      : candidates.filter((c) => c.age <= 21);
+  const finalGoldenBoyPool = fallbackU21.length > 0 ? fallbackU21 : candidates.slice(0, 5);
+  const goldenBoyScored = finalGoldenBoyPool.map((c) => {
+    const rankBonus = Math.max(0, 10 - c.leagueRank * 0.9);
+    const score =
+      c.avgRating * 9.5 +
+      c.goals * 1.35 +
+      c.assists * 1.25 +
+      Math.max(0, c.ovr - 62) * 0.45 +
+      rankBonus;
+    return { ...c, awardScore: Number(score.toFixed(2)) };
+  });
+  const userIsU21 = tickedPlayer.age <= 21;
+  const userGbEligible = userIsU21 && tickedPlayer.seasonApps >= minGoldenBoyApps;
+  const goldenBoy = buildLeagueAwardWinner(
+    'golden_boy',
+    'รางวัลนักเตะดาวรุ่งยอดเยี่ยม (Golden Boy)',
+    'Golden Boy',
+    'นักเตะอายุไม่เกิน 21 ปี ที่ผลงานยอดเยี่ยมที่สุดในลีก',
+    goldenBoyScored,
+    {
+      eligible: userGbEligible,
+      ineligibleReason: !userIsU21
+        ? `คุณอายุ ${tickedPlayer.age} ปี (เกินเกณฑ์ไม่เกิน 21 ปี)`
+        : !userGbEligible
+        ? `ต้องลงสนามอย่างน้อย ${minGoldenBoyApps} นัด`
+        : undefined,
+      statsLine: userIsU21
+        ? `อายุ ${tickedPlayer.age} ปี · เรต ${seasonAvgRating > 0 ? seasonAvgRating.toFixed(2) : '-'} · ${tickedPlayer.seasonGoals}G ${tickedPlayer.seasonAssists}A`
+        : `อายุ ${tickedPlayer.age} ปี (พ้นเกณฑ์ U21)`,
+    }
+  );
+
+  const userWonAwardIds: IndividualAwardId[] = [];
+  if (goldenBoot.winner.isUser) userWonAwardIds.push('golden_boot');
+  if (playmaker.winner.isUser) userWonAwardIds.push('playmaker');
+  if (playerOfSeason.winner.isUser) userWonAwardIds.push('league_pots');
+  if (goldenBoy.winner.isUser) userWonAwardIds.push('golden_boy');
+
+  // 5. World Best / Ballon d'Or Top 10
+  const worldPoolEntries: (BallonDorNominee & { rawScore: number })[] = WORLD_BALLON_DOR_STARS
+    .filter((star) => star.name.toLowerCase() !== tickedPlayer.name.toLowerCase())
+    .map((star) => {
+      const club = getClubById(star.clubId);
+      const starLeague = getLeagueById(club.leagueId);
+      const rng = hashAwardSeed(`bd_${save.season}_${star.id}`);
+      const finish = getClubStandingsFinish(save.standingsByLeague, star.clubId);
+      const champProgress = getEuroTournamentStageBonus(finishedEuro.championsCup, star.clubId, true);
+      const europaProgress = getEuroTournamentStageBonus(finishedEuro.europaCup, star.clubId, false);
+      const euroBonus = Math.max(champProgress.scoreBonus, europaProgress.scoreBonus);
+      const euroLabel = champProgress.scoreBonus >= europaProgress.scoreBonus ? champProgress.label : europaProgress.label;
+
+      const leagueMatches = Math.max(26, finish.played || 34);
+      const formFactor = 0.8 + rng() * 0.42;
+      const goals = Math.max(
+        6,
+        Math.round(leagueMatches * star.baseGoalRate * 0.72 * formFactor + (finish.wonTitle ? 4 : 0))
+      );
+      const assists = Math.max(
+        4,
+        Math.round(leagueMatches * star.baseAssistRate * 0.68 * (0.85 + rng() * 0.35))
+      );
+      const avgRat = clamp(
+        Number(
+          (
+            7.22 +
+            (star.ovr - 86) * 0.08 +
+            (finish.wonTitle ? 0.22 : 0) +
+            (euroBonus >= 20 ? 0.24 : 0) +
+            rng() * 0.28
+          ).toFixed(2)
+        ),
+        7.05,
+        8.55
+      );
+
+      const leagueWeight =
+        starLeague.prestige >= 85 ? 1.0 : starLeague.prestige >= 76 ? 0.78 : 0.68;
+      const titleTags: string[] = [];
+      if (finish.wonTitle) titleTags.push(`แชมป์ ${starLeague.name}`);
+      if (euroLabel) titleTags.push(euroLabel);
+      if (titleTags.length === 0) titleTags.push(`อันดับ #${finish.rank} ${starLeague.name}`);
+
+      const rawScore =
+        star.ovr * 1.15 +
+        (goals * 1.9 + assists * 1.55) * leagueWeight +
+        (avgRat - 6.7) * 28 * leagueWeight +
+        (finish.wonTitle ? 17 * leagueWeight : Math.max(0, 8 - finish.rank * 1.5) * leagueWeight) +
+        euroBonus +
+        rng() * 11;
+
+      return {
+        rank: 0,
+        playerId: star.id,
+        playerName: star.name,
+        clubId: star.clubId,
+        leagueId: club.leagueId,
+        nationalityCode: star.nationalityCode,
+        position: star.position,
+        ovr: star.ovr,
+        seasonGoals: goals,
+        seasonAssists: assists,
+        avgRating: avgRat,
+        trophiesSummary: titleTags.slice(0, 2).join(' · '),
+        votePoints: 0,
+        voteSharePct: 0,
+        isUser: false,
+        rawScore,
+      };
+    });
+
+  // Compute user's World Ballon d'Or score using League prestige, stats, European cups & National Team!
+  const userLeagueWeight =
+    league.prestige >= 85
+      ? 1.0
+      : league.prestige >= 76
+      ? 0.8
+      : league.tier === 1
+      ? 0.62
+      : 0.42;
+
+  const userChampProgress = getEuroTournamentStageBonus(finishedEuro.championsCup, userClubId, true);
+  const userEuropaProgress = getEuroTournamentStageBonus(finishedEuro.europaCup, userClubId, false);
+  const userEuroHonor = (tickedPlayer.europeanCareer?.honorsHistory ?? []).find(
+    (h) => h.season === save.season
+  );
+  const userEuroStageBonus = Math.max(userChampProgress.scoreBonus, userEuropaProgress.scoreBonus);
+  const userEuroGoals = userEuroHonor?.goals ?? 0;
+  const userEuroAssists = userEuroHonor?.assists ?? 0;
+
+  const userIntlHonors = (tickedPlayer.intlCareer?.honorsHistory ?? []).filter(
+    (h) => h.season === save.season
+  );
+  let userIntlBonus = 0;
+  const userHonorTags: string[] = [];
+  if (wonTitle) userHonorTags.push(`แชมป์ ${league.name}`);
+  if (userWonAwardIds.includes('league_pots')) userHonorTags.push('MVP ลีก');
+  if (userWonAwardIds.includes('golden_boot')) userHonorTags.push('ดาวซัลโวลีก');
+
+  if (userChampProgress.label || userEuropaProgress.label) {
+    userHonorTags.push(
+      userChampProgress.scoreBonus >= userEuropaProgress.scoreBonus
+        ? userChampProgress.label
+        : userEuropaProgress.label
+    );
+  }
+  userIntlHonors.forEach((ih) => {
+    const isWc = ih.tournamentId === 'world_cup';
+    if (ih.wonTitle) {
+      userIntlBonus += isWc ? 44 : 26;
+      userHonorTags.push(`แชมป์ ${ih.tournamentNameTh}`);
+    } else {
+      userIntlBonus += isWc ? 14 : 7;
+    }
+    userIntlBonus += ih.goalsInTournament * 1.8 + ih.assistsInTournament * 1.3;
+  });
+
+  if (userHonorTags.length === 0) {
+    userHonorTags.push(`อันดับ #${leagueRank} ${league.name}`);
+  }
+
+  const userRawScore =
+    tickedPlayer.ovr * 1.15 +
+    (tickedPlayer.seasonGoals * 2.05 + tickedPlayer.seasonAssists * 1.65) * userLeagueWeight +
+    (seasonAvgRating >= 6.8 ? (seasonAvgRating - 6.65) * 28 * userLeagueWeight : 0) +
+    (tickedPlayer.seasonMotm ?? 0) * 1.35 * userLeagueWeight +
+    (wonTitle ? 18 * userLeagueWeight : Math.max(0, 7 - leagueRank * 1.2) * userLeagueWeight) +
+    (userWonAwardIds.length * 7.5 * userLeagueWeight) +
+    userEuroStageBonus +
+    userEuroGoals * 2.2 +
+    userEuroAssists * 1.5 +
+    userIntlBonus +
+    (tickedPlayer.reputation ?? 40) * 0.22;
+
+  const userBallonEntry: BallonDorNominee & { rawScore: number } = {
+    rank: 0,
+    playerId: 'user_player',
+    playerName: tickedPlayer.name,
+    clubId: userClubId,
+    leagueId: league.id,
+    nationalityCode: tickedPlayer.nationalityCode,
+    position: tickedPlayer.primaryPos,
+    ovr: tickedPlayer.ovr,
+    seasonGoals: tickedPlayer.seasonGoals + userEuroGoals,
+    seasonAssists: tickedPlayer.seasonAssists + userEuroAssists,
+    avgRating: Number((seasonAvgRating > 0 ? seasonAvgRating : 6.5).toFixed(2)),
+    trophiesSummary: userHonorTags.slice(0, 2).join(' · '),
+    votePoints: 0,
+    voteSharePct: 0,
+    isUser: true,
+    rawScore: Number(userRawScore.toFixed(2)),
+  };
+
+  const fullRanking = [...worldPoolEntries, userBallonEntry].sort(
+    (a, b) => b.rawScore - a.rawScore
+  );
+
+  // Convert rawScores into realistic Ballon d'Or voting points & Top 10 percentage share
+  const top10Slice = fullRanking.slice(0, 10);
+  const minRef = Math.max(60, (top10Slice[top10Slice.length - 1]?.rawScore ?? 100) * 0.72);
+  const weightedTop10 = top10Slice.map((n) => Math.max(10, Math.pow(Math.max(1, n.rawScore - minRef), 1.35)));
+  const totalWeightTop10 = weightedTop10.reduce((a, b) => a + b, 0) || 1;
+  const totalBallonPointsPool = 2350;
+
+  const ballonDorTop10: BallonDorNominee[] = top10Slice.map((n, idx) => {
+    const share = (weightedTop10[idx] / totalWeightTop10) * 100;
+    const voteSharePct = Number(share.toFixed(1));
+    const votePoints = Math.max(25, Math.round((share / 100) * totalBallonPointsPool));
+    return {
+      rank: idx + 1,
+      playerId: n.playerId,
+      playerName: n.playerName,
+      clubId: n.clubId,
+      leagueId: n.leagueId,
+      nationalityCode: n.nationalityCode,
+      position: n.position,
+      ovr: n.ovr,
+      seasonGoals: n.seasonGoals,
+      seasonAssists: n.seasonAssists,
+      avgRating: n.avgRating,
+      trophiesSummary: n.trophiesSummary,
+      votePoints,
+      voteSharePct,
+      isUser: n.isUser,
+    };
+  });
+
+  const userRankIdx = fullRanking.findIndex((n) => n.isUser);
+  const userBallonDorRank = userRankIdx >= 0 ? userRankIdx + 1 : fullRanking.length;
+  const userTop10Entry = ballonDorTop10.find((n) => n.isUser);
+  const userMadeBallonDorTop10 = Boolean(userTop10Entry);
+  const userBallonDorPodium = userBallonDorRank <= 3;
+
+  if (userBallonDorRank === 1) {
+    userWonAwardIds.push('ballon_dor');
+  }
+
+  const userBallonDorPoints = userTop10Entry
+    ? userTop10Entry.votePoints
+    : Math.max(2, Math.round(Math.max(2, 26 - userBallonDorRank)));
+  const userBallonDorVoteSharePct = userTop10Entry
+    ? userTop10Entry.voteSharePct
+    : Number(Math.max(0.1, (userBallonDorPoints / totalBallonPointsPool) * 100).toFixed(1));
+
+  let userBallonDorNote = '';
+  if (userBallonDorRank === 1) {
+    userBallonDorNote = 'คว้ารางวัล Ballon d’Or! คุณถูกจารึกชื่อเป็นนักเตะยอดเยี่ยมอันดับ 1 ของโลกประจำปี';
+  } else if (userBallonDorRank <= 3) {
+    userBallonDorNote = `ขึ้นโพเดียม Ballon d’Or อันดับ #${userBallonDorRank} ของโลก!`;
+  } else if (userMadeBallonDorTop10) {
+    userBallonDorNote = `ติดโผ Top 10 Ballon d’Or ในอันดับ #${userBallonDorRank} ของโลก`;
+  } else if (league.prestige < 82) {
+    userBallonDorNote = `อยู่อันดับ #${userBallonDorRank} ของโลก — ย้ายสู่ลีกใหญ่ยุโรปหรือคว้าถ้วยยุโรป/ทีมชาติเพื่อลุ้น Top 10 Ballon d’Or`;
+  } else {
+    userBallonDorNote = `อยู่อันดับ #${userBallonDorRank} ของโลก — เพิ่มผลงานประตู แอสซิสต์ และแชมป์ถ้วยใหญ่เพื่อเบียดเข้า Top 10`;
+  }
+
+  // Reputation & Market Value rewards calculation
+  let reputationGained = 0;
+  let marketValueBoostPctGained = 0;
+  if (userWonAwardIds.includes('golden_boot')) {
+    reputationGained += 5;
+    marketValueBoostPctGained += 12;
+  }
+  if (userWonAwardIds.includes('playmaker')) {
+    reputationGained += 4;
+    marketValueBoostPctGained += 10;
+  }
+  if (userWonAwardIds.includes('league_pots')) {
+    reputationGained += 7;
+    marketValueBoostPctGained += 18;
+  }
+  if (userWonAwardIds.includes('golden_boy')) {
+    reputationGained += 6;
+    marketValueBoostPctGained += 20;
+  }
+  if (userBallonDorRank === 1) {
+    reputationGained += 14;
+    marketValueBoostPctGained += 35;
+  } else if (userBallonDorPodium) {
+    reputationGained += 6;
+    marketValueBoostPctGained += 18;
+  } else if (userMadeBallonDorTop10) {
+    reputationGained += 3;
+    marketValueBoostPctGained += 8;
+  }
+
+  const reputationBefore = tickedPlayer.reputation ?? 40;
+  const reputationAfter = clamp(reputationBefore + reputationGained, 0, 100);
+  const marketValueBefore = calculatePlayerMarketValueFromParts(
+    tickedPlayer,
+    league.prestige,
+    totalWeeks
+  );
+  const projectedPlayerAfter: PlayerProfile = {
+    ...tickedPlayer,
+    reputation: reputationAfter,
+    marketValueBoostPct: (tickedPlayer.marketValueBoostPct ?? 0) + marketValueBoostPctGained,
+  };
+  const marketValueAfter = calculatePlayerMarketValueFromParts(
+    projectedPlayerAfter,
+    league.prestige,
+    totalWeeks
+  );
+
+  return {
+    id: `ceremony_s${save.season}_${league.id}`,
+    season: save.season,
+    leagueId: league.id,
+    leagueName: league.name,
+    userClubId,
+    userAgeInSeason: tickedPlayer.age,
+    userApps: tickedPlayer.seasonApps,
+    userGoals: tickedPlayer.seasonGoals,
+    userAssists: tickedPlayer.seasonAssists,
+    userAvgRating: Number(seasonAvgRating.toFixed(2)),
+    userLeagueRank: leagueRank,
+    userWonLeagueTitle: wonTitle,
+    goldenBoot,
+    playmaker,
+    playerOfSeason,
+    goldenBoy,
+    ballonDorTop10,
+    userBallonDorRank,
+    userBallonDorPoints,
+    userBallonDorVoteSharePct,
+    userBallonDorNote,
+    userWonAwardIds,
+    userMadeBallonDorTop10,
+    userBallonDorPodium,
+    reputationGained,
+    marketValueBoostPctGained,
+    reputationBefore,
+    reputationAfter,
+    marketValueBefore,
+    marketValueAfter,
+    claimed: false,
+  };
+}
+
+export function claimSeasonAwardsCeremony(save: CareerSave): CareerSave {
+  const ceremony = save.pendingAwardsCeremony;
+  if (!ceremony) return save;
+
+  const existingAwards = Array.isArray(save.player.individualAwards)
+    ? [...save.player.individualAwards]
+    : [];
+  const newAwardRecords: IndividualAwardRecord[] = [];
+  const newLogs: CareerLogEntry[] = [];
+
+  const pushAward = (
+    awardId: IndividualAwardId,
+    titleTh: string,
+    titleEn: string,
+    statSummary: string,
+    repBonus: number,
+    mvBoostPct: number,
+    extra?: { ballonDorRank?: number; voteSharePct?: number }
+  ) => {
+    const recordId = `awd_s${ceremony.season}_${awardId}`;
+    if (existingAwards.some((a) => a.id === recordId)) return;
+    newAwardRecords.push({
+      id: recordId,
+      season: ceremony.season,
+      awardId,
+      titleTh,
+      titleEn,
+      clubId: ceremony.userClubId,
+      leagueId: ceremony.leagueId,
+      statSummary,
+      reputationBonus: repBonus,
+      marketValueBoostPct: mvBoostPct,
+      ballonDorRank: extra?.ballonDorRank,
+      voteSharePct: extra?.voteSharePct,
+    });
+    newLogs.push({
+      id: `log_${recordId}_${Date.now()}`,
+      season: ceremony.season,
+      week: save.week,
+      type: 'TROPHY',
+      text: `คว้ารางวัล ${titleTh} ฤดูกาลที่ ${ceremony.season} (${statSummary})! ชื่อเสียง +${repBonus}, มูลค่าตลาด +${mvBoostPct}%`,
+    });
+  };
+
+  if (ceremony.userWonAwardIds.includes('golden_boot')) {
+    pushAward(
+      'golden_boot',
+      'รางวัลดาวซัลโว (Golden Boot)',
+      'Golden Boot',
+      `${ceremony.userGoals} ประตูใน ${ceremony.leagueName}`,
+      5,
+      12
+    );
+  }
+  if (ceremony.userWonAwardIds.includes('playmaker')) {
+    pushAward(
+      'playmaker',
+      'รางวัลจอมแอสซิสต์ (Playmaker Award)',
+      'Playmaker Award',
+      `${ceremony.userAssists} แอสซิสต์ใน ${ceremony.leagueName}`,
+      4,
+      10
+    );
+  }
+  if (ceremony.userWonAwardIds.includes('league_pots')) {
+    pushAward(
+      'league_pots',
+      'นักเตะยอดเยี่ยมประจำลีก',
+      'League Player of the Season',
+      `เรต ${ceremony.userAvgRating.toFixed(2)} · ${ceremony.userGoals}G ${ceremony.userAssists}A`,
+      7,
+      18
+    );
+  }
+  if (ceremony.userWonAwardIds.includes('golden_boy')) {
+    pushAward(
+      'golden_boy',
+      'ดาวรุ่งยอดเยี่ยม (Golden Boy)',
+      'Golden Boy',
+      `U21 (อายุ ${ceremony.userAgeInSeason}) · เรต ${ceremony.userAvgRating.toFixed(2)}`,
+      6,
+      20
+    );
+  }
+  if (ceremony.userWonAwardIds.includes('ballon_dor')) {
+    pushAward(
+      'ballon_dor',
+      'บัลลงดอร์ (Ballon d’Or)',
+      "Ballon d'Or Winner",
+      `อันดับ #1 ของโลก (${ceremony.userBallonDorPoints} คะแนน · ${ceremony.userBallonDorVoteSharePct}%)`,
+      14,
+      35,
+      {
+        ballonDorRank: 1,
+        voteSharePct: ceremony.userBallonDorVoteSharePct,
+      }
+    );
+  } else if (ceremony.userMadeBallonDorTop10 && ceremony.userBallonDorRank > 1) {
+    newLogs.push({
+      id: `log_bd_top10_s${ceremony.season}_${Date.now()}`,
+      season: ceremony.season,
+      week: save.week,
+      type: 'TROPHY',
+      text: `ติดโผ Top 10 Ballon d’Or ฤดูกาลที่ ${ceremony.season} ในอันดับ #${ceremony.userBallonDorRank} (${ceremony.userBallonDorPoints} คะแนน)`,
+    });
+  }
+
+  const nextRep = clamp(
+    (save.player.reputation ?? 40) + ceremony.reputationGained,
+    0,
+    100
+  );
+  const nextMvBoost =
+    (save.player.marketValueBoostPct ?? 0) + ceremony.marketValueBoostPctGained;
+  const claimedCeremony: SeasonAwardsCeremony = {
+    ...ceremony,
+    claimed: true,
+  };
+  const prevHistory = Array.isArray(save.awardCeremonyHistory)
+    ? save.awardCeremonyHistory.filter((h) => h.id !== ceremony.id)
+    : [];
+
+  const nextSave: CareerSave = {
+    ...save,
+    player: {
+      ...save.player,
+      reputation: nextRep,
+      marketValueBoostPct: nextMvBoost,
+      careerTrophies:
+        save.player.careerTrophies +
+        (ceremony.userWonAwardIds.includes('ballon_dor') ? 1 : 0),
+      individualAwards: [...newAwardRecords, ...existingAwards],
+    },
+    contract: {
+      ...save.contract,
+      releaseClause:
+        ceremony.marketValueBoostPctGained > 0
+          ? Math.round(
+              (save.contract.releaseClause *
+                (1 + ceremony.marketValueBoostPctGained / 160)) /
+                1000
+            ) * 1000
+          : save.contract.releaseClause,
+    },
+    pendingAwardsCeremony: null,
+    awardCeremonyHistory: [claimedCeremony, ...prevHistory],
+    careerLogs: [...newLogs, ...save.careerLogs].slice(0, 60),
+  };
+
+  const evaluated = evaluateCareerMilestones(nextSave);
+  if (evaluated.pendingRetirement) {
+    return finalizeCareerRetirement(evaluated);
+  }
+  return evaluated;
+}
+
+export function generateCareerRival(
+  player: Pick<
+    PlayerProfile,
+    'name' | 'primaryPos' | 'age' | 'ovr' | 'potential' | 'careerApps' | 'seasonApps'
+  >,
+  contract: Pick<Contract, 'clubId' | 'leagueId'>,
+  season = 1
+): CareerRival {
+  const userClub = getClubById(resolveClubId(contract.clubId));
+  const sameLeagueCandidates = getClubsInLeague(userClub.leagueId).filter(
+    (c) => c.id !== userClub.id
+  );
+  const closePrestigePool = sameLeagueCandidates.filter(
+    (c) => Math.abs(c.prestige - userClub.prestige) <= 8
+  );
+  const clubPool = closePrestigePool.length > 0 ? closePrestigePool : sameLeagueCandidates;
+  const fallbackPool = CLUBS.filter((c) => c.id !== userClub.id);
+  const pickedPool = clubPool.length > 0 ? clubPool : fallbackPool;
+  const rivalClub =
+    pickedPool[Math.floor(Math.random() * pickedPool.length)] ?? userClub;
+  const rivalLeague = getLeagueById(rivalClub.leagueId);
+
+  let pickedIdentity = pickLocalizedPlayerName(
+    rivalLeague.countryCode,
+    rivalLeague.continent,
+    `career_rival_${player.name}_${rivalClub.id}_s${season}`
+  );
+  if (pickedIdentity.name.trim().toLowerCase() === player.name.trim().toLowerCase()) {
+    pickedIdentity = pickLocalizedPlayerName(
+      rivalLeague.countryCode,
+      rivalLeague.continent,
+      `career_rival_alt_${player.name}_${rivalClub.id}_${Date.now()}`
+    );
+  }
+
+  const ovrOffset = Math.random() < 0.55 ? 1 : -1;
+  const rivalOvr = clamp(player.ovr + ovrOffset, 54, 91);
+  const rivalPot = clamp(
+    Math.max(player.potential - 1, rivalOvr + 9),
+    82,
+    95
+  );
+
+  const isAtk = ['ST', 'LW', 'RW', 'CAM'].includes(player.primaryPos);
+  const isMid = ['CM', 'CDM'].includes(player.primaryPos);
+  const isGk = player.primaryPos === 'GK';
+
+  const gRate = isAtk ? 0.44 : isMid ? 0.16 : isGk ? 0 : 0.04;
+  const aRate = isAtk ? 0.21 : isMid ? 0.28 : isGk ? 0.01 : 0.09;
+
+  const seededSeasonApps = Math.max(0, player.seasonApps || 0);
+  const seededSeasonGoals = Math.round(seededSeasonApps * gRate);
+  const seededSeasonAssists = Math.round(seededSeasonApps * aRate);
+  const seededSeasonAvg =
+    seededSeasonApps > 0
+      ? Number(clamp(6.55 + (rivalOvr - 62) * 0.028, 6.3, 7.95).toFixed(2))
+      : 0;
+
+  const seededCareerApps = Math.max(
+    seededSeasonApps,
+    player.careerApps > 0
+      ? Math.max(seededSeasonApps, Math.round(player.careerApps * 0.94))
+      : 0
+  );
+  const seededCareerGoals = Math.round(seededCareerApps * gRate);
+  const seededCareerAssists = Math.round(seededCareerApps * aRate);
+  const pastSeasons = Math.max(0, season - 1);
+  const seededTrophies =
+    pastSeasons > 0
+      ? Math.min(pastSeasons, Math.floor(pastSeasons * (rivalClub.prestige >= 78 ? 0.45 : 0.22)))
+      : 0;
+  const seededAwardsCount =
+    pastSeasons > 0 ? Math.min(pastSeasons, Math.floor(pastSeasons * 0.3)) : 0;
+  const seededAwardTitles =
+    seededAwardsCount > 0 ? ['รางวัลดาวรุ่งน่าจับตามองประจำลีก'] : [];
+
+  return {
+    id: `rival_${rivalClub.id}_${Date.now()}`,
+    name: pickedIdentity.name,
+    nationalityCode: pickedIdentity.nationalityCode,
+    position: player.primaryPos,
+    age: player.age,
+    clubId: rivalClub.id,
+    leagueId: rivalClub.leagueId,
+    ovr: rivalOvr,
+    potential: rivalPot,
+    seasonApps: seededSeasonApps,
+    seasonGoals: seededSeasonGoals,
+    seasonAssists: seededSeasonAssists,
+    seasonAvgRating: seededSeasonAvg,
+    careerApps: seededCareerApps,
+    careerGoals: seededCareerGoals,
+    careerAssists: seededCareerAssists,
+    careerTrophies: seededTrophies,
+    individualAwardsCount: seededAwardsCount,
+    individualAwardTitles: seededAwardTitles,
+    lastSeasonSummary:
+      pastSeasons > 0
+        ? `ฤดูกาลก่อนโชว์ฟอร์มสม่ำเสมอกับ ${rivalClub.name}`
+        : undefined,
+  };
+}
+
+function advanceCareerRivalMatchWeek(save: CareerSave): CareerRival | null | undefined {
+  const rival = save.careerRival;
+  if (!rival) return rival;
+  const leagueTotalWeeks = Math.max(20, getLeagueTotalMatches(rival.leagueId));
+  if (rival.seasonApps >= leagueTotalWeeks) return rival;
+
+  // Rival plays ~88% of league weeks to simulate realistic rotation/minor knocks
+  if (Math.random() > 0.88) return rival;
+
+  const isAtk = ['ST', 'LW', 'RW', 'CAM'].includes(rival.position);
+  const isMid = ['CM', 'CDM'].includes(rival.position);
+  const isGk = rival.position === 'GK';
+
+  const skillFactor = clamp((rival.ovr - 58) / 36, 0.08, 1.05);
+  const goalChance = isAtk
+    ? 0.28 + skillFactor * 0.36
+    : isMid
+    ? 0.09 + skillFactor * 0.14
+    : isGk
+    ? 0
+    : 0.02 + skillFactor * 0.04;
+  const assistChance = isAtk
+    ? 0.13 + skillFactor * 0.18
+    : isMid
+    ? 0.18 + skillFactor * 0.24
+    : isGk
+    ? 0.01
+    : 0.05 + skillFactor * 0.09;
+
+  let goals = Math.random() < goalChance ? 1 : 0;
+  if (goals === 1 && isAtk && Math.random() < 0.16 + skillFactor * 0.14) {
+    goals += 1;
+  }
+  let assists = Math.random() < assistChance ? 1 : 0;
+  if (assists === 1 && isMid && Math.random() < 0.14) {
+    assists += 1;
+  }
+
+  const matchRating = Number(
+    clamp(
+      6.35 +
+        skillFactor * 0.95 +
+        goals * 0.65 +
+        assists * 0.42 +
+        (Math.random() * 0.9 - 0.45),
+      5.5,
+      9.6
+    ).toFixed(2)
+  );
+
+  const nextSeasonApps = rival.seasonApps + 1;
+  const prevTotalRating = rival.seasonAvgRating * rival.seasonApps;
+  const nextSeasonAvgRating = Number(
+    ((prevTotalRating + matchRating) / nextSeasonApps).toFixed(2)
+  );
+
+  return {
+    ...rival,
+    seasonApps: nextSeasonApps,
+    seasonGoals: rival.seasonGoals + goals,
+    seasonAssists: rival.seasonAssists + assists,
+    seasonAvgRating: nextSeasonAvgRating,
+    careerApps: rival.careerApps + 1,
+    careerGoals: rival.careerGoals + goals,
+    careerAssists: rival.careerAssists + assists,
+  };
+}
+
+function advanceCareerRivalSeasonEnd(
+  rival: CareerRival,
+  finishedSeason: number,
+  nextAge: number,
+  standingsByLeague: Record<string, LeagueStandingRow[]>,
+  userWonAwardIds: IndividualAwardId[]
+): CareerRival {
+  const rivalStandings = standingsByLeague[rival.leagueId] || [];
+  const wonLeague = rivalStandings[0]?.clubId === rival.clubId;
+  const currentClub = getClubById(rival.clubId);
+
+  let ovrDelta = 0;
+  if (rival.age <= 20) {
+    ovrDelta = rival.ovr < rival.potential ? (Math.random() < 0.72 ? 3 : 2) : 0;
+  } else if (rival.age <= 24) {
+    ovrDelta = rival.ovr < rival.potential ? (Math.random() < 0.65 ? 2 : 1) : 0;
+  } else if (rival.age <= 29) {
+    ovrDelta = rival.ovr < rival.potential && Math.random() < 0.55 ? 1 : 0;
+  } else if (rival.age >= 33) {
+    ovrDelta = -1;
+  }
+
+  const nextOvr = clamp(rival.ovr + ovrDelta, 55, Math.max(rival.ovr, rival.potential));
+
+  const newTitles: string[] = [];
+  if (
+    !userWonAwardIds.includes('golden_boy') &&
+    rival.age <= 21 &&
+    rival.ovr >= 74 &&
+    rival.seasonAvgRating >= 7.12 &&
+    Math.random() < 0.46
+  ) {
+    newTitles.push(`Golden Boy (ซีซัน ${finishedSeason})`);
+  } else if (rival.seasonGoals >= 17 && Math.random() < 0.42) {
+    newTitles.push(`ดาวซัลโว (${rival.seasonGoals}G · ซีซัน ${finishedSeason})`);
+  } else if (rival.seasonAssists >= 12 && Math.random() < 0.4) {
+    newTitles.push(`จอมแอสซิสต์ (${rival.seasonAssists}A · ซีซัน ${finishedSeason})`);
+  } else if (
+    !userWonAwardIds.includes('ballon_dor') &&
+    rival.ovr >= 86 &&
+    rival.seasonAvgRating >= 7.5 &&
+    Math.random() < 0.45
+  ) {
+    newTitles.push(`Top 10 Ballon d’Or (ซีซัน ${finishedSeason})`);
+  } else if (rival.seasonAvgRating >= 7.35 && Math.random() < 0.35) {
+    newTitles.push(`ทีมยอดเยี่ยมประจำฤดูกาล (ซีซัน ${finishedSeason})`);
+  }
+
+  let nextClub = currentClub;
+  if (nextOvr >= currentClub.prestige + 5 && currentClub.prestige < 90) {
+    const stepUpCandidates = CLUBS.filter(
+      (c) =>
+        c.id !== currentClub.id &&
+        c.prestige >= nextOvr - 2 &&
+        c.prestige <= nextOvr + 6
+    );
+    if (stepUpCandidates.length > 0) {
+      nextClub = stepUpCandidates[Math.floor(Math.random() * stepUpCandidates.length)];
+    }
+  }
+
+  const trophyText = wonLeague ? ' · คว้าแชมป์ลีก!' : '';
+  const awardText = newTitles.length > 0 ? ` · ${newTitles[0]}` : '';
+  const summary = `ซีซัน ${finishedSeason} (${currentClub.shortCode}): ${rival.seasonApps} นัด ${rival.seasonGoals}G ${rival.seasonAssists}A (เรต ${rival.seasonAvgRating.toFixed(2)})${trophyText}${awardText}`;
+
+  return {
+    ...rival,
+    age: nextAge,
+    ovr: nextOvr,
+    clubId: nextClub.id,
+    leagueId: nextClub.leagueId,
+    careerTrophies: rival.careerTrophies + (wonLeague ? 1 : 0),
+    individualAwardsCount: rival.individualAwardsCount + newTitles.length,
+    individualAwardTitles: [...newTitles, ...rival.individualAwardTitles].slice(0, 8),
+    seasonApps: 0,
+    seasonGoals: 0,
+    seasonAssists: 0,
+    seasonAvgRating: 0,
+    lastSeasonSummary: summary,
+  };
+}
+
+export function announceRetirement(save: CareerSave): CareerSave {
+  if (save.player.age < 34 || save.retireAtSeasonEnd) return save;
+  const logEntry: CareerLogEntry = {
+    id: `retire_announce_${save.season}_${save.week}_${Date.now()}`,
+    season: save.season,
+    week: save.week,
+    type: 'TROPHY',
+    text: `${save.player.name} ประกาศอำลาสนามอย่างเป็นทางการหลังจบฤดูกาลที่ ${save.season}!`,
+  };
+  return {
+    ...save,
+    retireAtSeasonEnd: true,
+    careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
+  };
+}
+
+export function cancelRetirementAnnouncement(save: CareerSave): CareerSave {
+  if (!save.retireAtSeasonEnd) return save;
+  const logEntry: CareerLogEntry = {
+    id: `retire_cancel_${save.season}_${save.week}_${Date.now()}`,
+    season: save.season,
+    week: save.week,
+    type: 'TROPHY',
+    text: `${save.player.name} เปลี่ยนใจยกเลิกแผนแขวนสตั๊ดชั่วคราว ขอสู้ต่อในสนามอีกอย่างน้อย 1 ฤดูกาล`,
+  };
+  return {
+    ...save,
+    retireAtSeasonEnd: false,
+    careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
+  };
+}
+
+export function computeLegacyTier(
+  player: PlayerProfile,
+  ballonDorWins: number
+): { tier: LegacyTier; titleTh: string; quote: string } {
+  const peakOvr = Math.max(player.peakOvr ?? player.ovr, player.ovr);
+  const euroTitles =
+    (player.europeanCareer?.championsCupTitles ?? 0) +
+    (player.europeanCareer?.europaCupTitles ?? 0);
+  const intlTrophies = player.intlCareer?.intlTrophies ?? 0;
+  const legacyScore =
+    player.careerTrophies * 14 +
+    ballonDorWins * 32 +
+    (player.individualAwards?.length ?? 0) * 8 +
+    euroTitles * 12 +
+    intlTrophies * 15 +
+    Math.floor(player.careerApps / 15) +
+    Math.floor((player.careerGoals + player.careerAssists) / 12) +
+    Math.max(0, peakOvr - 75);
+
+  if (ballonDorWins >= 1 || legacyScore >= 125) {
+    return {
+      tier: 'Legend of Football',
+      titleTh: 'ตำนานลูกหนังตลอดกาล (Legend of Football)',
+      quote: 'ชื่อของเขาถูกจารึกไว้บนหน้าประวัติศาสตร์ฟุตบอลโลกในฐานะหนึ่งในผู้ยิ่งใหญ่ที่สุดตลอดกาล',
+    };
+  }
+  if (legacyScore >= 80 || (player.careerTrophies >= 4 && peakOvr >= 85)) {
+    return {
+      tier: 'World Icon',
+      titleTh: 'ซูเปอร์สตาร์ระดับโลก (World Icon)',
+      quote: 'เส้นทางค้าแข้งอันเจิดจรัสที่สร้างแรงบันดาลใจให้แฟนบอลทั่วทุกมุมโลก',
+    };
+  }
+  if (legacyScore >= 42 || player.careerTrophies >= 2 || player.careerApps >= 160) {
+    return {
+      tier: 'Club Legend',
+      titleTh: 'ตำนานสโมสร (Club Legend)',
+      quote: 'ความทุ่มเท ความภักดี และผลงานในสนามทำให้เขาเป็นที่รักของแฟนบอลไม่มีวันลืม',
+    };
+  }
+  return {
+    tier: 'Rising Cult Hero',
+    titleTh: 'ขวัญใจแฟนบอล (Cult Hero)',
+    quote: 'นักสู้ผู้สร้างช่วงเวลาอันน่าจดจำและปิดฉากอาชีพนักเตะด้วยความภาคภูมิใจ',
+  };
+}
+
+export function loadHallOfFame(): HallOfFameEntry[] {
+  try {
+    const raw = localStorage.getItem(HALL_OF_FAME_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as HallOfFameEntry[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveHallOfFameEntry(entry: HallOfFameEntry): HallOfFameEntry[] {
+  const existing = loadHallOfFame();
+  const filtered = existing.filter((e) => e.id !== entry.id);
+  const next = [entry, ...filtered].slice(0, 30);
+  try {
+    localStorage.setItem(HALL_OF_FAME_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota issues
+  }
+  return next;
+}
+
+export function finalizeCareerRetirement(save: CareerSave): CareerSave {
+  if (save.retirementSummary) return save;
+  const pending = save.pendingRetirement;
+  const player = save.player;
+  const awards = player.individualAwards ?? [];
+  const ballonDorWins = awards.filter((a) => a.awardId === 'ballon_dor').length;
+  const legacy = computeLegacyTier(player, ballonDorWins);
+  const clubsPlayedIds = Array.from(
+    new Set([
+      ...(player.careerClubsPlayed ?? []).map((id) => resolveClubId(id)),
+      resolveClubId(save.contract.clubId),
+    ])
+  );
+  const entry: HallOfFameEntry = {
+    id: `hof_${player.name.replace(/\s+/g, '_')}_${Date.now()}`,
+    retiredAtIso: new Date().toISOString(),
+    playerName: player.name,
+    nationalityCode: player.nationalityCode,
+    primaryPos: player.primaryPos,
+    secondaryPos: player.secondaryPos,
+    avatar: player.avatar,
+    retiredAge: pending?.retiredAge ?? player.age,
+    seasonsPlayed: Math.max(1, save.seasonHistory?.length ?? pending?.finalSeason ?? save.season),
+    finalClubId: resolveClubId(save.contract.clubId),
+    peakOvr: Math.max(player.peakOvr ?? player.ovr, player.ovr),
+    finalOvr: player.ovr,
+    careerApps: player.careerApps,
+    careerGoals: player.careerGoals,
+    careerAssists: player.careerAssists,
+    careerTrophies: player.careerTrophies,
+    careerMotm: player.careerMotm ?? 0,
+    ballonDorWins,
+    individualAwardsCount: awards.length,
+    intlCaps: player.intlCareer?.totalCaps ?? 0,
+    intlGoals: player.intlCareer?.totalGoals ?? 0,
+    intlTrophies: player.intlCareer?.intlTrophies ?? 0,
+    championsCupTitles: player.europeanCareer?.championsCupTitles ?? 0,
+    europaCupTitles: player.europeanCareer?.europaCupTitles ?? 0,
+    clubsPlayedIds,
+    careerBestRating: player.careerBestRating ?? 0,
+    reputation: player.reputation ?? 40,
+    legacyTier: legacy.tier,
+    legacyTitleTh: legacy.titleTh,
+    legacyQuote: legacy.quote,
+    forcedByMaxAge: Boolean(pending?.forcedByMaxAge),
+  };
+
+  saveHallOfFameEntry(entry);
+
+  return {
+    ...save,
+    retireAtSeasonEnd: false,
+    pendingRetirement: null,
+    retirementSummary: entry,
+  };
+}
+
+export function clearActiveCareerSave() {
+  try {
+    localStorage.removeItem(SAVE_STORAGE_KEY);
+  } catch {
+    // Ignore storage issues
+  }
 }
 
 export function saveToLocalStorage(save: CareerSave) {

@@ -30,7 +30,7 @@ import {
   TrainingOutcome,
 } from '../types/game';
 import { getClubById } from '../data/worldData';
-import { TACTICS_META } from '../utils/engine';
+import { getAgeCurveProfile, TACTICS_META } from '../utils/engine';
 import { ClubBadge } from './ClubBadge';
 import { PlayerAvatar } from './PlayerAvatar';
 import { TrainingPitchArt } from './PlayerCard';
@@ -41,15 +41,18 @@ interface StadiumHeroBackdropProps {
   homeColor: string;
   awayColor: string;
   isSpotlight?: boolean;
+  theme?: 'default' | 'derby';
 }
 
 export const StadiumHeroBackdrop: React.FC<StadiumHeroBackdropProps> = ({
   homeColor,
   awayColor,
   isSpotlight = false,
+  theme = 'default',
 }) => {
   const uid = useId().replace(/:/g, '');
-  const centerGlowColor = isSpotlight ? '#FBBF24' : '#34D399';
+  const isDerbyTheme = theme === 'derby';
+  const centerGlowColor = isDerbyTheme ? '#F59E0B' : isSpotlight ? '#FBBF24' : '#34D399';
 
   return (
     <svg
@@ -60,34 +63,34 @@ export const StadiumHeroBackdrop: React.FC<StadiumHeroBackdropProps> = ({
     >
       <defs>
         <linearGradient id={`sky-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#050A10" />
-          <stop offset="44%" stopColor="#091522" />
-          <stop offset="100%" stopColor="#061710" />
+          <stop offset="0%" stopColor={isDerbyTheme ? '#18050A' : '#050A10'} />
+          <stop offset="44%" stopColor={isDerbyTheme ? '#2C0A14' : '#091522'} />
+          <stop offset="100%" stopColor={isDerbyTheme ? '#140808' : '#061710'} />
         </linearGradient>
         <radialGradient id={`beam-l-${uid}`} cx="18%" cy="22%" r="54%">
-          <stop offset="0%" stopColor={homeColor} stopOpacity="0.36" />
-          <stop offset="48%" stopColor={homeColor} stopOpacity="0.11" />
+          <stop offset="0%" stopColor={isDerbyTheme ? '#DC2626' : homeColor} stopOpacity={isDerbyTheme ? '0.45' : '0.36'} />
+          <stop offset="48%" stopColor={isDerbyTheme ? '#991B1B' : homeColor} stopOpacity="0.14" />
           <stop offset="100%" stopColor={homeColor} stopOpacity="0" />
         </radialGradient>
         <radialGradient id={`beam-r-${uid}`} cx="82%" cy="22%" r="54%">
-          <stop offset="0%" stopColor={awayColor} stopOpacity="0.36" />
-          <stop offset="48%" stopColor={awayColor} stopOpacity="0.11" />
+          <stop offset="0%" stopColor={isDerbyTheme ? '#F59E0B' : awayColor} stopOpacity={isDerbyTheme ? '0.38' : '0.36'} />
+          <stop offset="48%" stopColor={isDerbyTheme ? '#B45309' : awayColor} stopOpacity="0.12" />
           <stop offset="100%" stopColor={awayColor} stopOpacity="0" />
         </radialGradient>
         <linearGradient id={`turf-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#145637" stopOpacity="0.88" />
-          <stop offset="50%" stopColor="#0C3522" stopOpacity="0.95" />
-          <stop offset="100%" stopColor="#06150E" stopOpacity="1" />
+          <stop offset="0%" stopColor={isDerbyTheme ? '#2E1A14' : '#145637'} stopOpacity="0.88" />
+          <stop offset="50%" stopColor={isDerbyTheme ? '#1B0D0F' : '#0C3522'} stopOpacity="0.95" />
+          <stop offset="100%" stopColor={isDerbyTheme ? '#0D0608' : '#06150E'} stopOpacity="1" />
         </linearGradient>
         <linearGradient id={`flood-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#F8FAFC" stopOpacity={isSpotlight ? '0.42' : '0.34'} />
-          <stop offset="55%" stopColor={centerGlowColor} stopOpacity="0.11" />
+          <stop offset="0%" stopColor={isDerbyTheme ? '#FDE68A' : '#F8FAFC'} stopOpacity={isSpotlight || isDerbyTheme ? '0.44' : '0.34'} />
+          <stop offset="55%" stopColor={centerGlowColor} stopOpacity="0.14" />
           <stop offset="100%" stopColor={centerGlowColor} stopOpacity="0" />
         </linearGradient>
         <radialGradient id={`center-spot-${uid}`} cx="50%" cy="62%" r="46%">
-          <stop offset="0%" stopColor={centerGlowColor} stopOpacity={isSpotlight ? '0.26' : '0.20'} />
-          <stop offset="60%" stopColor="#10B981" stopOpacity="0.06" />
-          <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
+          <stop offset="0%" stopColor={centerGlowColor} stopOpacity={isSpotlight || isDerbyTheme ? '0.28' : '0.20'} />
+          <stop offset="60%" stopColor={isDerbyTheme ? '#DC2626' : '#10B981'} stopOpacity="0.08" />
+          <stop offset="100%" stopColor={isDerbyTheme ? '#DC2626' : '#10B981'} stopOpacity="0" />
         </radialGradient>
       </defs>
 
@@ -99,8 +102,8 @@ export const StadiumHeroBackdrop: React.FC<StadiumHeroBackdropProps> = ({
       {/* Distant Stadium Roof Truss & Bowl Seating Silhouette */}
       <path
         d="M-40,340 Q720,170 1480,340 L1480,445 L-40,445 Z"
-        fill="#0B131E"
-        stroke="rgba(148,163,184,0.18)"
+        fill={isDerbyTheme ? '#16070B' : '#0B131E'}
+        stroke={isDerbyTheme ? 'rgba(251,191,36,0.28)' : 'rgba(148,163,184,0.18)'}
         strokeWidth="2"
       />
       <path
@@ -687,6 +690,7 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
   onClose,
 }) => {
   const activeOption = trainingOptions.find((o) => o.id === trainingFocus);
+  const ageCurve = getAgeCurveProfile(player.age);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -717,6 +721,9 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
               ขวัญกำลังใจ{' '}
               <strong className="font-mono-num text-emerald-300">{player.morale}%</strong> ·{' '}
               {player.trainedThisWeek ? 'ซ้อมแล้ว' : 'ซ้อมได้ 1 ครั้ง/สัปดาห์'}
+            </p>
+            <p className="text-[11px] text-amber-300/90">
+              อายุ {player.age} ปี ({ageCurve.titleTh}) · {ageCurve.subtitleTh}
             </p>
           </div>
           <button
@@ -985,6 +992,7 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
             homeColor={club.primaryColor}
             awayColor={opp.primaryColor}
             isSpotlight={Boolean(match.spotlightTitle)}
+            theme={match.spotlightTitle ? 'derby' : 'default'}
             className="h-20"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#111922]/90 via-transparent to-transparent pointer-events-none" />
@@ -1027,7 +1035,9 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
         {match.spotlightTitle && (
           <div
             className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
-              match.spotlightMetExpectation
+              match.spotlightDoubleBonus
+                ? 'bg-gradient-to-r from-red-950/75 via-rose-950/65 to-amber-950/55 border-amber-400/75 text-amber-100'
+                : match.spotlightMetExpectation
                 ? 'bg-amber-950/35 border-amber-400/50 text-amber-100'
                 : 'bg-[#0E151D] border-slate-700 text-slate-300'
             }`}
@@ -1037,7 +1047,9 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
               {match.spotlightTitle}
             </span>
             <span className="font-mono-num font-semibold">
-              {match.spotlightMetExpectation
+              {match.spotlightDoubleBonus
+                ? `โบนัสชื่อเสียง & ขวัญ x2 (8.0+) · +€${(match.spotlightBonusEarned ?? 0).toLocaleString()}`
+                : match.spotlightMetExpectation
                 ? `ทำได้ตามเป้า (+€${(match.spotlightBonusEarned ?? 0).toLocaleString()})`
                 : 'พลาดเป้าหมายเกมใหญ่'}
             </span>

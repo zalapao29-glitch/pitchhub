@@ -685,3 +685,26 @@ export function updateSquadFormAfterMatch(
     };
   });
 }
+
+export function pickLocalizedPlayerName(
+  leagueCountryCode: string,
+  continent: string,
+  seedStr: string
+): { name: string; nationalityCode: string } {
+  const rng = createSeededRng(seedStr);
+  const fillers = INTERNATIONAL_FILLERS[continent] || INTERNATIONAL_FILLERS.Europe;
+  const useForeign = rng() < 0.34;
+  const natCode = useForeign
+    ? fillers[Math.floor(rng() * fillers.length)]
+    : NAME_POOLS[leagueCountryCode]
+    ? leagueCountryCode
+    : 'ENG';
+  const pool = NAME_POOLS[natCode] || NAME_POOLS.ENG;
+  const first = pool.first[Math.floor(rng() * pool.first.length)];
+  const last = pool.last[Math.floor(rng() * pool.last.length)];
+  return {
+    name: `${first} ${last}`,
+    nationalityCode: natCode,
+  };
+}
+

@@ -5,6 +5,7 @@ interface PreMatchAtmosphereBannerProps {
   homeColor: string;
   awayColor: string;
   isSpotlight?: boolean;
+  theme?: 'default' | 'derby';
   className?: string;
 }
 
@@ -16,10 +17,13 @@ export const PreMatchAtmosphereBanner: React.FC<PreMatchAtmosphereBannerProps> =
   homeColor,
   awayColor,
   isSpotlight = false,
+  theme = 'default',
   className = 'h-24',
 }) => {
   const uid = useId().replace(/:/g, '');
-  const sparkColor = isSpotlight ? '#FBBF24' : '#34D399';
+  const isDerbyTheme = theme === 'derby';
+  const sparkColor = isDerbyTheme ? '#F59E0B' : isSpotlight ? '#FBBF24' : '#34D399';
+  const beamCoreColor = isDerbyTheme ? '#FCA5A5' : '#F8FAFC';
 
   return (
     <svg
@@ -30,25 +34,25 @@ export const PreMatchAtmosphereBanner: React.FC<PreMatchAtmosphereBannerProps> =
     >
       <defs>
         <linearGradient id={`pm-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#08111B" />
-          <stop offset="50%" stopColor="#0D1B28" />
-          <stop offset="100%" stopColor="#091612" />
+          <stop offset="0%" stopColor={isDerbyTheme ? '#24070E' : '#08111B'} />
+          <stop offset="50%" stopColor={isDerbyTheme ? '#3B0A16' : '#0D1B28'} />
+          <stop offset="100%" stopColor={isDerbyTheme ? '#1D0906' : '#091612'} />
         </linearGradient>
         <radialGradient id={`pm-home-${uid}`} cx="14%" cy="30%" r="52%">
-          <stop offset="0%" stopColor={homeColor} stopOpacity="0.44" />
-          <stop offset="100%" stopColor={homeColor} stopOpacity="0" />
+          <stop offset="0%" stopColor={isDerbyTheme ? '#DC2626' : homeColor} stopOpacity={isDerbyTheme ? '0.52' : '0.44'} />
+          <stop offset="100%" stopColor={isDerbyTheme ? '#DC2626' : homeColor} stopOpacity="0" />
         </radialGradient>
         <radialGradient id={`pm-away-${uid}`} cx="86%" cy="30%" r="52%">
-          <stop offset="0%" stopColor={awayColor} stopOpacity="0.44" />
-          <stop offset="100%" stopColor={awayColor} stopOpacity="0" />
+          <stop offset="0%" stopColor={isDerbyTheme ? '#D97706' : awayColor} stopOpacity={isDerbyTheme ? '0.48' : '0.44'} />
+          <stop offset="100%" stopColor={isDerbyTheme ? '#D97706' : awayColor} stopOpacity="0" />
         </radialGradient>
         <linearGradient id={`pm-beam-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#F8FAFC" stopOpacity="0.24" />
+          <stop offset="0%" stopColor={beamCoreColor} stopOpacity={isDerbyTheme ? '0.28' : '0.24'} />
           <stop offset="100%" stopColor={sparkColor} stopOpacity="0" />
         </linearGradient>
         <linearGradient id={`pm-turf-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#124B30" stopOpacity="0.85" />
-          <stop offset="100%" stopColor="#071B12" stopOpacity="0.98" />
+          <stop offset="0%" stopColor={isDerbyTheme ? '#2C1B12' : '#124B30'} stopOpacity="0.88" />
+          <stop offset="100%" stopColor={isDerbyTheme ? '#14090B' : '#071B12'} stopOpacity="0.98" />
         </linearGradient>
       </defs>
 
@@ -59,11 +63,11 @@ export const PreMatchAtmosphereBanner: React.FC<PreMatchAtmosphereBannerProps> =
       {/* Stadium Roof & Bowl Arc */}
       <path
         d="M-10,58 Q320,14 650,58 L650,82 L-10,82 Z"
-        fill="#0B141E"
-        stroke="rgba(148,163,184,0.18)"
+        fill={isDerbyTheme ? '#1B070C' : '#0B141E'}
+        stroke={isDerbyTheme ? 'rgba(251,191,36,0.32)' : 'rgba(148,163,184,0.18)'}
         strokeWidth="1.2"
       />
-      <path d="M-10,42 Q320,4 650,42" fill="none" stroke={sparkColor} strokeOpacity="0.22" strokeWidth="1.5" />
+      <path d="M-10,42 Q320,4 650,42" fill="none" stroke={sparkColor} strokeOpacity={isDerbyTheme ? '0.4' : '0.22'} strokeWidth="1.5" />
 
       {/* Floodlight Cones */}
       <rect x="86" y="10" width="28" height="7" rx="2" fill="#F8FAFC" fillOpacity="0.86" />

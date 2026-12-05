@@ -2,19 +2,34 @@ import React, { useMemo, useState } from 'react';
 import {
   Award,
   CheckCircle2,
+  Crown,
   Flag,
+  Globe,
   Star,
   Target,
+  TrendingUp,
   Trophy,
 } from 'lucide-react';
 import { getClubById, getCountryByCode, getLeagueById } from '../data/worldData';
-import { CareerMilestoneDef, CareerSave, MilestoneCategory } from '../types/game';
-import { CAREER_MILESTONES, getMilestoneProgress } from '../utils/engine';
+import {
+  CareerMilestoneDef,
+  CareerSave,
+  IndividualAwardId,
+  MilestoneCategory,
+  SeasonAwardsCeremony,
+} from '../types/game';
+import {
+  CAREER_MILESTONES,
+  calculatePlayerMarketValue,
+  formatMarketValueEur,
+  getMilestoneProgress,
+} from '../utils/engine';
 import { ClubBadge } from './ClubBadge';
 import { CareerHonorsHeaderArt, MilestoneEmblem } from './SceneArtBanners';
 
 interface CareerMilestonesBookProps {
   save: CareerSave;
+  onInspectSeasonAwards?: (ceremony: SeasonAwardsCeremony) => void;
 }
 
 type MilestoneFilter = 'all' | 'unlocked' | 'locked';
@@ -34,7 +49,18 @@ const TONE_BORDER: Record<CareerMilestoneDef['badgeTone'], string> = {
   rose: 'border-rose-500/55 bg-gradient-to-br from-rose-950/35 to-[#0E151D]',
 };
 
-export const CareerMilestonesBook: React.FC<CareerMilestonesBookProps> = ({ save }) => {
+const SHORT_AWARD_LABEL: Record<IndividualAwardId, string> = {
+  golden_boot: 'Golden Boot',
+  playmaker: 'Playmaker',
+  league_pots: 'MVP ลีก',
+  golden_boy: 'Golden Boy',
+  ballon_dor: 'Ballon d’Or',
+};
+
+export const CareerMilestonesBook: React.FC<CareerMilestonesBookProps> = ({
+  save,
+  onInspectSeasonAwards,
+}) => {
   const [filter, setFilter] = useState<MilestoneFilter>('all');
   const { player } = save;
 
@@ -67,6 +93,13 @@ export const CareerMilestonesBook: React.FC<CareerMilestonesBookProps> = ({ save
   const intlHonors = intlCareer?.honorsHistory ?? [];
   const euroCareer = player.europeanCareer;
   const euroHonors = euroCareer?.honorsHistory ?? [];
+  const individualAwards = player.individualAwards ?? [];
+  const ceremonyHistory = save.awardCeremonyHistory ?? [];
+  const bestBallonDorRank = useMemo(() => {
+    const ranks = ceremonyHistory.map((c) => c.userBallonDorRank).filter((r) => r > 0);
+    return ranks.length > 0 ? Math.min(...ranks) : null;
+  }, [ceremonyHistory]);
+  const currentMarketValue = useMemo(() => calculatePlayerMarketValue(save), [save]);
   const playerCountry = getCountryByCode(player.nationalityCode);
 
   return (
@@ -250,6 +283,110 @@ export const CareerMilestonesBook: React.FC<CareerMilestonesBookProps> = ({ save
             );
           })}
         </div>
+      </section>
+
+      {/* Individual Awards & Ballon d'Or Showcase */}
+      <section className="bg-gradient-to-br from-[#191408] via-[#131C24] to-[#0E151D] border border-amber-400/45 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/20 pb-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Crown className="w-5 h-5 text-amber-300 shrink-0" />
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-bold text-white">
+                เกียรติประวัติรางวัลส่วนบุคคล &amp; Ballon d’Or
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                รางวัลดาวซัลโว จอมแอสซิสต์ MVP ลีก ดาวรุ่ง Golden Boy และอันดับโลก Ballon d’Or
+              </p>
+            </div>
+          </div>
+          <span className="font-mono-num text-xs font-bold text-amber-300">
+            รางวัลส่วนบุคคล: {individualAwards.length} รายการ
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="bg-[#0B1118] border border-slate-800 rounded-lg p-3">
+            <div className="text-slate-400 flex items-center gap-1">
+              <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
+              <span>มูลค่าตลาดปัจจุบัน</span>
+            </div>
+            <div className="font-mono-num text-lg font-extrabold text-emerald-400 mt-0.5">
+              {formatMarketValueEur(currentMarketValue)}
+            </div>
+            <div className="text-[10px] text-slate-400 font-mono-num">
+              โบนัสรางวัล +{player.marketValueBoostPct ?? 0}%
+            </div>
+          </div>
+          <div className="bg-[#0B1118] border border-slate-800 rounded-lg p-3">
+            <div className="text-slate-400 flex items-center gap-1">
+              <Globe className="w-3.5 h-3.5 text-amber-300" />
+              <span>Ballon d’Or ดีที่สุด</span>
+            </div>
+            <div className="font-mono-num text-lg font-extrabold text-amber-300 mt-0.5">
+              {bestBallonDorRank ? `อันดับ #${bestBallonDorRank}` : 'รอชิงรางวัล'}
+            </div>
+            <div className="text-[10px] text-slate-400 font-mono-num">
+              คว้าแชมป์โลก {individualAwards.filter((a) => a.awardId === 'ballon_dor').length} สมัย
+            </div>
+          </div>
+          <div className="bg-[#0B1118] border border-slate-800 rounded-lg p-3">
+            <div className="text-slate-400">Golden Boot / Playmaker</div>
+            <div className="font-mono-num text-lg font-extrabold text-white mt-0.5">
+              {individualAwards.filter((a) => a.awardId === 'golden_boot').length}G ·{' '}
+              {individualAwards.filter((a) => a.awardId === 'playmaker').length}A
+            </div>
+            <div className="text-[10px] text-slate-400">ดาวซัลโว / จอมจ่าย</div>
+          </div>
+          <div className="bg-[#0B1118] border border-slate-800 rounded-lg p-3">
+            <div className="text-slate-400">MVP ลีก / Golden Boy</div>
+            <div className="font-mono-num text-lg font-extrabold text-sky-300 mt-0.5">
+              {individualAwards.filter((a) => a.awardId === 'league_pots').length} MVP ·{' '}
+              {individualAwards.filter((a) => a.awardId === 'golden_boy').length} U21
+            </div>
+            <div className="text-[10px] text-slate-400">ยอดเยี่ยมประจำปี</div>
+          </div>
+        </div>
+
+        {individualAwards.length === 0 ? (
+          <div className="bg-[#0B1118] border border-slate-800 rounded-lg p-5 text-center text-xs text-slate-400">
+            ยังไม่มีรางวัลส่วนบุคคลในสมุดเกียรติประวัติ (จบฤดูกาลเพื่อเข้าชิง Golden Boot, Playmaker, MVP ลีก, Golden Boy และ Ballon d’Or)
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {individualAwards.map((awd) => {
+              const club = getClubById(awd.clubId);
+              const isBallonDor = awd.awardId === 'ballon_dor';
+              return (
+                <div
+                  key={awd.id}
+                  className={`rounded-xl border p-3.5 space-y-2 ${
+                    isBallonDor
+                      ? 'bg-gradient-to-br from-[#2B1D05] via-[#1C1609] to-[#0D131D] border-amber-300 shadow-[0_8px_24px_rgba(251,191,36,0.2)]'
+                      : 'bg-gradient-to-br from-amber-950/35 via-[#141B23] to-[#0D131B] border-amber-400/55'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-mono-num font-bold text-amber-300">
+                      S{awd.season} · {awd.titleEn}
+                    </span>
+                    <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  </div>
+                  <div className="text-sm font-extrabold text-white truncate">{awd.titleTh}</div>
+                  <div className="flex items-center gap-2 text-xs text-slate-300">
+                    <ClubBadge club={club} size={18} showCode={false} />
+                    <span className="truncate">{club.name}</span>
+                  </div>
+                  <div className="text-[11px] font-mono-num text-emerald-300 pt-1.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                    <span className="truncate">{awd.statSummary}</span>
+                    <span className="text-amber-200 shrink-0">
+                      +{awd.reputationBonus} Rep · +{awd.marketValueBoostPct}% MV
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* National Team Honors & Tournament Achievements */}
@@ -473,6 +610,8 @@ export const CareerMilestonesBook: React.FC<CareerMilestonesBookProps> = ({ save
                 {seasonHistory.map((rec) => {
                   const club = getClubById(rec.clubId);
                   const league = getLeagueById(rec.leagueId);
+                  const matchedCeremony = ceremonyHistory.find((c) => c.season === rec.season);
+                  const wonTags = rec.awardsWon ?? [];
                   return (
                     <tr
                       key={`${rec.season}_${rec.clubId}`}
@@ -487,6 +626,11 @@ export const CareerMilestonesBook: React.FC<CareerMilestonesBookProps> = ({ save
                           <div className="min-w-0">
                             <div className="font-semibold text-white truncate">{club.name}</div>
                             <div className="text-[10px] text-slate-400 truncate">{league.name}</div>
+                            {wonTags.length > 0 && (
+                              <div className="text-[10px] text-amber-300 font-semibold truncate mt-0.5">
+                                {wonTags.map((id) => SHORT_AWARD_LABEL[id]).join(' · ')}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -504,14 +648,25 @@ export const CareerMilestonesBook: React.FC<CareerMilestonesBookProps> = ({ save
                         {rec.avgRating > 0 ? rec.avgRating.toFixed(2) : '-'}
                       </td>
                       <td className="py-2.5 pl-2 text-right font-mono-num whitespace-nowrap">
-                        {rec.wonTitle ? (
-                          <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
-                            <Trophy className="w-3.5 h-3.5" />
-                            แชมป์ (#1)
-                          </span>
-                        ) : (
-                          <span className="text-slate-300">อันดับ #{rec.leagueRank}</span>
-                        )}
+                        <div className="flex flex-col items-end gap-1">
+                          {rec.wonTitle ? (
+                            <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
+                              <Trophy className="w-3.5 h-3.5" />
+                              แชมป์ (#1)
+                            </span>
+                          ) : (
+                            <span className="text-slate-300">อันดับ #{rec.leagueRank}</span>
+                          )}
+                          {matchedCeremony && onInspectSeasonAwards && (
+                            <button
+                              type="button"
+                              onClick={() => onInspectSeasonAwards(matchedCeremony)}
+                              className="text-[10px] font-semibold text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                            >
+                              สรุปรางวัล S{rec.season}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
