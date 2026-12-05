@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#060D16"/>
+      <stop offset="50%" stop-color="#0D1929"/>
+      <stop offset="100%" stop-color="#09131C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="44%" r="52%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
+      <stop offset="60%" stop-color="#10B981" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#060D16" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="640" height="360" fill="url(#bg)"/>
+  <rect width="640" height="360" fill="url(#glow)"/>
+
+  <!-- Desk Surface -->
+  <polygon points="40,294 600,294 640,360 0,360" fill="#0D1722" stroke="#1E293B" stroke-width="1.5"/>
+
+  <!-- Main Center Tactical Video Analysis Monitor -->
+  <g transform="translate(152, 46)">
+    <rect x="0" y="0" width="336" height="202" rx="12" fill="#091522" stroke="#38BDF8" stroke-opacity="0.65" stroke-width="2"/>
+    <rect x="12" y="12" width="312" height="178" rx="6" fill="#0A291D"/>
+    <!-- Pitch Markings -->
+    <g stroke="#6EE7B7" stroke-opacity="0.38" stroke-width="1.4" fill="none">
+      <rect x="24" y="22" width="288" height="158"/>
+      <line x1="168" y1="22" x2="168" y2="180"/>
+      <circle cx="168" cy="101" r="28"/>
+      <rect x="24" y="60" width="44" height="82"/>
+      <rect x="268" y="60" width="44" height="82"/>
+    </g>
+    <!-- Tactical Passing Vectors & Player Nodes -->
+    <g stroke="#FBBF24" stroke-width="2" stroke-dasharray="5 3" fill="none">
+      <path d="M92,134 Q158,72 224,92"/>
+      <path d="M224,92 L276,58"/>
+    </g>
+    <path d="M168,142 L252,144" stroke="#38BDF8" stroke-width="2" fill="none"/>
+    <circle cx="92" cy="134" r="7" fill="#38BDF8" stroke="#FFFFFF" stroke-width="1.5"/>
+    <circle cx="168" cy="142" r="7" fill="#38BDF8" stroke="#FFFFFF" stroke-width="1.5"/>
+    <circle cx="224" cy="92" r="7" fill="#FBBF24" stroke="#FFFFFF" stroke-width="1.5"/>
+    <circle cx="276" cy="58" r="7" fill="#10B981" stroke="#FFFFFF" stroke-width="1.5"/>
+    <circle cx="252" cy="144" r="6" fill="#F43F5E" stroke="#FFFFFF" stroke-width="1.2"/>
+    <!-- Monitor Stand -->
+    <rect x="148" y="202" width="40" height="32" fill="#1E293B"/>
+    <rect x="116" y="232" width="104" height="8" rx="4" fill="#334155"/>
+  </g>
+
+  <!-- Left Angled Telemetry Radar Screen -->
+  <g transform="translate(36, 86) skewY(6)">
+    <rect x="0" y="0" width="104" height="152" rx="8" fill="#0B1622" stroke="#10B981" stroke-opacity="0.5" stroke-width="1.5"/>
+    <polygon points="52,28 84,48 76,84 28,84 20,48" fill="#10B981" fill-opacity="0.24" stroke="#34D399" stroke-width="1.5"/>
+    <rect x="16" y="102" width="72" height="6" rx="3" fill="#1E293B"/>
+    <rect x="16" y="102" width="58" height="6" rx="3" fill="#34D399"/>
+    <rect x="16" y="118" width="72" height="6" rx="3" fill="#1E293B"/>
+    <rect x="16" y="118" width="46" height="6" rx="3" fill="#38BDF8"/>
+    <rect x="16" y="134" width="72" height="6" rx="3" fill="#1E293B"/>
+    <rect x="16" y="134" width="64" height="6" rx="3" fill="#FBBF24"/>
+  </g>
+
+  <!-- Right Angled Video Timeline Screen -->
+  <g transform="translate(500, 98) skewY(-6)">
+    <rect x="0" y="0" width="104" height="152" rx="8" fill="#0B1622" stroke="#FBBF24" stroke-opacity="0.5" stroke-width="1.5"/>
+    <rect x="12" y="16" width="80" height="44" rx="4" fill="#132536"/>
+    <polygon points="46,28 64,38 46,48" fill="#FBBF24"/>
+    <rect x="12" y="74" width="80" height="10" rx="2" fill="#1E293B"/>
+    <rect x="22" y="74" width="26" height="10" rx="2" fill="#38BDF8"/>
+    <rect x="12" y="92" width="80" height="10" rx="2" fill="#1E293B"/>
+    <rect x="40" y="92" width="34" height="10" rx="2" fill="#10B981"/>
+    <rect x="12" y="110" width="80" height="10" rx="2" fill="#1E293B"/>
+    <rect x="16" y="110" width="42" height="10" rx="2" fill="#F59E0B"/>
+  </g>
+</svg>

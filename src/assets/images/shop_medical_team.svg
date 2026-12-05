@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B0F1A"/>
+      <stop offset="50%" stop-color="#141C2B"/>
+      <stop offset="100%" stop-color="#1A150E"/>
+    </linearGradient>
+    <radialGradient id="goldGlow" cx="50%" cy="46%" r="50%">
+      <stop offset="0%" stop-color="#FBBF24" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#0B0F1A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arch" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="50%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="640" height="360" fill="url(#bg)"/>
+  <rect width="640" height="360" fill="url(#goldGlow)"/>
+
+  <!-- Lab Floor Reflection -->
+  <ellipse cx="320" cy="306" rx="240" ry="30" fill="#FBBF24" fill-opacity="0.06"/>
+  <line x1="40" y1="292" x2="600" y2="292" stroke="#FBBF24" stroke-opacity="0.24" stroke-width="1.4"/>
+
+  <!-- Elite Diagnostic MRI / Biometric Scanner Ring -->
+  <g transform="translate(320, 174)">
+    <circle cx="0" cy="0" r="112" fill="url(#arch)" stroke="#FBBF24" stroke-opacity="0.7" stroke-width="3"/>
+    <circle cx="0" cy="0" r="74" fill="#070D14" stroke="#38BDF8" stroke-opacity="0.75" stroke-width="2.4"/>
+    <circle cx="0" cy="0" r="64" fill="none" stroke="#FDE68A" stroke-opacity="0.3" stroke-dasharray="8 5" stroke-width="1.5"/>
+    <!-- Medical Cross & Scan Laser -->
+    <line x1="-60" y1="0" x2="60" y2="0" stroke="#38BDF8" stroke-opacity="0.55" stroke-width="1.5"/>
+    <rect x="-7" y="-22" width="14" height="44" rx="3" fill="#FBBF24"/>
+    <rect x="-22" y="-7" width="44" height="14" rx="3" fill="#FBBF24"/>
+    <!-- Base Pedestal -->
+    <rect x="-88" y="88" width="176" height="30" rx="6" fill="#111924" stroke="#475569" stroke-width="1.4"/>
+  </g>
+
+  <!-- Left Biometric Telemetry Console -->
+  <g transform="translate(52, 92)">
+    <rect x="0" y="0" width="122" height="168" rx="10" fill="#0D1622" stroke="#38BDF8" stroke-opacity="0.5" stroke-width="1.5"/>
+    <rect x="12" y="14" width="98" height="72" rx="6" fill="#071521"/>
+    <polyline points="18,52 34,52 44,32 54,70 64,24 76,60 88,52 104,52" fill="none" stroke="#34D399" stroke-width="2.2" stroke-linecap="round"/>
+    <rect x="12" y="102" width="98" height="8" rx="4" fill="#1E293B"/>
+    <rect x="12" y="102" width="82" height="8" rx="4" fill="#FBBF24"/>
+    <rect x="12" y="122" width="98" height="8" rx="4" fill="#1E293B"/>
+    <rect x="12" y="122" width="68" height="8" rx="4" fill="#38BDF8"/>
+  </g>
+
+  <!-- Right DNA & Cellular Recovery Monitor -->
+  <g transform="translate(466, 92)">
+    <rect x="0" y="0" width="122" height="168" rx="10" fill="#0D1622" stroke="#FBBF24" stroke-opacity="0.5" stroke-width="1.5"/>
+    <path d="M36,26 C78,46 36,76 78,96 C36,116 78,136 42,150" fill="none" stroke="#FBBF24" stroke-width="2.4"/>
+    <path d="M78,26 C36,46 78,76 36,96 C78,116 36,136 72,150" fill="none" stroke="#38BDF8" stroke-width="2.4"/>
+    <line x1="44" y1="36" x2="70" y2="36" stroke="#94A3B8" stroke-width="1.5"/>
+    <line x1="44" y1="62" x2="70" y2="62" stroke="#94A3B8" stroke-width="1.5"/>
+    <line x1="44" y1="96" x2="70" y2="96" stroke="#94A3B8" stroke-width="1.5"/>
+    <line x1="44" y1="126" x2="70" y2="126" stroke="#94A3B8" stroke-width="1.5"/>
+  </g>
+</svg>

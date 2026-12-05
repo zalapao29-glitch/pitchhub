@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070D14"/>
+      <stop offset="55%" stop-color="#0D1924"/>
+      <stop offset="100%" stop-color="#061214"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.28"/>
+      <stop offset="65%" stop-color="#0EA5E9" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#070D14" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="carbon" width="12" height="12" patternUnits="userSpaceOnUse">
+      <rect width="12" height="12" fill="#131D27"/>
+      <rect x="0" y="0" width="6" height="6" fill="#1B2835"/>
+      <rect x="6" y="6" width="6" height="6" fill="#1B2835"/>
+      <path d="M0 6 L6 0 M6 12 L12 6" stroke="#253545" stroke-width="0.9"/>
+    </pattern>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6EE7B7"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="suit" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0B121B"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="640" height="360" fill="url(#bg)"/>
+  <rect width="640" height="360" fill="url(#glow)"/>
+
+  <!-- Subtle studio slate surface & light beam -->
+  <polygon points="120,0 520,0 600,360 40,360" fill="#10B981" fill-opacity="0.04"/>
+  <ellipse cx="320" cy="306" rx="220" ry="26" fill="#000000" fill-opacity="0.55"/>
+
+  <!-- Compression Base Layer Sleeve (Background Center) -->
+  <g transform="translate(268, 42)">
+    <path d="M22,12 C42,4 66,4 86,12 L98,108 L80,224 C66,232 42,232 28,224 L10,108 Z" fill="url(#suit)" stroke="#334155" stroke-width="1.6"/>
+    <!-- Athletic muscle compression seam lines -->
+    <path d="M26,48 Q54,68 82,48" fill="none" stroke="#10B981" stroke-opacity="0.65" stroke-width="2"/>
+    <path d="M22,102 Q54,128 86,102" fill="none" stroke="#34D399" stroke-opacity="0.5" stroke-width="1.6"/>
+    <path d="M30,162 Q54,178 78,162" fill="none" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.4"/>
+    <line x1="54" y1="14" x2="54" y2="220" stroke="#475569" stroke-opacity="0.35" stroke-dasharray="4 3" stroke-width="1.2"/>
+  </g>
+
+  <!-- Left Carbon-Fiber Shin Guard -->
+  <g transform="translate(154, 70) rotate(-8)">
+    <path d="M24,10 C48,0 76,0 100,10 C112,68 106,154 90,206 C74,218 50,218 34,206 C18,154 12,68 24,10 Z" fill="url(#carbon)" stroke="url(#rim)" stroke-width="2.4"/>
+    <path d="M36,28 C52,22 72,22 88,28 L80,182 C68,188 56,188 44,182 Z" fill="none" stroke="#34D399" stroke-opacity="0.45" stroke-width="1.4"/>
+    <path d="M38,76 L86,62 M37,118 L87,104 M40,158 L84,146" stroke="#6EE7B7" stroke-opacity="0.6" stroke-width="2" stroke-linecap="round"/>
+    <!-- Glossy highlight -->
+    <path d="M34,22 C44,18 50,18 56,20 L48,186 C42,184 36,180 32,174 Z" fill="#FFFFFF" fill-opacity="0.07"/>
+  </g>
+
+  <!-- Right Carbon-Fiber Shin Guard -->
+  <g transform="translate(362, 56) rotate(8)">
+    <path d="M24,10 C48,0 76,0 100,10 C112,68 106,154 90,206 C74,218 50,218 34,206 C18,154 12,68 24,10 Z" fill="url(#carbon)" stroke="url(#rim)" stroke-width="2.4"/>
+    <path d="M36,28 C52,22 72,22 88,28 L80,182 C68,188 56,188 44,182 Z" fill="none" stroke="#34D399" stroke-opacity="0.45" stroke-width="1.4"/>
+    <path d="M38,62 L86,76 M37,104 L87,118 M40,146 L84,158" stroke="#6EE7B7" stroke-opacity="0.6" stroke-width="2" stroke-linecap="round"/>
+    <path d="M72,20 C80,18 86,20 92,24 L86,178 C80,182 74,184 68,186 Z" fill="#FFFFFF" fill-opacity="0.07"/>
+  </g>
+
+  <!-- Tech Accent Dots -->
+  <g fill="#34D399" fill-opacity="0.75">
+    <circle cx="96" cy="112" r="2.2"/>
+    <circle cx="544" cy="112" r="2.2"/>
+    <circle cx="114" cy="242" r="1.6"/>
+    <circle cx="526" cy="242" r="1.6"/>
+  </g>
+</svg>

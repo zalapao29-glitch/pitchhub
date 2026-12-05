@@ -105,6 +105,7 @@ import {
   ensureSquadBonds,
   findDirectPositionRival,
   generateClubSquad,
+  generateRandomNameByNationality,
   getTeamChemistrySummary,
   pickLocalizedPlayerName,
   solveStartingXI,
@@ -115,6 +116,7 @@ export {
   ensureSquadBonds,
   findDirectPositionRival,
   generateClubSquad,
+  generateRandomNameByNationality,
   getTeamChemistrySummary,
   solveStartingXI,
 };
@@ -516,6 +518,140 @@ export function generateBaseStats(pos: Position, age: number): PlayerStats {
   };
 }
 
+export function generateRandomBaseStats(pos: Position, age: number): PlayerStats {
+  const minTarget = age <= 17 ? 63 : age <= 19 ? 64 : 65;
+  const maxTarget = age <= 17 ? 65 : age <= 19 ? 66 : 67;
+  const targetOvr = minTarget + Math.floor(Math.random() * (maxTarget - minTarget + 1));
+
+  const templates: Record<Position, PlayerStats> = {
+    ST: { pace: 69, shooting: 71, passing: 56, dribbling: 66, defending: 34, physical: 65 },
+    LW: { pace: 74, shooting: 64, passing: 61, dribbling: 72, defending: 35, physical: 56 },
+    RW: { pace: 74, shooting: 64, passing: 61, dribbling: 72, defending: 35, physical: 56 },
+    CAM: { pace: 65, shooting: 64, passing: 71, dribbling: 71, defending: 40, physical: 55 },
+    CM: { pace: 63, shooting: 59, passing: 70, dribbling: 68, defending: 59, physical: 64 },
+    CDM: { pace: 60, shooting: 51, passing: 66, dribbling: 61, defending: 71, physical: 69 },
+    LB: { pace: 71, shooting: 47, passing: 61, dribbling: 62, defending: 67, physical: 64 },
+    RB: { pace: 71, shooting: 47, passing: 61, dribbling: 62, defending: 67, physical: 64 },
+    CB: { pace: 60, shooting: 40, passing: 54, dribbling: 51, defending: 73, physical: 73 },
+    GK: { pace: 55, shooting: 38, passing: 60, dribbling: 50, defending: 72, physical: 71 },
+  };
+
+  const primaryFocus: Record<Position, (keyof PlayerStats)[]> = {
+    ST: ['shooting', 'pace', 'physical', 'dribbling'],
+    LW: ['pace', 'dribbling', 'shooting', 'passing'],
+    RW: ['pace', 'dribbling', 'shooting', 'passing'],
+    CAM: ['passing', 'dribbling', 'shooting', 'pace'],
+    CM: ['passing', 'dribbling', 'physical', 'defending'],
+    CDM: ['defending', 'physical', 'passing', 'pace'],
+    LB: ['pace', 'defending', 'passing', 'physical'],
+    RB: ['pace', 'defending', 'passing', 'physical'],
+    CB: ['defending', 'physical', 'pace', 'passing'],
+    GK: ['defending', 'physical', 'passing', 'pace'],
+  };
+
+  const allKeys: (keyof PlayerStats)[] = [
+    'pace',
+    'shooting',
+    'passing',
+    'dribbling',
+    'defending',
+    'physical',
+  ];
+  const weights = POSITION_OVR_WEIGHTS[pos];
+  const focus = primaryFocus[pos];
+
+  const stats: PlayerStats = { ...templates[pos] };
+  for (const key of allKeys) {
+    const jitter = Math.floor(Math.random() * 5) - 2; // -2..+2
+    stats[key] = clamp(stats[key] + jitter, 30, 82);
+  }
+
+  // Pick 2 distinct strength stats (at least 1 from top positional focus)
+  const shuffledFocus = [...focus].sort(() => Math.random() - 0.5);
+  const strengthA = shuffledFocus[0];
+  const remainingForStrength = allKeys.filter((k) => k !== strengthA);
+  const strengthB =
+    Math.random() < 0.72
+      ? shuffledFocus[1]
+      : remainingForStrength[Math.floor(Math.random() * remainingForStrength.length)];
+
+  stats[strengthA] = clamp(stats[strengthA] + 5 + Math.floor(Math.random() * 4), 35, 82);
+  stats[strengthB] = clamp(stats[strengthB] + 4 + Math.floor(Math.random() * 4), 35, 80);
+
+  // Pick 1-2 distinct weakness stats avoiding the top strength stat
+  const weaknessCandidates = allKeys.filter((k) => k !== strengthA && k !== strengthB);
+  const shuffledWeakness = [...weaknessCandidates].sort((a, b) => weights[a] - weights[b]);
+  const weakPickPool = shuffledWeakness.slice(0, Math.min(3, shuffledWeakness.length));
+  const weaknessA = weakPickPool[Math.floor(Math.random() * weakPickPool.length)];
+  stats[weaknessA] = clamp(stats[weaknessA] - (5 + Math.floor(Math.random() * 4)), 30, 78);
+
+  if (Math.random() < 0.7 && shuffledWeakness.length > 1) {
+    const remainingWeak = shuffledWeakness.filter((k) => k !== weaknessA);
+    const weaknessB = remainingWeak[Math.floor(Math.random() * remainingWeak.length)];
+    stats[weaknessB] = clamp(stats[weaknessB] - (4 + Math.floor(Math.random() * 4)), 30, 78);
+  }
+
+  // Ensure primary positional stat retains a clear identity floor
+  stats[focus[0]] = Math.max(stats[focus[0]], 64);
+
+  // Converge calculateOvr(stats, pos) cleanly onto targetOvr (63..67)
+  const sortedByWeightDesc = [...allKeys].sort((a, b) => weights[b] - weights[a]);
+  const sortedByWeightAsc = [...allKeys].sort((a, b) => weights[a] - weights[b]);
+
+  for (let iter = 0; iter < 80; iter++) {
+    const currentOvr = calculateOvr(stats, pos);
+    if (currentOvr === targetOvr) break;
+    if (currentOvr < targetOvr) {
+      const pool = sortedByWeightDesc.slice(0, 4).filter((k) => stats[k] < 82);
+      const pickKey =
+        pool[Math.floor(Math.random() * pool.length)] ||
+        sortedByWeightDesc.find((k) => stats[k] < 85);
+      if (!pickKey) break;
+      stats[pickKey] = clamp(stats[pickKey] + 1, 30, 85);
+    } else {
+      const nonStrengthPool = sortedByWeightAsc.filter(
+        (k) => k !== strengthA && stats[k] > 32
+      );
+      const pool =
+        nonStrengthPool.length > 0
+          ? nonStrengthPool
+          : sortedByWeightAsc.filter((k) => stats[k] > 32);
+      const pickKey = pool[Math.floor(Math.random() * Math.min(3, pool.length))];
+      if (!pickKey) break;
+      stats[pickKey] = clamp(stats[pickKey] - 1, 30, 85);
+    }
+  }
+
+  return stats;
+}
+
+export function getDefaultSquadNumberForPosition(pos: Position): number {
+  switch (pos) {
+    case 'GK':
+      return 1;
+    case 'RB':
+      return 2;
+    case 'LB':
+      return 3;
+    case 'CB':
+      return Math.random() < 0.5 ? 4 : 5;
+    case 'CDM':
+      return 6;
+    case 'RW':
+      return 7;
+    case 'CM':
+      return 8;
+    case 'ST':
+      return 9;
+    case 'CAM':
+      return 10;
+    case 'LW':
+      return 11;
+    default:
+      return 9;
+  }
+}
+
 export const PERSONAL_AGENTS: PersonalAgentDef[] = [
   {
     tier: 'local',
@@ -719,21 +855,55 @@ export function createInitialStandings(): Record<string, LeagueStandingRow[]> {
   return map;
 }
 
-export function pickStarterClub(nationalityCode: string, ovr: number): { club: Club; league: League } {
+export function pickStarterClub(
+  nationalityCode: string,
+  ovr: number,
+  excludeClubId?: string
+): { club: Club; league: League } {
+  void ovr;
   const country = getCountryByCode(nationalityCode);
-  let candidateLeagues = LEAGUES.filter((l) => l.continent === country.continent && l.tier === 2);
-  if (candidateLeagues.length === 0) {
-    candidateLeagues = LEAGUES.filter((l) => l.continent === country.continent);
-  }
-  if (candidateLeagues.length === 0) {
-    candidateLeagues = [getLeagueById('tha_t2')];
+
+  const pickRandomFromPool = (pool: Club[]): Club => {
+    const filtered =
+      excludeClubId && pool.length > 1 ? pool.filter((c) => c.id !== excludeClubId) : pool;
+    return filtered[Math.floor(Math.random() * filtered.length)];
+  };
+
+  // 1. Prefer a domestic Tier 2 league of the player's nationality
+  const domesticTier2 = LEAGUES.find((l) => l.countryCode === country.code && l.tier === 2);
+  if (domesticTier2) {
+    const sorted = [...getClubsInLeague(domesticTier2.id)].sort((a, b) => a.prestige - b.prestige);
+    const smallTier2Pool = sorted.slice(0, Math.max(4, Math.ceil(sorted.length * 0.7)));
+    return { club: pickRandomFromPool(smallTier2Pool), league: domesticTier2 };
   }
 
-  const homeLeague = candidateLeagues.find((l) => l.countryCode === country.code) || candidateLeagues[0];
-  const clubs = getClubsInLeague(homeLeague.id);
-  const midClub = clubs[Math.min(clubs.length - 1, Math.floor(clubs.length * 0.45))];
-  void ovr;
-  return { club: midClub, league: homeLeague };
+  // 2. If the country has only a Tier 1 domestic league, pick randomly among its smallest clubs
+  const domesticTier1 = LEAGUES.find((l) => l.countryCode === country.code);
+  if (domesticTier1) {
+    const sorted = [...getClubsInLeague(domesticTier1.id)].sort((a, b) => a.prestige - b.prestige);
+    const smallDomesticPool = sorted.slice(0, Math.min(5, Math.max(3, Math.ceil(sorted.length * 0.45))));
+    return { club: pickRandomFromPool(smallDomesticPool), league: domesticTier1 };
+  }
+
+  // 3. Otherwise (no domestic league), assign a random small club from a Tier 2 league in the same continent
+  let continentTier2Leagues = LEAGUES.filter(
+    (l) => l.continent === country.continent && l.tier === 2
+  );
+  if (continentTier2Leagues.length === 0) {
+    continentTier2Leagues = [getLeagueById('tha_t2')];
+  }
+
+  const candidatePairs = continentTier2Leagues.flatMap((lg) => {
+    const sorted = [...getClubsInLeague(lg.id)].sort((a, b) => a.prestige - b.prestige);
+    const smallPool = sorted.slice(0, Math.max(4, Math.ceil(sorted.length * 0.7)));
+    return smallPool.map((club) => ({ club, league: lg }));
+  });
+
+  const filteredPairs =
+    excludeClubId && candidatePairs.length > 1
+      ? candidatePairs.filter((p) => p.club.id !== excludeClubId)
+      : candidatePairs;
+  return filteredPairs[Math.floor(Math.random() * filteredPairs.length)];
 }
 
 export function createNewCareer(
@@ -753,11 +923,15 @@ export function createNewCareer(
     | 'seasonAssists'
     | 'seasonRatings'
     | 'trainedThisWeek'
-  >
+  > & { starterClubId?: string }
 ): CareerSave {
-  const ovr = calculateOvr(profileInput.stats, profileInput.primaryPos);
-  const potential = clamp(ovr + (25 - Math.min(24, profileInput.age)) * 2 + 8, ovr + 6, 96);
-  const { club, league } = pickStarterClub(profileInput.nationalityCode, ovr);
+  const { starterClubId, ...cleanProfileInput } = profileInput;
+  const ovr = calculateOvr(cleanProfileInput.stats, cleanProfileInput.primaryPos);
+  const potential = clamp(ovr + (25 - Math.min(24, cleanProfileInput.age)) * 2 + 8, ovr + 6, 96);
+  const resolvedStarterClub = starterClubId ? CLUBS.find((c) => c.id === starterClubId) : undefined;
+  const { club, league } = resolvedStarterClub
+    ? { club: resolvedStarterClub, league: getLeagueById(resolvedStarterClub.leagueId) }
+    : pickStarterClub(cleanProfileInput.nationalityCode, ovr);
   const leagueTotalMatches = getLeagueTotalMatches(league.id);
   const annualWageScale = Math.max(0.75, Math.min(1.0, 26 / leagueTotalMatches));
   const wageWeekly = Math.max(
@@ -766,7 +940,7 @@ export function createNewCareer(
   );
 
   const player: PlayerProfile = {
-    ...profileInput,
+    ...cleanProfileInput,
     ovr,
     potential,
     fatigue: 12,

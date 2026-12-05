@@ -429,13 +429,20 @@ function isLightHex(hex: string): boolean {
 function mapKitPatternToCrestPattern(kitPattern: KitPattern, seed: number): CrestPattern {
   switch (kitPattern) {
     case 'stripes':
+    case 'side_stripes':
       return 'vertical_stripes';
     case 'hoops':
       return 'horizontal_hoops';
     case 'halves':
+    case 'checkered':
+    case 'raglan':
       return 'halves';
     case 'sash':
+    case 'chevron':
       return 'diagonal';
+    case 'camo':
+    case 'gradient':
+      return 'double_border';
     case 'solid':
     default: {
       const solidOptions: CrestPattern[] = ['double_border', 'diagonal', 'halves', 'double_border'];

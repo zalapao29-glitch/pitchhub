@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#141126"/>
+      <stop offset="48%" stop-color="#3E1F3A"/>
+      <stop offset="100%" stop-color="#B45309"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="62%" cy="46%" r="36%">
+      <stop offset="0%" stop-color="#FEF08A" stop-opacity="0.95"/>
+      <stop offset="35%" stop-color="#F59E0B" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="50%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#070D14"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="640" height="360" fill="url(#sky)"/>
+  <rect width="640" height="220" fill="url(#sun)"/>
+  <circle cx="396" cy="164" r="34" fill="#FEF08A" fill-opacity="0.88"/>
+
+  <!-- Distant Mediterranean Coastline Cliffs -->
+  <path d="M0,192 Q90,152 178,186 Q256,214 330,194 L0,210 Z" fill="#1A1526"/>
+  <path d="M460,198 Q548,154 640,180 L640,210 L450,210 Z" fill="#171322"/>
+
+  <!-- Calm Sunset Ocean & Sun Reflection -->
+  <rect x="0" y="206" width="640" height="154" fill="url(#sea)"/>
+  <g fill="#FBBF24" fill-opacity="0.45">
+    <rect x="364" y="216" width="64" height="3" rx="1.5"/>
+    <rect x="352" y="228" width="88" height="4" rx="2"/>
+    <rect x="342" y="244" width="108" height="4" rx="2"/>
+    <rect x="360" y="264" width="72" height="3" rx="1.5"/>
+  </g>
+
+  <!-- Sleek Luxury Motor Yacht -->
+  <g transform="translate(216, 174)">
+    <!-- Hull -->
+    <path d="M18,54 L236,54 L268,36 L88,36 L44,44 Z" fill="#F8FAFC"/>
+    <path d="M22,54 L236,54 L224,64 L32,64 Z" fill="#1E293B"/>
+    <!-- Upper Deck & Sunbridge -->
+    <path d="M62,36 L192,36 L176,18 L92,18 Z" fill="#E2E8F0"/>
+    <path d="M98,18 L166,18 L154,6 L112,6 Z" fill="#CBD5E1"/>
+    <!-- Tinted Cabin Windows & Warm Deck Glow -->
+    <path d="M74,32 L182,32 L172,22 L94,22 Z" fill="#0F172A"/>
+    <rect x="108" y="42" width="110" height="5" rx="2" fill="#FBBF24" fill-opacity="0.7"/>
+  </g>
+
+  <!-- Foreground Luxury Resort Terrace & Palm Silhouette -->
+  <path d="M0,290 L188,290 L224,360 L0,360 Z" fill="#0A0D14" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="1.4"/>
+  <path d="M44,290 Q52,190 66,120 L74,122 Q60,194 56,290 Z" fill="#07090E"/>
+  <path d="M68,120 Q28,104 4,128 Q36,122 68,128 Q104,108 134,132 Q102,116 68,120 Z" fill="#07090E"/>
+</svg>

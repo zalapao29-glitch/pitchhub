@@ -49,7 +49,18 @@ export type HairStyle =
 export type EyebrowStyle = 'natural' | 'thick' | 'arched' | 'sharp';
 export type EyeStyle = 'focused' | 'calm' | 'intense' | 'wide';
 export type FacialHairStyle = 'none' | 'stubble' | 'goatee' | 'fullbeard' | 'mustache';
-export type KitPattern = 'solid' | 'stripes' | 'hoops' | 'sash' | 'halves';
+export type KitPattern =
+  | 'solid'
+  | 'stripes'
+  | 'hoops'
+  | 'sash'
+  | 'halves'
+  | 'checkered'
+  | 'camo'
+  | 'raglan'
+  | 'chevron'
+  | 'side_stripes'
+  | 'gradient';
 
 export interface AvatarConfig {
   skinTone: string;

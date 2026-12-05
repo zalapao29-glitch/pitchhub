@@ -6,7 +6,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig(({ mode }) => {
   return {
-    base: '/pitchhub/',
+    base: '/',
     plugins: [
       react(),
       tailwindcss(),

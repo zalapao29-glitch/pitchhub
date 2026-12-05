@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#13080C"/>
+      <stop offset="50%" stop-color="#1C141B"/>
+      <stop offset="100%" stop-color="#090D14"/>
+    </linearGradient>
+    <radialGradient id="spot" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#F43F5E" stop-opacity="0.28"/>
+      <stop offset="60%" stop-color="#F59E0B" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#090D14" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="carBody" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#EF4444"/>
+      <stop offset="55%" stop-color="#B91C1C"/>
+      <stop offset="100%" stop-color="#450A0A"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#94A3B8" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="640" height="360" fill="url(#bg)"/>
+  <rect width="640" height="360" fill="url(#spot)"/>
+
+  <!-- Showroom Overhead Light Strips -->
+  <rect x="110" y="34" width="420" height="5" rx="2.5" fill="#F8FAFC" fill-opacity="0.82"/>
+  <rect x="160" y="52" width="320" height="3" rx="1.5" fill="#FDA4AF" fill-opacity="0.45"/>
+  <polygon points="120,39 520,39 600,295 40,295" fill="#FFFFFF" fill-opacity="0.04"/>
+
+  <!-- Showroom Floor & Reflection -->
+  <rect x="0" y="274" width="640" height="86" fill="#070A10"/>
+  <ellipse cx="320" cy="284" rx="238" ry="18" fill="#000000"/>
+  <ellipse cx="320" cy="292" rx="210" ry="10" fill="#EF4444" fill-opacity="0.18"/>
+
+  <!-- Sleek Aerodynamic Sports Coupe Silhouette -->
+  <g transform="translate(76, 128)">
+    <!-- Rear Spoiler -->
+    <path d="M22,68 L48,54 L58,58 L40,74 Z" fill="#1E293B"/>
+    <!-- Main Coupe Body -->
+    <path d="M36,116 L24,96 C26,76 42,64 84,56 C138,24 224,14 316,28 C378,42 426,56 462,74 C478,82 486,96 484,116 L464,126 L440,126 C434,98 394,98 388,126 L146,126 C140,98 100,98 94,126 L46,126 Z" fill="url(#carBody)" stroke="#FCA5A5" stroke-opacity="0.5" stroke-width="1.6"/>
+    <!-- Coupe Roof & Side Window -->
+    <path d="M138,58 C184,30 256,24 318,38 L342,60 L132,62 Z" fill="url(#glass)" stroke="#CBD5E1" stroke-opacity="0.45" stroke-width="1.2"/>
+    <line x1="238" y1="31" x2="230" y2="61" stroke="#0F172A" stroke-width="4"/>
+    <!-- Side Intake & Sculpted Door Line -->
+    <path d="M158,86 C210,82 288,78 354,84" fill="none" stroke="#FECACA" stroke-opacity="0.55" stroke-width="2"/>
+    <path d="M150,74 L192,102 L144,108 Z" fill="#111827" fill-opacity="0.75"/>
+    <!-- LED Headlight & Taillight -->
+    <path d="M442,78 L474,84 L452,92 Z" fill="#FEF08A"/>
+    <path d="M28,82 L50,84 L46,92 L26,90 Z" fill="#FB7185"/>
+    <!-- Front & Rear Alloy Wheels -->
+    <g transform="translate(120, 124)">
+      <circle r="33" fill="#090D14" stroke="#334155" stroke-width="3"/>
+      <circle r="22" fill="#1E293B" stroke="#CBD5E1" stroke-width="2"/>
+      <circle r="7" fill="#EF4444"/>
+      <path d="M-18,0 H18 M0,-18 V18 M-13,-13 L13,13 M-13,13 L13,-13" stroke="#94A3B8" stroke-width="2"/>
+    </g>
+    <g transform="translate(414, 124)">
+      <circle r="33" fill="#090D14" stroke="#334155" stroke-width="3"/>
+      <circle r="22" fill="#1E293B" stroke="#CBD5E1" stroke-width="2"/>
+      <circle r="7" fill="#EF4444"/>
+      <path d="M-18,0 H18 M0,-18 V18 M-13,-13 L13,13 M-13,13 L13,-13" stroke="#94A3B8" stroke-width="2"/>
+    </g>
+  </g>
+</svg>

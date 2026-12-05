@@ -24,11 +24,30 @@ import {
   Wind,
 } from 'lucide-react';
 import proBootsImg from '../assets/images/shop_pro_boots_1796466712911.jpg';
-import smartGearImg from '../assets/images/shop_smart_gear_1796466713116.jpg';
-import proCoachingImg from '../assets/images/shop_pro_coaching_1796466712911.jpg';
-import luxuryResidenceImg from '../assets/images/shop_luxury_residence_1796466713539.jpg';
-import supercarJetImg from '../assets/images/shop_supercar_jet_1796466714360.jpg';
-import luxuryRecoveryImg from '../assets/images/shop_luxury_recovery_1796466714621.jpg';
+import maestroBootsImg from '../assets/images/shop_maestro_boots_1796469295743.jpg';
+import carbonProtectorsImg from '../assets/images/shop_carbon_protectors.svg';
+import proGripGearImg from '../assets/images/shop_smart_gear_1796466713116.jpg';
+import smartTrackerWatchImg from '../assets/images/shop_smart_watch_1796469294165.jpg';
+import goldenBootsImg from '../assets/images/shop_golden_boots_1796469294850.jpg';
+
+import privatePhysioImg from '../assets/images/shop_private_physio.svg';
+import fitnessCoachImg from '../assets/images/shop_pro_coaching_1796466712911.jpg';
+import videoAnalystImg from '../assets/images/shop_video_analyst.svg';
+import privateChefImg from '../assets/images/shop_private_chef_1796469296061.jpg';
+import medicalTeamImg from '../assets/images/shop_medical_team.svg';
+
+import luxuryCondoImg from '../assets/images/shop_luxury_condo_1796469295816.jpg';
+import sportsCoupeImg from '../assets/images/shop_sports_coupe.svg';
+import poolHouseImg from '../assets/images/shop_luxury_residence_1796466713539.jpg';
+import supercarImg from '../assets/images/shop_supercar_jet_1796466714360.jpg';
+import penthouseVillaImg from '../assets/images/shop_penthouse_villa.svg';
+import privateJetImg from '../assets/images/shop_private_jet_1796469296438.jpg';
+
+import sportsMassageImg from '../assets/images/shop_sports_massage.svg';
+import iceBathImg from '../assets/images/shop_luxury_recovery_1796466714621.jpg';
+import hyperbaricOxygenImg from '../assets/images/shop_hyperbaric_oxygen.svg';
+import cryoChamberImg from '../assets/images/shop_cryo_chamber.svg';
+import vipTripImg from '../assets/images/shop_vip_trip.svg';
 
 export type VisualRarityTier = 'standard' | 'pro' | 'legend';
 
@@ -46,133 +65,121 @@ interface ItemMediaSpec {
 }
 
 const ITEM_MEDIA_MAP: Record<string, ItemMediaSpec> = {
-  // Equipment
+  // Equipment (6 unique assets)
   pro_speed_boots: {
     src: proBootsImg,
-    imgClassName: 'object-center scale-105',
-    tintOverlayClass: 'bg-emerald-950/15',
+    imgClassName: 'object-center',
     FallbackIcon: Footprints,
   },
   playmaker_boots: {
-    src: proBootsImg,
-    imgClassName: 'object-[70%_45%] scale-115',
-    tintOverlayClass: 'bg-sky-950/25',
+    src: maestroBootsImg,
+    imgClassName: 'object-center',
     FallbackIcon: Target,
   },
   carbon_protectors: {
-    src: smartGearImg,
-    imgClassName: 'object-[16%_82%] scale-135',
+    src: carbonProtectorsImg,
+    imgClassName: 'object-center',
     FallbackIcon: Shield,
   },
   pro_grip_gloves_kit: {
-    src: smartGearImg,
-    imgClassName: 'object-[84%_52%] scale-120',
+    src: proGripGearImg,
+    imgClassName: 'object-center',
     FallbackIcon: ShieldCheck,
   },
   smart_tracker_watch: {
-    src: smartGearImg,
-    imgClassName: 'object-[22%_18%] scale-140',
+    src: smartTrackerWatchImg,
+    imgClassName: 'object-center',
     FallbackIcon: Watch,
   },
   golden_edition_boots: {
-    src: proBootsImg,
-    imgClassName: 'object-[42%_52%] scale-110 brightness-110 saturate-125',
-    tintOverlayClass: 'bg-amber-900/20',
+    src: goldenBootsImg,
+    imgClassName: 'object-center',
     FallbackIcon: Crown,
   },
 
-  // Personal Staff
+  // Personal Staff (5 unique assets)
   staff_private_physio: {
-    src: proCoachingImg,
-    imgClassName: 'object-[92%_68%] scale-135',
+    src: privatePhysioImg,
+    imgClassName: 'object-center',
     FallbackIcon: HeartPulse,
   },
   staff_fitness_coach: {
-    src: proCoachingImg,
-    imgClassName: 'object-[44%_62%] scale-125',
+    src: fitnessCoachImg,
+    imgClassName: 'object-center',
     FallbackIcon: Timer,
   },
   staff_skill_mentor: {
-    src: proCoachingImg,
-    imgClassName: 'object-[50%_22%] scale-130',
+    src: videoAnalystImg,
+    imgClassName: 'object-center',
     FallbackIcon: MonitorPlay,
   },
   staff_private_chef: {
-    src: luxuryRecoveryImg,
-    imgClassName: 'object-[12%_68%] scale-130 saturate-110',
-    tintOverlayClass: 'bg-amber-950/20',
+    src: privateChefImg,
+    imgClassName: 'object-[50%_35%]',
     FallbackIcon: Utensils,
   },
   staff_world_class_medical: {
-    src: proCoachingImg,
-    imgClassName: 'object-center scale-105',
-    tintOverlayClass: 'bg-amber-950/15',
+    src: medicalTeamImg,
+    imgClassName: 'object-center',
     FallbackIcon: Stethoscope,
   },
 
-  // Property & Vehicles
+  // Property & Vehicles (6 unique assets)
   asset_luxury_condo: {
-    src: luxuryResidenceImg,
-    imgClassName: 'object-[82%_26%] scale-125',
+    src: luxuryCondoImg,
+    imgClassName: 'object-center',
     FallbackIcon: Building2,
   },
   asset_sports_car: {
-    src: supercarJetImg,
-    imgClassName: 'object-[34%_68%] scale-125',
+    src: sportsCoupeImg,
+    imgClassName: 'object-center',
     FallbackIcon: Car,
   },
   asset_pool_house: {
-    src: luxuryResidenceImg,
-    imgClassName: 'object-[36%_76%] scale-110',
+    src: poolHouseImg,
+    imgClassName: 'object-center',
     FallbackIcon: Waves,
   },
   asset_supercar: {
-    src: supercarJetImg,
-    imgClassName: 'object-[42%_64%] scale-105 saturate-115',
-    tintOverlayClass: 'bg-purple-950/20',
+    src: supercarImg,
+    imgClassName: 'object-[42%_65%]',
     FallbackIcon: Gauge,
   },
   asset_penthouse_villa: {
-    src: luxuryResidenceImg,
-    imgClassName: 'object-center scale-100',
-    tintOverlayClass: 'bg-purple-950/15',
+    src: penthouseVillaImg,
+    imgClassName: 'object-center',
     FallbackIcon: Home,
   },
   asset_private_jet: {
-    src: supercarJetImg,
-    imgClassName: 'object-[94%_38%] scale-130',
-    tintOverlayClass: 'bg-purple-950/15',
+    src: privateJetImg,
+    imgClassName: 'object-center',
     FallbackIcon: Plane,
   },
 
-  // Instant Recovery
+  // Instant Recovery (5 unique assets)
   sports_massage: {
-    src: luxuryRecoveryImg,
-    imgClassName: 'object-[14%_62%] scale-125',
+    src: sportsMassageImg,
+    imgClassName: 'object-center',
     FallbackIcon: Sparkles,
   },
   ice_bath_session: {
-    src: luxuryRecoveryImg,
-    imgClassName: 'object-[84%_72%] scale-120',
-    tintOverlayClass: 'bg-sky-950/20',
+    src: iceBathImg,
+    imgClassName: 'object-center',
     FallbackIcon: Snowflake,
   },
   hyperbaric_oxygen: {
-    src: proCoachingImg,
-    imgClassName: 'object-[82%_42%] scale-140',
-    tintOverlayClass: 'bg-sky-900/20',
+    src: hyperbaricOxygenImg,
+    imgClassName: 'object-center',
     FallbackIcon: Wind,
   },
   cryo_session: {
-    src: proCoachingImg,
-    imgClassName: 'object-[78%_32%] scale-145 brightness-105',
-    tintOverlayClass: 'bg-cyan-950/30',
+    src: cryoChamberImg,
+    imgClassName: 'object-center',
     FallbackIcon: ThermometerSnowflake,
   },
   vip_weekend_trip: {
-    src: luxuryResidenceImg,
-    imgClassName: 'object-[14%_42%] scale-125 saturate-120',
-    tintOverlayClass: 'bg-amber-950/15',
+    src: vipTripImg,
+    imgClassName: 'object-center',
     FallbackIcon: Sun,
   },
 };

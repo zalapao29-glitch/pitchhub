@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0B0A1A"/>
+      <stop offset="55%" stop-color="#1E1633"/>
+      <stop offset="100%" stop-color="#2D1B2E"/>
+    </linearGradient>
+    <radialGradient id="amber" cx="50%" cy="56%" r="52%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#1E1633" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="warmWindow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FDE68A"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="640" height="360" fill="url(#sky)"/>
+  <rect width="640" height="360" fill="url(#amber)"/>
+
+  <!-- Twilight Stars -->
+  <g fill="#F8FAFC" fill-opacity="0.55">
+    <circle cx="92" cy="48" r="1.4"/>
+    <circle cx="174" cy="32" r="1.8"/>
+    <circle cx="286" cy="54" r="1.2"/>
+    <circle cx="468" cy="36" r="1.6"/>
+    <circle cx="548" cy="64" r="1.4"/>
+  </g>
+
+  <!-- Grand Mansion Architecture -->
+  <g transform="translate(88, 92)">
+    <!-- Upper Penthouse Level -->
+    <rect x="96" y="14" width="272" height="58" rx="3" fill="#171422" stroke="#FBBF24" stroke-opacity="0.45" stroke-width="1.4"/>
+    <rect x="84" y="8" width="296" height="10" rx="2" fill="#272038"/>
+    <rect x="112" y="24" width="70" height="38" fill="url(#warmWindow)" fill-opacity="0.88"/>
+    <rect x="194" y="24" width="76" height="38" fill="url(#warmWindow)" fill-opacity="0.82"/>
+    <rect x="282" y="24" width="70" height="38" fill="url(#warmWindow)" fill-opacity="0.88"/>
+
+    <!-- Main Ground Estate Wings -->
+    <rect x="0" y="72" width="464" height="86" rx="4" fill="#11101C" stroke="#C084FC" stroke-opacity="0.32" stroke-width="1.4"/>
+    <rect x="-10" y="68" width="484" height="8" rx="2" fill="#2E2542"/>
+    <!-- Left & Right Floor-to-Ceiling Glass Galleries -->
+    <rect x="20" y="86" width="128" height="60" fill="url(#warmWindow)" fill-opacity="0.82"/>
+    <rect x="316" y="86" width="128" height="60" fill="url(#warmWindow)" fill-opacity="0.82"/>
+    <!-- Grand Double-Height Entrance -->
+    <rect x="176" y="82" width="112" height="76" fill="#0B0B14" stroke="#FDE68A" stroke-opacity="0.6" stroke-width="1.5"/>
+    <rect x="188" y="92" width="88" height="66" fill="url(#warmWindow)" fill-opacity="0.7"/>
+    <!-- Columns -->
+    <rect x="166" y="72" width="10" height="86" fill="#29223B"/>
+    <rect x="288" y="72" width="10" height="86" fill="#29223B"/>
+  </g>
+
+  <!-- Palm Silhouettes -->
+  <g fill="#090812">
+    <path d="M56,250 Q62,175 74,132 L82,134 Q70,180 68,250 Z"/>
+    <path d="M76,132 Q42,116 20,136 Q48,132 76,138 Q106,118 130,138 Q104,126 76,132 Z"/>
+    <path d="M578,250 Q570,175 558,132 L550,134 Q562,180 564,250 Z"/>
+    <path d="M554,132 Q522,116 500,136 Q528,132 554,138 Q584,118 612,138 Q586,126 554,132 Z"/>
+  </g>
+
+  <!-- Grand Reflecting Pool Courtyard -->
+  <rect x="0" y="250" width="640" height="110" fill="#0B0C16"/>
+  <polygon points="150,264 490,264 534,344 106,344" fill="#10253A" stroke="#FBBF24" stroke-opacity="0.4" stroke-width="1.5"/>
+  <g fill="#FBBF24" fill-opacity="0.32">
+    <rect x="190" y="276" width="82" height="48" rx="4"/>
+    <rect x="368" y="276" width="82" height="48" rx="4"/>
+  </g>
+</svg>

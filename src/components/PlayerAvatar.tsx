@@ -21,6 +21,12 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({ avatar, size = 180, 
   const uid = useId().replace(/:/g, '');
   const shadowSkin = darkenHex(avatar.skinTone, 24);
   const kitShadow = darkenHex(avatar.kitPrimary, 22);
+  const secondaryColor =
+    avatar.kitSecondary.toUpperCase() === avatar.kitPrimary.toUpperCase()
+      ? avatar.kitPrimary.toUpperCase() === '#F8FAFC' || avatar.kitPrimary.toUpperCase() === '#FFFFFF'
+        ? '#0F172A'
+        : '#FFFFFF'
+      : avatar.kitSecondary;
 
   // Face path based on faceShape
   const facePaths: Record<AvatarConfig['faceShape'], string> = {
@@ -47,6 +53,10 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({ avatar, size = 180, 
           <stop offset="0%" stopColor="#1B2836" />
           <stop offset="100%" stopColor="#0E151D" />
         </linearGradient>
+        <linearGradient id={`kit-grad-${uid}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="18%" stopColor={avatar.kitPrimary} />
+          <stop offset="100%" stopColor={secondaryColor} />
+        </linearGradient>
       </defs>
 
       {/* Backdrop Card */}
@@ -71,7 +81,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({ avatar, size = 180, 
         <rect x="30" y="135" width="140" height="70" fill={avatar.kitPrimary} />
 
         {avatar.kitPattern === 'stripes' && (
-          <g fill={avatar.kitSecondary}>
+          <g fill={secondaryColor}>
             <rect x="52" y="135" width="14" height="70" />
             <rect x="80" y="135" width="14" height="70" />
             <rect x="108" y="135" width="14" height="70" />
@@ -80,18 +90,91 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({ avatar, size = 180, 
         )}
 
         {avatar.kitPattern === 'hoops' && (
-          <g fill={avatar.kitSecondary}>
+          <g fill={secondaryColor}>
             <rect x="30" y="148" width="140" height="12" />
             <rect x="30" y="172" width="140" height="12" />
           </g>
         )}
 
         {avatar.kitPattern === 'sash' && (
-          <polygon points="48,136 74,136 154,200 128,200" fill={avatar.kitSecondary} />
+          <polygon points="48,136 74,136 154,200 128,200" fill={secondaryColor} />
         )}
 
         {avatar.kitPattern === 'halves' && (
-          <rect x="100" y="135" width="75" height="70" fill={avatar.kitSecondary} />
+          <rect x="100" y="135" width="75" height="70" fill={secondaryColor} />
+        )}
+
+        {avatar.kitPattern === 'checkered' && (
+          <g fill={secondaryColor}>
+            {[0, 1, 2, 3].map((row) =>
+              [0, 1, 2, 3, 4, 5, 6, 7].map((col) =>
+                (row + col) % 2 === 0 ? (
+                  <rect
+                    key={`${row}-${col}`}
+                    x={36 + col * 16}
+                    y={136 + row * 16}
+                    width="16"
+                    height="16"
+                  />
+                ) : null
+              )
+            )}
+          </g>
+        )}
+
+        {avatar.kitPattern === 'camo' && (
+          <g>
+            {/* Subtle tactical grid lines */}
+            <g stroke={secondaryColor} strokeWidth="0.9" opacity="0.28">
+              <line x1="30" y1="152" x2="170" y2="152" />
+              <line x1="30" y1="168" x2="170" y2="168" />
+              <line x1="30" y1="184" x2="170" y2="184" />
+              <line x1="56" y1="135" x2="56" y2="205" />
+              <line x1="78" y1="135" x2="78" y2="205" />
+              <line x1="100" y1="135" x2="100" y2="205" />
+              <line x1="122" y1="135" x2="122" y2="205" />
+              <line x1="144" y1="135" x2="144" y2="205" />
+            </g>
+            {/* Digital camo blocks */}
+            <g fill={secondaryColor} opacity="0.52">
+              <polygon points="44,145 72,145 78,158 52,162" />
+              <polygon points="116,142 146,146 140,162 110,156" />
+              <polygon points="62,172 94,168 88,188 54,184" />
+              <polygon points="118,176 154,170 158,194 126,196" />
+            </g>
+            <g fill={kitShadow} opacity="0.65">
+              <polygon points="74,152 104,148 112,164 82,166" />
+              <polygon points="38,166 60,164 56,184 36,182" />
+              <polygon points="96,184 128,180 124,200 90,200" />
+            </g>
+          </g>
+        )}
+
+        {avatar.kitPattern === 'raglan' && (
+          <g fill={secondaryColor}>
+            <path d="M36,198 L44,158 C48,146 66,141 80,140 L75,168 L61,198 Z" />
+            <path d="M164,198 L156,158 C152,146 134,141 120,140 L125,168 L139,198 Z" />
+          </g>
+        )}
+
+        {avatar.kitPattern === 'chevron' && (
+          <g fill={secondaryColor}>
+            <polygon points="38,145 100,174 162,145 162,159 100,188 38,159" />
+            <polygon points="46,136 100,161 154,136 154,141 100,166 46,141" opacity="0.55" />
+          </g>
+        )}
+
+        {avatar.kitPattern === 'side_stripes' && (
+          <g fill={secondaryColor}>
+            <polygon points="61,144 71,145 67,200 57,200" />
+            <polygon points="139,144 129,145 133,200 143,200" />
+            <rect x="34" y="189" width="24" height="5" />
+            <rect x="142" y="189" width="24" height="5" />
+          </g>
+        )}
+
+        {avatar.kitPattern === 'gradient' && (
+          <rect x="30" y="135" width="140" height="70" fill={`url(#kit-grad-${uid})`} />
         )}
 
         {/* Sleeve shading */}
@@ -103,7 +186,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({ avatar, size = 180, 
       <path
         d="M78,140 Q100,156 122,140"
         fill="none"
-        stroke={avatar.kitSecondary === avatar.kitPrimary ? '#FFFFFF' : avatar.kitSecondary}
+        stroke={secondaryColor}
         strokeWidth="5"
         strokeLinecap="round"
       />

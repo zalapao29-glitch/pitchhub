@@ -17,8 +17,8 @@ interface NamePool {
 
 const NAME_POOLS: Record<string, NamePool> = {
   THA: {
-    first: ['Somchai', 'Chanathip', 'Supachai', 'Sarach', 'Theerathon', 'Teerasil', 'Pansa', 'Kritsada', 'Ekanit', 'Suphanat', 'Worachit', 'Narubadin', 'Peeradon', 'Phitiwat', 'Nattapong', 'Anan'],
-    last: ['Jaided', 'Songkrasin', 'Bunmathan', 'Dangda', 'Yooyen', 'Hemviboon', 'Kaman', 'Panya', 'Mueanta', 'Kanitsribampen', 'Weerawatnodom', 'Chamdol', 'Sukjitthammakul', 'Promsawat', 'Thongchai'],
+    first: ['Kittipong', 'Channarong', 'Somchai', 'Chanathip', 'Supachai', 'Sarach', 'Theerathon', 'Teerasil', 'Pansa', 'Kritsada', 'Ekanit', 'Suphanat', 'Worachit', 'Narubadin', 'Peeradon', 'Phitiwat', 'Nattapong', 'Anan', 'Poramet', 'Teerasak', 'Jaroensak', 'Seksan', 'Thanawat', 'Chalermsak'],
+    last: ['Srisai', 'Jaided', 'Songkrasin', 'Bunmathan', 'Dangda', 'Yooyen', 'Hemviboon', 'Kaman', 'Panya', 'Mueanta', 'Kanitsribampen', 'Weerawatnodom', 'Chamdol', 'Sukjitthammakul', 'Promsawat', 'Thongchai', 'Arjvirai', 'Wonggorn', 'Promsrikaew', 'Poeiphimai', 'Ratree', 'Tasa'],
   },
   JPN: {
     first: ['Takumi', 'Kaoru', 'Takefusa', 'Ritsu', 'Daichi', 'Wataru', 'Ko', 'Ao', 'Ayase', 'Kyogo', 'Hidemasa', 'Junya', 'Yukinari', 'Zion', 'Shogo', 'Koki'],
@@ -707,4 +707,24 @@ export function pickLocalizedPlayerName(
     nationalityCode: natCode,
   };
 }
+
+export function generateRandomNameByNationality(
+  nationalityCode: string,
+  avoidName?: string
+): string {
+  const pool = NAME_POOLS[nationalityCode] || NAME_POOLS.ENG;
+  const avoidLower = (avoidName ?? '').trim().toLowerCase();
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const first = pool.first[Math.floor(Math.random() * pool.first.length)];
+    const last = pool.last[Math.floor(Math.random() * pool.last.length)];
+    const full = `${first} ${last}`;
+    if (full.toLowerCase() !== avoidLower) {
+      return full;
+    }
+  }
+  const first = pool.first[Math.floor(Math.random() * pool.first.length)];
+  const last = pool.last[(pool.last.indexOf(first) + 1 + Math.floor(Math.random() * (pool.last.length - 1))) % pool.last.length];
+  return `${first} ${last}`;
+}
+
 
