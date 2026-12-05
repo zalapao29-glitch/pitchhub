@@ -442,10 +442,15 @@ export function solveStartingXI(
 
   // Decide if user makes the starting XI based on role, manager relation, and direct rival comparison
   const rivalOvr = rival ? rival.ovr : clubPrestige;
+  const veteranAdaptationEdge =
+    player.age >= 31 && player.lateCareerAdaptation
+      ? Math.round(player.lateCareerAdaptation.startingChanceBonus * 0.45)
+      : 0;
   const userEffectiveScore =
     player.ovr +
     (role === 'Key Player' ? 5 : role === 'Rotation' ? 1 : -4) +
-    (managerRelation - 65) * 0.12 -
+    (managerRelation - 65) * 0.12 +
+    veteranAdaptationEdge -
     (player.injuryWeeks > 0 ? 40 : 0);
 
   const userIsStarter = userEffectiveScore >= rivalOvr - 1 && player.injuryWeeks === 0;

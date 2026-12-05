@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { FastForward, Megaphone, Pause, Play, ShieldAlert, Sparkles, Trophy } from 'lucide-react';
+import { FastForward, Megaphone, Pause, Play, ShieldAlert, SlidersHorizontal, Sparkles, Target, Trophy } from 'lucide-react';
 import {
   CareerSave,
   FormationType,
+  HalfTimeTacticId,
   InteractiveMatchSummary,
   LiveMatchPlan,
   MatchDecisionCategory,
@@ -16,9 +17,11 @@ import {
 import { sfx } from '../utils/audio';
 import {
   FORMATION_SLOTS,
+  HALF_TIME_TACTIC_META,
   TACTICS_META,
   evaluateDecisionOptionProb,
   getAttackDirection,
+  getEffectiveMatchPosition,
   getEffectivePlayerStats,
   getTargetGoalCoords,
   isShotCoordinateRealistic,
@@ -79,12 +82,15 @@ interface MatchStatsState {
   oppShots: number;
   userShotsOnTarget: number;
   oppShotsOnTarget: number;
+  userPassesCompleted: number;
   userFouls: number;
   oppFouls: number;
   userYellows: number;
   oppYellows: number;
   userReds: number;
   oppReds: number;
+  playerYellows: number;
+  playerReds: number;
   userTackles: number;
   oppTackles: number;
 }
@@ -779,7 +785,8 @@ function chooseNextPassTarget(
   side: 'user' | 'opp',
   tactic: TacticalStyle,
   swapped: boolean,
-  forceForward = false
+  forceForward = false,
+  halfTimeTactic?: HalfTimeTacticId
 ): number {
   const carrier = players[carrierIdx];
   const teammates = players
@@ -794,6 +801,8 @@ function chooseNextPassTarget(
   const cy = carrier ? carrier.y : 0.5;
   const carrierTeamX = dir === 1 ? cx : 1 - cx;
   const inOwnBox = carrierTeamX < 0.24;
+
+  const htBias = swapped && side === 'user' ? halfTimeTactic : undefined;
 
   const weighted = teammates.map(({ p, idx }) => {
     const dx = p.x - cx;
@@ -814,27 +823,38 @@ function chooseNextPassTarget(
       }
     }
 
+    const htForwardExtra =
+      htBias === 'all_out_attack' ? 1.3 : htBias === 'counter_attack' ? 1.85 : 0;
+
     let score =
       1.1 +
       forwardGain *
-        (forceForward ? 4.4 : tactic === 'counter' ? 3.3 : tactic === 'high_press' ? 2.6 : 1.9);
+        ((forceForward ? 4.4 : tactic === 'counter' ? 3.3 : tactic === 'high_press' ? 2.6 : 1.9) +
+          htForwardExtra);
 
     // Passing lane clearance
     if (minOppLaneDist < 0.042) score -= 1.65;
     else if (minOppLaneDist > 0.085) score += 0.95;
 
     // Reward off-the-ball runs & support triangles
-    if (p.intent === 'box_run') score += 2.2;
-    else if (p.intent === 'run_behind') score += 1.95;
-    else if (p.intent === 'support') score += 1.35;
+    if (p.intent === 'box_run') score += htBias === 'all_out_attack' ? 3.1 : 2.2;
+    else if (p.intent === 'run_behind') score += htBias === 'counter_attack' ? 3.0 : 1.95;
+    else if (p.intent === 'support') score += htBias === 'balanced' ? 1.85 : 1.35;
 
     // Quick triangle combinations & progressive wing switches
     if ((inOwnBox || forceForward) && forwardGain > 0.08) score += 2.2;
-    if (!forceForward && tactic === 'possession' && dist >= 0.1 && dist < 0.29) score += 1.55;
+    if (
+      !forceForward &&
+      (tactic === 'possession' || htBias === 'balanced') &&
+      dist >= 0.1 &&
+      dist < 0.29
+    ) {
+      score += 1.55;
+    }
     if (carrierTeamX > 0.36 && carrierTeamX < 0.76 && Math.abs(dy) > 0.42 && minOppLaneDist > 0.07) {
       score += 1.05;
     }
-    if (dist > 0.54) score -= 0.9;
+    if (dist > 0.54) score -= htBias === 'counter_attack' ? 0.2 : 0.9;
     if (p.isUser && forwardGain > -0.04) score += 0.7;
 
     return { idx, weight: Math.max(0.18, score) };
@@ -998,7 +1018,8 @@ function updateTeamShapeTargets(
   swapped: boolean,
   upcomingHint?: { side: 'user' | 'opp'; zoneX: number; zoneY: number } | null,
   activePassTargetIdx: number | null = null,
-  captainShoutActive = false
+  captainShoutActive = false,
+  halfTimeTactic?: HalfTimeTacticId
 ) {
   const userTacticMeta = TACTICS_META[userTactic];
   const oppTacticMeta = TACTICS_META[oppTactic];
@@ -1022,27 +1043,56 @@ function updateTeamShapeTargets(
   const computeLines = (side: 'user' | 'opp') => {
     const dir = getSideDirectionForHalf(side, swapped);
     const rawMeta = side === 'user' ? userTacticMeta : oppTacticMeta;
+    const htMeta = swapped && side === 'user' && halfTimeTactic ? HALF_TIME_TACTIC_META[halfTimeTactic] : null;
+    const shoutLineShift = side === 'user' && captainShoutActive ? 0.05 : 0;
+    const shoutPressShift = side === 'user' && captainShoutActive ? 0.28 : 0;
     const meta =
-      side === 'user' && captainShoutActive
+      side === 'user'
         ? {
             ...rawMeta,
-            lineHeight: rawMeta.lineHeight + 0.05,
-            pressIntensity: Math.min(1, rawMeta.pressIntensity + 0.28),
+            lineHeight: rawMeta.lineHeight + shoutLineShift + (htMeta?.lineHeightShift ?? 0),
+            pressIntensity: clamp(
+              rawMeta.pressIntensity + shoutPressShift + (htMeta?.pressIntensityShift ?? 0),
+              0.15,
+              1.0
+            ),
           }
         : rawMeta;
     const hasBall = side === possession;
     const ballTeamX = toTeamX(dir, ballX);
 
     if (hasBall) {
-      const backLineX = clamp(0.18 + Math.max(0, ballTeamX - 0.16) * 0.48 + meta.lineHeight * 0.45, 0.16, 0.54);
-      const midLineX = clamp(0.32 + Math.max(0, ballTeamX - 0.15) * 0.56 + meta.lineHeight * 0.5, 0.28, 0.74);
-      const frontLineX = clamp(0.5 + Math.max(0, ballTeamX - 0.15) * 0.56 + meta.lineHeight * 0.3, 0.46, 0.9);
+      const atkExtra = htMeta?.id === 'all_out_attack' ? 0.045 : htMeta?.id === 'counter_attack' ? -0.025 : 0;
+      const backLineX = clamp(
+        0.18 + Math.max(0, ballTeamX - 0.16) * 0.48 + meta.lineHeight * 0.45 + atkExtra * 0.6,
+        0.14,
+        0.58
+      );
+      const midLineX = clamp(
+        0.32 + Math.max(0, ballTeamX - 0.15) * 0.56 + meta.lineHeight * 0.5 + atkExtra,
+        0.26,
+        0.78
+      );
+      const frontLineX = clamp(
+        0.5 + Math.max(0, ballTeamX - 0.15) * 0.56 + meta.lineHeight * 0.35 + (htMeta?.id === 'counter_attack' ? 0.03 : atkExtra),
+        0.46,
+        0.92
+      );
       return { dir, meta, hasBall, ballTeamX, backLineX, midLineX, frontLineX };
     }
 
-    const backLineX = clamp(0.13 + Math.max(0, ballTeamX - 0.22) * 0.36 + meta.lineHeight * 0.45, 0.11, 0.42);
-    const midLineX = clamp(backLineX + 0.15 + meta.pressIntensity * 0.04, 0.24, 0.56);
-    const frontLineX = clamp(midLineX + 0.14 + meta.pressIntensity * 0.05, 0.36, 0.72);
+    const defDrop = htMeta?.id === 'counter_attack' ? -0.045 : htMeta?.id === 'all_out_attack' ? 0.055 : 0;
+    const backLineX = clamp(
+      0.13 + Math.max(0, ballTeamX - 0.22) * 0.36 + meta.lineHeight * 0.45 + defDrop,
+      0.09,
+      0.46
+    );
+    const midLineX = clamp(backLineX + 0.15 + meta.pressIntensity * 0.045, 0.21, 0.6);
+    const frontLineX = clamp(
+      midLineX + 0.14 + meta.pressIntensity * 0.05 + (htMeta?.id === 'counter_attack' ? 0.04 : 0),
+      0.34,
+      0.76
+    );
     return { dir, meta, hasBall, ballTeamX, backLineX, midLineX, frontLineX };
   };
 
@@ -1457,6 +1507,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
   const [stoppageElapsed, setStoppageElapsed] = useState(0);
   const [captainShoutUsed, setCaptainShoutUsed] = useState(false);
   const [captainShoutRemainingMin, setCaptainShoutRemainingMin] = useState(0);
+  const effMatchPos = useMemo(() => getEffectiveMatchPosition(save), [save]);
+  const [halfTimeTactic, setHalfTimeTactic] = useState<HalfTimeTacticId>('balanced');
   const [matchStats, setMatchStats] = useState<MatchStatsState>({
     userPossTicks: 1,
     oppPossTicks: 1,
@@ -1464,12 +1516,15 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     oppShots: 0,
     userShotsOnTarget: 0,
     oppShotsOnTarget: 0,
+    userPassesCompleted: 0,
     userFouls: 0,
     oppFouls: 0,
     userYellows: 0,
     oppYellows: 0,
     userReds: 0,
     oppReds: 0,
+    playerYellows: 0,
+    playerReds: 0,
     userTackles: 0,
     oppTackles: 0,
   });
@@ -1565,6 +1620,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     pendingDecision: null as MatchDecisionPrompt | null,
     stagingTimer: 0,
     half: 1 as 1 | 2,
+    halfTimeTactic: 'balanced' as HalfTimeTacticId,
     secondHalfSwapped: false,
     halfIncidentPoints: 0,
     firstHalfAdded: null as number | null,
@@ -1579,20 +1635,23 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       oppShots: 0,
       userShotsOnTarget: 0,
       oppShotsOnTarget: 0,
+      userPassesCompleted: 0,
       userFouls: 0,
       oppFouls: 0,
       userYellows: 0,
       oppYellows: 0,
       userReds: 0,
       oppReds: 0,
+      playerYellows: 0,
+      playerReds: 0,
       userTackles: 0,
       oppTackles: 0,
     } as MatchStatsState,
     players: createInitialPitchPlayers(
       plan.teamFormation,
       plan.opponentFormation,
-      player.primaryPos,
-      player.secondaryPos,
+      effMatchPos.primary,
+      effMatchPos.secondary,
       player.avatar.squadNumber
     ),
     ball: {
@@ -1773,11 +1832,15 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     } else if (outcome.outcomeType === 'KEY_PASS') {
       st.stats.userShots += 1;
       st.stats.userShotsOnTarget += 1;
+      st.stats.userPassesCompleted += 1;
+    } else if (outcome.outcomeType === 'ASSIST') {
+      st.stats.userPassesCompleted += 1;
     } else if (outcome.outcomeType === 'TACKLE') {
       st.stats.userTackles += 1;
     } else if (outcome.outcomeType === 'YELLOW') {
       st.stats.userFouls += 1;
       st.stats.userYellows += 1;
+      st.stats.playerYellows += 1;
       st.halfIncidentPoints += 0.7;
       const userP = st.players.find((p) => p.isUser);
       if (userP) {
@@ -1827,6 +1890,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     if (st.phase !== 'halftime') return;
     sfx.playWhistle('kickoff');
     st.half = 2;
+    st.halfTimeTactic = halfTimeTactic;
     st.secondHalfSwapped = true;
     setSecondHalfSwapped(true);
     st.halfIncidentPoints = 0;
@@ -1855,25 +1919,26 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     resetBallToCenterKickoff('opp');
     st.minuteFloat = 46;
     setMinute(46);
+    const htMeta = HALF_TIME_TACTIC_META[halfTimeTactic];
     st.flash = {
-      text: '2ND HALF · สลับฝั่งสนาม!',
+      text: `2ND HALF · ${htMeta.shortLabelTh}`,
       subText: `${plan.club.shortCode} <-- | --> ${plan.opponent.shortCode}`,
       color: '#38BDF8',
-      ttl: 1.8,
-      maxTtl: 1.8,
+      ttl: 2.0,
+      maxTtl: 2.0,
     };
     setEvents((prev) => [
       ...prev,
       {
         minute: 46,
         type: 'KICKOFF',
-        text: `เริ่มครึ่งหลัง! ทั้งสองทีมสลับฝั่งสนาม (${plan.club.shortCode} บุกจากขวาไปซ้าย)`,
+        text: `เริ่มครึ่งหลัง! ปรับแท็กติก "${htMeta.titleTh}" และสลับฝั่งสนาม (${plan.club.shortCode} บุกจากขวาไปซ้าย)`,
         isPlayerHighlight: false,
       },
     ]);
     setPhase('playing');
     st.phase = 'playing';
-  }, [plan.club.shortCode, plan.opponent.shortCode, resetBallToCenterKickoff]);
+  }, [halfTimeTactic, plan.club.shortCode, plan.opponent.shortCode, resetBallToCenterKickoff]);
 
   const handleTriggerCaptainShout = useCallback(() => {
     if (!plan.isClubCaptain || captainShoutUsed || paused) return;
@@ -1959,6 +2024,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     );
     const outcome = resolveMatchDecision(save, plan, activeDecision, optionId, {
       captainShoutActive: shoutActive,
+      halfTimeTactic: st.half === 2 ? st.halfTimeTactic : undefined,
     });
     const chosenOpt = activeDecision.options.find((o) => o.id === optionId) || activeDecision.options[0];
     const isSecondOpt = chosenOpt.id === activeDecision.options[1].id;
@@ -2279,7 +2345,21 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       );
       const outcome = resolveMatchDecision(save, plan, dec, autoOption.id, {
         captainShoutActive: shoutWasActive,
+        halfTimeTactic: dec.minute > 45 ? st.halfTimeTactic : undefined,
       });
+      if (outcome.outcomeType === 'GOAL' || outcome.outcomeType === 'KEY_PASS') {
+        st.stats.userShots += 1;
+        st.stats.userShotsOnTarget += 1;
+      } else if (outcome.outcomeType === 'CHANCE') {
+        st.stats.userShots += 1;
+      } else if (outcome.outcomeType === 'ASSIST') {
+        st.stats.userPassesCompleted += 1;
+      } else if (outcome.outcomeType === 'TACKLE') {
+        st.stats.userTackles += 1;
+      } else if (outcome.outcomeType === 'YELLOW') {
+        st.stats.userYellows += 1;
+        st.stats.playerYellows += 1;
+      }
       extraTeamGoals += outcome.teamGoalDelta;
       extraOppGoals += outcome.opponentGoalDelta;
       extraPlayerGoals += outcome.playerGoalDelta;
@@ -2291,6 +2371,22 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     st.captainShoutUntilMin = null;
     st.captainShoutActive = false;
     setCaptainShoutRemainingMin(0);
+
+    // Project open-play passes/tackles for remaining unplayed minutes when skipping early
+    const remainRatio = Math.max(0, Math.min(1, (90 - st.minuteFloat) / 90));
+    if (remainRatio > 0.08) {
+      const tacticPassMult =
+        plan.teamTactic === 'possession' || st.halfTimeTactic === 'balanced' ? 1.25 : 1.0;
+      const tacticTackleMult =
+        plan.teamTactic === 'counter' || st.halfTimeTactic === 'counter_attack' ? 1.25 : 1.0;
+      st.stats.userPassesCompleted += Math.round(remainRatio * 14 * tacticPassMult);
+      st.stats.userTackles += Math.round(remainRatio * 3 * tacticTackleMult);
+      if (st.halfTimeTactic === 'all_out_attack') {
+        st.stats.userShots += Math.round(remainRatio * 3);
+        st.stats.userShotsOnTarget += Math.round(remainRatio * 1.5);
+      }
+    }
+    setMatchStats({ ...st.stats });
 
     const finalTeam = teamScore + extraTeamGoals;
     const finalOpp = opponentScore + extraOppGoals;
@@ -2331,6 +2427,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     sfx.playTap();
     const hasRedCard =
       matchStats.userReds > 0 ||
+      matchStats.playerReds > 0 ||
       events.some(
         (ev) =>
           ev.text.includes('ใบแดง') &&
@@ -2345,6 +2442,17 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       rating,
       events,
       hasRedCard,
+      halfTimeTactic: stateRef.current.half === 2 ? halfTimeTactic : 'balanced',
+      tacticalReport: {
+        shotsOnTarget: matchStats.userShotsOnTarget,
+        passesCompleted: matchStats.userPassesCompleted,
+        tacklesWon: matchStats.userTackles,
+        userYellows: matchStats.userYellows,
+        userReds: matchStats.userReds,
+        playerYellows: matchStats.playerYellows,
+        playerReds: matchStats.playerReds,
+        goalsConceded: opponentScore,
+      },
     });
   };
 
@@ -3110,6 +3218,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           st.ball.z = 0;
           if (ap.targetIdx !== null) {
             st.ball.carrierIdx = ap.targetIdx;
+            if (
+              st.phase === 'playing' &&
+              ap.kind === 'pass' &&
+              !ap.tag &&
+              st.players[ap.targetIdx]?.side === 'user'
+            ) {
+              st.stats.userPassesCompleted += 1;
+            }
           }
           if (st.phase === 'playing') {
             st.ball.fadingVectors.push({
@@ -3568,7 +3684,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             st.simClock,
             st.secondHalfSwapped,
             null,
-            st.ball.activePass?.targetIdx ?? null
+            st.ball.activePass?.targetIdx ?? null,
+            st.captainShoutActive,
+            st.half === 2 ? st.halfTimeTactic : undefined
           );
         }
         steerPlayersSmoothly(st.players, dt, 1.35);
@@ -4073,8 +4191,19 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
                 const statDiff = (defStatScore - carStatScore) * 0.0045;
                 const shoutDefBonus = captainShoutActiveNow && def.side === 'user' ? 0.08 : 0;
+                const htDefShift =
+                  st.half === 2 && def.side === 'user'
+                    ? st.halfTimeTactic === 'counter_attack'
+                      ? 0.07
+                      : st.halfTimeTactic === 'all_out_attack'
+                      ? -0.05
+                      : 0.02
+                    : 0;
                 const roll = Math.random();
-                const cleanThreshold = Math.max(0.34, Math.min(0.68, 0.48 + statDiff + shoutDefBonus));
+                const cleanThreshold = Math.max(
+                  0.32,
+                  Math.min(0.72, 0.48 + statDiff + shoutDefBonus + htDefShift)
+                );
                 const foulThreshold = cleanThreshold + 0.27;
                 const eventMin = Math.min(halfBase, Math.floor(st.minuteFloat));
 
@@ -4107,7 +4236,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                     def.side,
                     def.side === 'user' ? plan.teamTactic : plan.opponentTactic,
                     swapped,
-                    true
+                    true,
+                    st.half === 2 ? st.halfTimeTactic : undefined
                   );
                   const counterRec = st.players[counterTarget];
                   if (counterRec) {
@@ -4158,9 +4288,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                     if (cardType === 'yellow') {
                       if (def.side === 'user') st.stats.userYellows += 1;
                       else st.stats.oppYellows += 1;
+                      if (def.isUser) st.stats.playerYellows += 1;
                     } else {
                       if (def.side === 'user') st.stats.userReds += 1;
                       else st.stats.oppReds += 1;
+                      if (def.isUser) st.stats.playerReds += 1;
                     }
                   }
 
@@ -4290,7 +4422,24 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   st.possession = nextSide;
                   const shoutHoldOffset =
                     captainShoutActiveNow ? (nextSide === 'user' ? 1.15 : -0.75) : 0;
-                  st.possessionShiftTimer = Math.max(1.8, 3.1 + shoutHoldOffset + Math.random() * 2.5);
+                  const htHoldOffset =
+                    st.half === 2
+                      ? st.halfTimeTactic === 'counter_attack'
+                        ? nextSide === 'opp'
+                          ? 0.9
+                          : -0.75
+                        : st.halfTimeTactic === 'all_out_attack'
+                        ? nextSide === 'user'
+                          ? 0.55
+                          : -0.55
+                        : nextSide === 'user'
+                        ? 0.35
+                        : -0.2
+                      : 0;
+                  st.possessionShiftTimer = Math.max(
+                    1.6,
+                    3.1 + shoutHoldOffset + htHoldOffset + Math.random() * 2.4
+                  );
                   turnoverChallenge = true;
                 }
 
@@ -4331,7 +4480,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   st.ball.carrierIdx,
                   nextSide,
                   activeTactic,
-                  swapped
+                  swapped,
+                  false,
+                  st.half === 2 ? st.halfTimeTactic : undefined
                 );
                 const receiver = st.players[targetIdx];
                 if (receiver) {
@@ -4349,8 +4500,18 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                     loft: dist > 0.3 ? 0.24 : 0.06,
                   };
                 }
-                const tempoBase = activeTactic === 'possession' ? 0.38 : activeTactic === 'high_press' ? 0.44 : 0.54;
-                st.ball.dribbleTimer = tempoBase + Math.random() * 0.42;
+                const htTempoShift =
+                  st.half === 2 && nextSide === 'user'
+                    ? st.halfTimeTactic === 'all_out_attack'
+                      ? -0.07
+                      : st.halfTimeTactic === 'balanced'
+                      ? -0.04
+                      : 0.04
+                    : 0;
+                const tempoBase =
+                  (activeTactic === 'possession' ? 0.38 : activeTactic === 'high_press' ? 0.44 : 0.54) +
+                  htTempoShift;
+                st.ball.dribbleTimer = Math.max(0.24, tempoBase + Math.random() * 0.4);
               }
             }
           } else {
@@ -4390,7 +4551,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             swapped,
             upcomingHint,
             st.ball.activePass?.targetIdx ?? null,
-            captainShoutActiveNow
+            captainShoutActiveNow,
+            st.half === 2 ? st.halfTimeTactic : undefined
           );
           if (st.celebration) {
             updateCelebrationTargets(st.players, st.celebration, st.simClock);
@@ -4655,53 +4817,100 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 )}
               </AnimatePresence>
 
-              {/* Half-Time Break Banner & 1st Half Stats Summary */}
+              {/* Half-Time Break Banner, 1st Half Stats & Tactical Adjustment */}
               <AnimatePresence>
                 {phase === 'halftime' && (
                   <motion.div
                     initial={{ opacity: 0, scale: 0.94 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.96 }}
-                    className="absolute inset-0 z-30 bg-[#070E15]/88 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+                    className="absolute inset-0 z-30 bg-[#070E15]/92 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
                   >
-                    <div className="w-full max-w-md rounded-xl bg-[#111B27] border-2 border-emerald-400/70 p-4 sm:p-5 space-y-3.5 shadow-2xl">
-                      <div className="text-center space-y-1">
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-[11px] font-extrabold tracking-widest text-emerald-300 uppercase">
-                          HALF TIME · พักครึ่งเวลา
+                    <div className="w-full max-w-xl max-h-full overflow-y-auto rounded-xl bg-[#111B27] border-2 border-emerald-400/70 p-3.5 sm:p-4 space-y-3 shadow-2xl my-auto">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                        <div className="space-y-0.5">
+                          <div className="text-[10px] font-extrabold tracking-widest text-emerald-300 uppercase">
+                            HALF TIME · พักครึ่งเวลา
+                          </div>
+                          <div className="font-mono-num text-lg sm:text-xl font-black text-white">
+                            {plan.club.shortCode} {teamScore} - {opponentScore} {plan.opponent.shortCode}
+                          </div>
                         </div>
-                        <div className="font-mono-num text-xl sm:text-2xl font-black text-white">
-                          {plan.club.shortCode} {teamScore} - {opponentScore} {plan.opponent.shortCode}
+                        <div className="grid grid-cols-3 gap-x-3 gap-y-0.5 text-[11px] bg-[#0B1117] border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono-num">
+                          <span className="text-emerald-400 font-bold text-right">{userPossPct}%</span>
+                          <span className="text-slate-400 text-center">ครองบอล</span>
+                          <span className="text-sky-400 font-bold">{oppPossPct}%</span>
+
+                          <span className="text-white font-bold text-right">
+                            {matchStats.userShots}({matchStats.userShotsOnTarget})
+                          </span>
+                          <span className="text-slate-400 text-center">ยิง(กรอบ)</span>
+                          <span className="text-white font-bold">
+                            {matchStats.oppShots}({matchStats.oppShotsOnTarget})
+                          </span>
+
+                          <span className="text-white font-bold text-right">
+                            {matchStats.userPassesCompleted}
+                          </span>
+                          <span className="text-slate-400 text-center">จ่าย / สกัด</span>
+                          <span className="text-white font-bold">{matchStats.userTackles}</span>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-y-2 items-center text-xs bg-[#0B1117] border border-slate-800 rounded-lg p-3">
-                        <span className="font-mono-num font-bold text-emerald-400 text-left">{userPossPct}%</span>
-                        <span className="text-slate-400 text-center text-[11px]">การครองบอล</span>
-                        <span className="font-mono-num font-bold text-sky-400 text-right">{oppPossPct}%</span>
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="inline-flex items-center gap-1.5 font-bold text-amber-300">
+                            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                            ปรับแท็กติกครึ่งหลังตามสถานการณ์สกอร์
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {teamScore < opponentScore
+                              ? 'สกอร์ตามหลัง · ควรเร่งเกมรุก'
+                              : teamScore > opponentScore
+                              ? 'สกอร์นำอยู่ · ปรับแผนคุมเกม/รอสวน'
+                              : 'สกอร์เสมอ · เลือกจังหวะตัดสินเกม'}
+                          </span>
+                        </div>
 
-                        <span className="font-mono-num font-bold text-white text-left">
-                          {matchStats.userShots} ({matchStats.userShotsOnTarget})
-                        </span>
-                        <span className="text-slate-400 text-center text-[11px]">ยิง (ตรงกรอบ)</span>
-                        <span className="font-mono-num font-bold text-white text-right">
-                          {matchStats.oppShots} ({matchStats.oppShotsOnTarget})
-                        </span>
-
-                        <span className="font-mono-num font-bold text-white text-left">
-                          {matchStats.userTackles} / {matchStats.userFouls}
-                        </span>
-                        <span className="text-slate-400 text-center text-[11px]">สกัด / ฟาวล์</span>
-                        <span className="font-mono-num font-bold text-white text-right">
-                          {matchStats.oppTackles} / {matchStats.oppFouls}
-                        </span>
-
-                        <span className="font-mono-num font-bold text-amber-300 text-left">
-                          {matchStats.userYellows} เหลือง{matchStats.userReds > 0 ? ` · ${matchStats.userReds} แดง` : ''}
-                        </span>
-                        <span className="text-slate-400 text-center text-[11px]">ใบคาดโทษ</span>
-                        <span className="font-mono-num font-bold text-amber-300 text-right">
-                          {matchStats.oppYellows} เหลือง{matchStats.oppReds > 0 ? ` · ${matchStats.oppReds} แดง` : ''}
-                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {(['all_out_attack', 'balanced', 'counter_attack'] as HalfTimeTacticId[]).map(
+                            (tacId) => {
+                              const meta = HALF_TIME_TACTIC_META[tacId];
+                              const active = halfTimeTactic === tacId;
+                              const activeToneClass =
+                                meta.tone === 'rose'
+                                  ? 'border-rose-400 bg-rose-950/35'
+                                  : meta.tone === 'sky'
+                                  ? 'border-sky-400 bg-sky-950/35'
+                                  : 'border-emerald-400 bg-emerald-950/35';
+                              return (
+                                <button
+                                  key={tacId}
+                                  type="button"
+                                  onClick={() => {
+                                    sfx.playTap();
+                                    setHalfTimeTactic(tacId);
+                                  }}
+                                  className={`text-left min-h-[44px] rounded-lg border p-2.5 transition-all cursor-pointer space-y-1 ${
+                                    active
+                                      ? activeToneClass
+                                      : 'border-slate-800 bg-[#0B1117] hover:border-slate-600'
+                                  }`}
+                                >
+                                  <div className="text-xs font-extrabold text-white leading-snug">
+                                    {meta.shortLabelTh}
+                                  </div>
+                                  <div className="text-[10px] text-slate-300 leading-snug">
+                                    {meta.subtitleTh}
+                                  </div>
+                                  <div className="font-mono-num text-[10px] font-bold text-amber-300">
+                                    {meta.effectSummaryTh}
+                                  </div>
+                                </button>
+                              );
+                            }
+                          )}
+                        </div>
                       </div>
 
                       <button
@@ -4710,11 +4919,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                         className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer transition-colors"
                       >
                         <Play className="w-4 h-4 fill-current" />
-                        เริ่มครึ่งหลัง (Start 2nd Half)
+                        เริ่มครึ่งหลัง ({HALF_TIME_TACTIC_META[halfTimeTactic].shortLabelTh})
                       </button>
-                      <p className="text-center text-[11px] text-slate-400">
-                        ครึ่งหลังทั้งสองทีมจะสลับฝั่งสนาม ({plan.club.shortCode} บุกจากขวาไปซ้าย)
-                      </p>
                     </div>
                   </motion.div>
                 )}
@@ -4768,7 +4974,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                     />
                     <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
                       {plan.isClubCaptain && <CaptainArmbandBadge size={13} className="shrink-0" />}
-                      คุณ (#{player.avatar.squadNumber} · {player.primaryPos}
+                      คุณ (#{player.avatar.squadNumber} · {effMatchPos.primary}
                       {plan.isClubCaptain ? ' · กัปตัน' : ''})
                     </span>
                   </span>
@@ -4794,12 +5000,12 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 <div className="flex flex-wrap items-center gap-x-2.5 font-mono-num text-slate-400">
                   <span className="text-emerald-300/90">
                     {secondHalfSwapped
-                      ? `ครึ่งหลัง: ◀ ${plan.club.shortCode}`
+                      ? `ครึ่งหลัง: ◀ ${plan.club.shortCode} (${HALF_TIME_TACTIC_META[halfTimeTactic].shortLabelTh})`
                       : `ครึ่งแรก: ${plan.club.shortCode} ▶`}
                   </span>
                   <span className="text-slate-600" aria-hidden="true">|</span>
                   <span>
-                    ครองบอล {userPossPct}-{oppPossPct}% · ยิง {matchStats.userShots}-{matchStats.oppShots} · ฟาวล์ {matchStats.userFouls}-{matchStats.oppFouls}
+                    ครองบอล {userPossPct}-{oppPossPct}% · ยิง {matchStats.userShots}-{matchStats.oppShots} · จ่าย {matchStats.userPassesCompleted}
                   </span>
                   <span className="text-slate-600" aria-hidden="true">|</span>
                   <span>
@@ -4893,13 +5099,16 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
           <div className="lg:col-span-4 space-y-3">
             {phase === 'halftime' && (
-              <div className="bg-[#15202B] border border-emerald-400/60 rounded-xl p-4 space-y-3">
+              <div className="bg-[#15202B] border border-emerald-400/60 rounded-xl p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-extrabold text-emerald-400">พักครึ่งเวลา (HALF TIME)</span>
                   <span className="font-mono-num text-slate-300">45&apos;</span>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  จบครึ่งแรกแล้ว กดปุ่มด้านล่างเพื่อสลับฝั่งสนามและเริ่มเล่นครึ่งหลังต่อ
+                  แผนครึ่งหลังที่เลือก:{' '}
+                  <strong className="text-amber-300">
+                    {HALF_TIME_TACTIC_META[halfTimeTactic].titleTh}
+                  </strong>
                 </p>
                 <button
                   type="button"
@@ -4945,6 +5154,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   {activeDecision.options.map((opt, idx) => {
                     const probEval = evaluateDecisionOptionProb(save, plan, activeDecision, opt, {
                       captainShoutActive: captainShoutRemainingMin > 0,
+                      halfTimeTactic: stateRef.current.half === 2 ? halfTimeTactic : undefined,
                     });
                     const hasTrait = probEval.triggeredTraits.length > 0 || probEval.captainShoutBonusPct > 0;
                     return (
@@ -5005,6 +5215,18 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                             {probEval.captainShoutBonusPct > 0 && (
                               <span className="text-amber-300 font-bold ml-1">
                                 (+{probEval.captainShoutBonusPct}% ปลุกใจ)
+                              </span>
+                            )}
+                            {probEval.halfTimeTacticBonusPct !== 0 && (
+                              <span
+                                className={`font-bold ml-1 ${
+                                  probEval.halfTimeTacticBonusPct > 0
+                                    ? 'text-sky-300'
+                                    : 'text-rose-300'
+                                }`}
+                              >
+                                ({probEval.halfTimeTacticBonusPct > 0 ? '+' : ''}
+                                {probEval.halfTimeTacticBonusPct}% แท็กติก)
                               </span>
                             )}
                           </span>
@@ -5098,6 +5320,52 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 </button>
               </div>
             )}
+
+            {plan.managerInstruction && (() => {
+              const inst = plan.managerInstruction;
+              const liveDone =
+                inst.id === 'half_space_finish'
+                  ? playerGoals >= 1 || matchStats.userShotsOnTarget >= 3
+                  : inst.id === 'midfield_tempo'
+                  ? matchStats.userPassesCompleted >= 12 && rating >= 7.5
+                  : inst.id === 'high_press_defend'
+                  ? matchStats.userTackles >= 2 && opponentScore <= 1
+                  : matchStats.playerYellows === 0 && matchStats.playerReds === 0;
+              const liveProgress =
+                inst.id === 'half_space_finish'
+                  ? `เข้ากรอบ ${matchStats.userShotsOnTarget}/3 · ยิง ${playerGoals} ประตู`
+                  : inst.id === 'midfield_tempo'
+                  ? `จ่ายสำเร็จ ${matchStats.userPassesCompleted}/12 · เรตติ้ง ${rating.toFixed(1)}/7.5`
+                  : inst.id === 'high_press_defend'
+                  ? `สกัด ${matchStats.userTackles}/2 · เสีย ${opponentScore}/1 ประตู`
+                  : `ใบเหลือง ${matchStats.playerYellows} · ใบแดง ${matchStats.playerReds}`;
+              return (
+                <div
+                  className={`rounded-xl border p-3.5 space-y-1.5 text-xs ${
+                    liveDone
+                      ? 'bg-emerald-950/35 border-emerald-500/60'
+                      : 'bg-[#15202B] border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-emerald-300">
+                      <Target className="w-3.5 h-3.5 shrink-0" />
+                      คำสั่งจากโค้ชข้างสนาม
+                    </span>
+                    <span
+                      className={`font-mono-num font-bold text-[11px] ${
+                        liveDone ? 'text-emerald-300' : 'text-amber-300'
+                      }`}
+                    >
+                      {liveDone ? 'ตามเป้าแล้ว' : `+${inst.trustReward} Trust`}
+                    </span>
+                  </div>
+                  <div className="font-bold text-white">{inst.titleTh}</div>
+                  <div className="text-[11px] text-slate-300">{inst.conditionLabelTh}</div>
+                  <div className="font-mono-num text-[11px] text-sky-300 pt-0.5">{liveProgress}</div>
+                </div>
+              );
+            })()}
 
             <div className="bg-[#15202B] border border-slate-800 rounded-xl p-3.5 sm:p-4 space-y-2.5">
               <div className="flex items-center justify-between text-xs">

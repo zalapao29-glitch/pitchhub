@@ -182,6 +182,28 @@ const ITEM_MEDIA_MAP: Record<string, ItemMediaSpec> = {
     imgClassName: 'object-center',
     FallbackIcon: Sun,
   },
+
+  // Pro Longevity & Sports Science Bio-Hacking (4 unique mappings)
+  longevity_sports_physio: {
+    src: privatePhysioImg,
+    imgClassName: 'object-center',
+    FallbackIcon: HeartPulse,
+  },
+  longevity_cryo_lab: {
+    src: cryoChamberImg,
+    imgClassName: 'object-center',
+    FallbackIcon: ThermometerSnowflake,
+  },
+  longevity_bio_nutrition: {
+    src: privateChefImg,
+    imgClassName: 'object-[50%_35%]',
+    FallbackIcon: Utensils,
+  },
+  longevity_hyper_stem_recovery: {
+    src: hyperbaricOxygenImg,
+    imgClassName: 'object-center',
+    FallbackIcon: Stethoscope,
+  },
 };
 
 const FALLBACK_METALLIC_SURFACE: Record<VisualRarityTier, string> = {

@@ -13,6 +13,7 @@ import {
   Heart,
   HeartHandshake,
   HeartPulse,
+  Lock,
   MessageCircle,
   MessageSquareQuote,
   Mic,
@@ -34,6 +35,7 @@ import {
   MiniObjective,
   PlayerProfile,
   PlayerStats,
+  Position,
   PostMatchSocialPost,
   SmartTrainingRecommendation,
   TacticalStyle,
@@ -42,7 +44,15 @@ import {
   TrainingOutcome,
 } from '../types/game';
 import { getClubById } from '../data/worldData';
-import { getAgeCurveProfile, TACTICS_META } from '../utils/engine';
+import {
+  HALF_TIME_TACTIC_META,
+  TACTICS_META,
+  getAgeCurveProfile,
+  getLongevitySummary,
+  getPlayerMaxPlayingAge,
+  getVeteranComposureProfile,
+  resolvePlayerSlotInFormation,
+} from '../utils/engine';
 import { ClubBadge } from './ClubBadge';
 import { PlayerAvatar } from './PlayerAvatar';
 import { CaptainArmbandBadge, TrainingPitchArt } from './PlayerCard';
@@ -557,10 +567,21 @@ interface TacticsModalProps {
   oppFormation: FormationType;
   oppTactic: TacticalStyle;
   tacticsMeta: typeof TACTICS_META;
+  managerTrust?: number;
+  tacticalFreedomUnlocked?: boolean;
+  preferredProposedPos?: Position | null;
+  playerPrimaryPos?: Position;
   onChangeFormation: (fmt: FormationType) => void;
   onChangeTactic: (tac: TacticalStyle) => void;
+  onProposeCoachTactics?: (proposal: {
+    formation: FormationType;
+    tactic: TacticalStyle;
+    preferredPos: Position;
+  }) => void;
   onClose: () => void;
 }
+
+const ALL_POSITIONS: Position[] = ['ST', 'LW', 'RW', 'CAM', 'CM', 'CDM', 'LB', 'CB', 'RB', 'GK'];
 
 export const TacticsModal: React.FC<TacticsModalProps> = ({
   formation,
@@ -573,10 +594,32 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
   oppFormation,
   oppTactic,
   tacticsMeta,
+  managerTrust = 75,
+  tacticalFreedomUnlocked = false,
+  preferredProposedPos = null,
+  playerPrimaryPos = 'ST',
   onChangeFormation,
   onChangeTactic,
+  onProposeCoachTactics,
   onClose,
 }) => {
+  const trustUnlocked = Boolean(tacticalFreedomUnlocked) || managerTrust >= 100;
+  const [draftPos, setDraftPos] = React.useState<Position>(
+    preferredProposedPos ?? playerPrimaryPos
+  );
+  const [proposalSavedNote, setProposalSavedNote] = React.useState(false);
+
+  const previewRoleFit = React.useMemo(
+    () =>
+      trustUnlocked
+        ? resolvePlayerSlotInFormation(formation, draftPos, playerPrimaryPos)
+        : null,
+    [trustUnlocked, formation, draftPos, playerPrimaryPos]
+  );
+
+  const shownSlotIndex = previewRoleFit ? previewRoleFit.slotIndex : playerSlotIndex;
+  const shownRoleTitle = previewRoleFit ? previewRoleFit.slot.roleTitleTh : playerRoleTitleTh;
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="bg-[#101822] border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-5 my-auto shadow-2xl">
@@ -587,7 +630,7 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
               บอร์ดวางแผนก่อนลงสนาม
             </div>
             <h3 className="text-lg font-extrabold text-white">
-              แท็กติก &amp; ตำแหน่งของคุณ: #{squadNumber} {playerRoleTitleTh}
+              แท็กติก &amp; ตำแหน่งของคุณ: #{squadNumber} {shownRoleTitle}
             </h3>
             <p className="text-xs text-slate-400">
               คาดการณ์คู่แข่ง: <strong className="font-mono-num text-slate-200">{oppFormation}</strong> ·{' '}
@@ -613,7 +656,10 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
                   <button
                     key={fmt}
                     type="button"
-                    onClick={() => onChangeFormation(fmt)}
+                    onClick={() => {
+                      setProposalSavedNote(false);
+                      onChangeFormation(fmt);
+                    }}
                     className={`min-h-[44px] rounded-lg font-mono-num text-xs font-bold border transition-all cursor-pointer whitespace-nowrap ${
                       formation === fmt
                         ? 'bg-gradient-to-b from-emerald-400 to-emerald-500 border-emerald-300 text-slate-950 shadow-[0_4px_14px_rgba(16,185,129,0.28)]'
@@ -633,7 +679,10 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
                   <button
                     key={tac}
                     type="button"
-                    onClick={() => onChangeTactic(tac)}
+                    onClick={() => {
+                      setProposalSavedNote(false);
+                      onChangeTactic(tac);
+                    }}
                     className={`min-h-[44px] px-2 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap ${
                       tactic === tac
                         ? 'bg-gradient-to-b from-amber-300 to-amber-400 border-amber-200 text-slate-950 shadow-[0_4px_14px_rgba(245,158,11,0.25)]'
@@ -648,7 +697,7 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
 
             <div className="bg-[#0B1117] border border-slate-800 rounded-xl p-3 space-y-1 text-xs">
               <div className="text-slate-200 leading-relaxed">{tacticsMeta[tactic].summary}</div>
-              {!isExactFit && (
+              {!isExactFit && !trustUnlocked && (
                 <div className="text-amber-400 font-medium">
                   หมายเหตุ: ตำแหน่งในแผนนี้ต่างจากตำแหน่งถนัดหลักของคุณเล็กน้อย
                 </div>
@@ -659,11 +708,104 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
           <div className="max-w-[210px] sm:max-w-none mx-auto w-full">
             <TacticalMiniPitch
               formation={formation}
-              playerSlotIndex={playerSlotIndex}
+              playerSlotIndex={shownSlotIndex}
               squadNumber={squadNumber}
               primaryColor={primaryColor}
             />
           </div>
+        </div>
+
+        {/* 100% Manager Trust Tactical Proposal Section */}
+        <div
+          className={`rounded-xl border p-3.5 space-y-3 ${
+            trustUnlocked
+              ? 'bg-emerald-950/25 border-emerald-500/45'
+              : 'bg-[#0B1117] border-slate-800'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-bold text-white">
+              {trustUnlocked ? (
+                <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+              ) : (
+                <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+              )}
+              เสนอแผนการเล่น &amp; ตำแหน่งให้โค้ช
+            </span>
+            <span className="font-mono-num font-bold text-emerald-400">
+              Coach Trust {managerTrust}/100
+            </span>
+          </div>
+
+          <div className="h-1.5 bg-[#131C24] rounded-full overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${
+                trustUnlocked ? 'bg-amber-400' : 'bg-emerald-400'
+              }`}
+              style={{ width: `${Math.min(100, Math.max(0, managerTrust))}%` }}
+            />
+          </div>
+
+          {trustUnlocked ? (
+            <div className="space-y-2.5">
+              <p className="text-[11px] text-emerald-200/95">
+                ความไว้ใจจากโค้ชเต็ม 100% แล้ว! คุณสามารถเลือกตำแหน่งที่ต้องการลงเล่นและเสนอแผนการเล่นให้โค้ชปรับใช้จริงในสนามได้
+              </p>
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-slate-300">
+                  เลือกตำแหน่งลงเล่นที่ต้องการเสนอ ({draftPos})
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {ALL_POSITIONS.map((pos) => (
+                    <button
+                      key={pos}
+                      type="button"
+                      onClick={() => {
+                        setDraftPos(pos);
+                        setProposalSavedNote(false);
+                      }}
+                      className={`min-h-[38px] rounded-lg font-mono-num text-xs font-bold border cursor-pointer transition-colors ${
+                        draftPos === pos
+                          ? 'bg-amber-400 border-amber-200 text-slate-950'
+                          : 'bg-[#101822] border-slate-700 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {pos}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {onProposeCoachTactics && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onProposeCoachTactics({
+                      formation,
+                      tactic,
+                      preferredPos: draftPos,
+                    });
+                    setProposalSavedNote(true);
+                  }}
+                  className="w-full min-h-[44px] py-2 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs transition-colors cursor-pointer"
+                >
+                  เสนอแผน {formation} ({tacticsMeta[tactic].shortLabel}) &amp; ตำแหน่ง {draftPos} ให้โค้ชอนุมัติ
+                </button>
+              )}
+
+              {proposalSavedNote && (
+                <div className="flex items-center gap-1.5 text-[11px] text-emerald-300 font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>โค้ชอนุมัติแผนและตำแหน่ง {draftPos} ของคุณแล้ว!</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              ทำตามคำสั่งแท็กติกจากโค้ชก่อนเกมให้สำเร็จเพื่อสะสม Coach Trust ให้ครบ{' '}
+              <strong className="font-mono-num text-slate-200">100/100</strong> แล้วคุณจะปลดล็อกสิทธิ์ขอปรับระบบทีม สไตล์การเล่น และเลือกตำแหน่งที่ถนัดให้โค้ชใช้งานได้ทันที
+            </p>
+          )}
         </div>
 
         <button
@@ -692,6 +834,7 @@ interface TrainingCampModalProps {
   onSelectFocus: (focus: TrainingFocus) => void;
   onSelectIntensity: (intensity: TrainingIntensity) => void;
   onOpenShop?: () => void;
+  onOpenLongevityShop?: () => void;
   onTrain: () => void;
   onClose: () => void;
 }
@@ -710,11 +853,15 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
   onSelectFocus,
   onSelectIntensity,
   onOpenShop,
+  onOpenLongevityShop,
   onTrain,
   onClose,
 }) => {
   const activeOption = trainingOptions.find((o) => o.id === trainingFocus);
   const ageCurve = getAgeCurveProfile(player.age);
+  const longevitySummary = getLongevitySummary(player);
+  const composureProfile = getVeteranComposureProfile(player);
+  const maxPlayingAge = getPlayerMaxPlayingAge(player);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -936,6 +1083,39 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
               {projectedInjuryRisk}%
             </strong>
           </span>
+        </div>
+
+        {/* Sports Science & Bio-Hacking Strip */}
+        <div className="rounded-xl bg-[#0B141D] border border-cyan-500/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="space-y-0.5 min-w-0">
+            <div className="font-bold text-cyan-300 flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>เวชศาสตร์การกีฬา &amp; ยืดอายุค้าแข้ง</span>
+              <span className="text-slate-500" aria-hidden="true">·</span>
+              <span className="font-mono-num text-slate-300">เพดาน {maxPlayingAge} ปี</span>
+            </div>
+            <div className="text-[11px] text-slate-300">
+              ความนิ่ง/ประสบการณ์{' '}
+              <strong className="font-mono-num text-emerald-300">
+                {composureProfile.composureScore}
+              </strong>{' '}
+              <span className="text-slate-500" aria-hidden="true">·</span>{' '}
+              {longevitySummary.activePrograms.length > 0
+                ? `ใช้งาน ${longevitySummary.activePrograms.length} โปรแกรม (กันเจ็บเรื้อรัง -${longevitySummary.chronicInjuryReductionPct}%)`
+                : player.age >= 28
+                ? 'ปลดล็อกราคาโปรวัย 28+ แล้ว (Cryo / Physio / DNA Lab)'
+                : 'ปลดล็อกราคาปกติเมื่ออายุ 28+ หรือซื้อ Early Access'}
+            </div>
+          </div>
+          {(onOpenLongevityShop || onOpenShop) && (
+            <button
+              type="button"
+              onClick={onOpenLongevityShop ?? onOpenShop}
+              className="min-h-[38px] px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/50 text-[11px] font-bold text-cyan-200 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              เปิดโปรแกรม Bio-Hacking
+            </button>
+          )}
         </div>
 
         {trainingOutcome && (
@@ -1252,6 +1432,54 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
               ))}
             </div>
           )}
+
+        {match.managerInstructionResult && (
+          <div
+            className={`rounded-xl border p-3.5 space-y-2 text-xs ${
+              match.managerInstructionResult.completed
+                ? 'bg-emerald-950/30 border-emerald-500/45 text-emerald-100'
+                : 'bg-[#0E151D] border-slate-800 text-slate-300'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-bold text-emerald-300">
+                <Target className="w-4 h-4 shrink-0" />
+                คำสั่งแท็กติกจากโค้ช: {match.managerInstructionResult.instruction.titleTh}
+              </span>
+              <span
+                className={`font-mono-num font-bold ${
+                  match.managerInstructionResult.completed ? 'text-emerald-300' : 'text-slate-400'
+                }`}
+              >
+                {match.managerInstructionResult.completed
+                  ? `สำเร็จ · Coach Trust ${match.managerInstructionResult.trustAfter}/100${
+                      match.managerInstructionResult.trustDelta > 0
+                        ? ` (+${match.managerInstructionResult.trustDelta})`
+                        : ''
+                    }`
+                  : `ไม่ผ่านเงื่อนไข · Trust ${match.managerInstructionResult.trustAfter}/100`}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
+              <span>ผลที่ทำได้: {match.managerInstructionResult.progressSummaryTh}</span>
+              {match.halfTimeTacticUsed && (
+                <span className="text-sky-300 font-semibold">
+                  แท็กติกครึ่งหลัง: {HALF_TIME_TACTIC_META[match.halfTimeTacticUsed].shortLabelTh}
+                </span>
+              )}
+            </div>
+
+            {match.managerInstructionResult.unlockedTacticalProposalNow && (
+              <div className="rounded-lg bg-amber-500/15 border border-amber-400/50 px-3 py-2 text-[11px] font-bold text-amber-200 flex items-center gap-2">
+                <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>
+                  Coach Trust เต็ม 100%! ปลดล็อกสิทธิ์เสนอแผนการเล่น &amp; ตำแหน่งที่ถนัดในกระดานแท็กติกแล้ว
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Important Match Journalist Question Box */}
         {press && (

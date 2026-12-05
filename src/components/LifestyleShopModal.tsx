@@ -20,7 +20,10 @@ import {
 } from '../types/game';
 import {
   LIFESTYLE_SHOP_ITEMS,
+  getLongevitySummary,
   getPersonalStaffSummary,
+  getPlayerMaxPlayingAge,
+  getShopItemEffectivePrice,
   getWeeklyAssetReputationBonus,
 } from '../utils/engine';
 import {
@@ -34,6 +37,7 @@ interface LifestyleShopModalProps {
   player: PlayerProfile;
   bankBalance: number;
   activeSponsorCount?: number;
+  initialCategory?: 'all' | ShopItemCategory;
   onOpenSponsors?: () => void;
   onPurchase: (
     itemId: string
@@ -44,6 +48,7 @@ interface LifestyleShopModalProps {
 const CATEGORY_TABS: { id: 'all' | ShopItemCategory; label: string }[] = [
   { id: 'equipment', label: 'อุปกรณ์กีฬา' },
   { id: 'staff', label: 'ทีมงานส่วนตัว' },
+  { id: 'longevity', label: 'เวชศาสตร์การกีฬา & ยืดอายุ' },
   { id: 'assets', label: 'ที่พัก & ยานพาหนะ' },
   { id: 'recovery', label: 'ฟื้นฟูเร่งด่วน' },
   { id: 'all', label: 'ทั้งหมด' },
@@ -87,8 +92,9 @@ function getDisabledReason(
   if (item.assetTier && (player.ownedAssets || []).some((a) => a.id === item.id)) {
     return 'เป็นเจ้าของแล้ว';
   }
-  if (bankBalance < item.price) {
-    return `เงินไม่พอ (€${item.price.toLocaleString()})`;
+  const { price: effectivePrice } = getShopItemEffectivePrice(item, player);
+  if (bankBalance < effectivePrice) {
+    return `เงินไม่พอ (€${effectivePrice.toLocaleString()})`;
   }
   if (item.grantTrainingBoost && player.trainingBoostActive) {
     return 'เปิดใช้งานแล้ว';
@@ -111,11 +117,12 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
   player,
   bankBalance,
   activeSponsorCount = 0,
+  initialCategory = 'equipment',
   onOpenSponsors,
   onPurchase,
   onClose,
 }) => {
-  const [category, setCategory] = useState<'all' | ShopItemCategory>('equipment');
+  const [category, setCategory] = useState<'all' | ShopItemCategory>(initialCategory);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -131,6 +138,8 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
 
   const activeGear = (player.equippedGear || []).filter((g) => g.remainingMatches > 0);
   const staffSummary = getPersonalStaffSummary(player);
+  const longevitySummary = getLongevitySummary(player);
+  const maxPlayingAge = getPlayerMaxPlayingAge(player);
   const ownedAssets = player.ownedAssets || [];
   const weeklyAssetRep = getWeeklyAssetReputationBonus(player);
 
@@ -221,20 +230,32 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
         {/* Active Perks Strip */}
         {(activeGear.length > 0 ||
           staffSummary.activeStaff.length > 0 ||
+          longevitySummary.activePrograms.length > 0 ||
           ownedAssets.length > 0 ||
           player.trainingBoostActive ||
           player.injuryShieldActive) && (
           <div className="rounded-xl bg-[#0B131C] border border-slate-800 p-3 space-y-2 text-xs">
-            <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-emerald-300">
               <span className="inline-flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
-                ที่ใช้งานอยู่ ({activeGear.length + staffSummary.activeStaff.length + ownedAssets.length})
+                ที่ใช้งานอยู่ (
+                {activeGear.length +
+                  staffSummary.activeStaff.length +
+                  longevitySummary.activePrograms.length +
+                  ownedAssets.length}
+                )
               </span>
-              {weeklyAssetRep > 0 && (
-                <span className="font-mono-num text-amber-300">
-                  ชื่อเสียง +{weeklyAssetRep}/สัปดาห์
-                </span>
-              )}
+              <div className="flex items-center gap-3 font-mono-num">
+                {longevitySummary.activePrograms.length > 0 && (
+                  <span className="text-sky-300">
+                    กันเจ็บเรื้อรัง -{longevitySummary.chronicInjuryReductionPct}% · อายุสูงสุด{' '}
+                    {maxPlayingAge} ปี
+                  </span>
+                )}
+                {weeklyAssetRep > 0 && (
+                  <span className="text-amber-300">ชื่อเสียง +{weeklyAssetRep}/สัปดาห์</span>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-1.5">
@@ -256,6 +277,17 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
                   <UserCheck className="w-3 h-3 text-sky-400 shrink-0" />
                   <span>{s.name}</span>
                   <span className="text-sky-300 font-bold">({s.remainingWeeks} สัปดาห์)</span>
+                </span>
+              ))}
+
+              {longevitySummary.activePrograms.map((p) => (
+                <span
+                  key={p.id}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-cyan-950/40 border border-cyan-400/45 text-[11px] text-cyan-200 font-mono-num"
+                >
+                  <ShieldCheck className="w-3 h-3 text-cyan-400 shrink-0" />
+                  <span>{p.name}</span>
+                  <span className="text-cyan-300 font-bold">({p.remainingWeeks}W)</span>
                 </span>
               ))}
 
@@ -318,11 +350,35 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
           </div>
         )}
 
+        {/* Longevity Age-Gate Info Banner when viewing longevity tab */}
+        {category === 'longevity' && (
+          <div className="rounded-xl border border-cyan-500/35 bg-[#0B1722] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="text-slate-200">
+              <strong className="text-cyan-300">เวชศาสตร์การกีฬา &amp; Bio-Hacking</strong>{' '}
+              <span className="text-slate-400">·</span>{' '}
+              {player.age >= 28 ? (
+                <span className="text-emerald-300 font-semibold">
+                  อายุ {player.age} ปี (ปลดล็อกราคาปกติสำหรับนักเตะวัย 28+)
+                </span>
+              ) : (
+                <span className="text-amber-300 font-semibold">
+                  อายุ {player.age} ปี · ปลดล็อกราคาปกติเมื่ออายุ 28+ (หรือลงทุน Early Access ล่วงหน้าได้ทันที)
+                </span>
+              )}
+            </div>
+            <span className="font-mono-num text-slate-300">
+              เพดานอายุค้าแข้งปัจจุบัน <strong className="text-amber-300">{maxPlayingAge} ปี</strong>
+            </span>
+          </div>
+        )}
+
         {/* High-End Visual Item Cards (3-Column Desktop Grid) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {visibleItems.map((item) => {
             const disabledReason = getDisabledReason(item, player, bankBalance);
             const canBuy = disabledReason === null;
+            const priceMeta = getShopItemEffectivePrice(item, player);
+            const effectivePrice = priceMeta.price;
             const matchingGear = item.gearSlot
               ? activeGear.find((g) => g.slot === item.gearSlot && g.id === item.id)
               : undefined;
@@ -332,28 +388,37 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
             const matchingStaff = item.staffRole
               ? staffSummary.activeStaff.find((s) => s.role === item.staffRole)
               : undefined;
+            const matchingLongevity = item.isLongevityProgram
+              ? longevitySummary.activePrograms.find((p) => p.id === item.id)
+              : undefined;
             const isOwnedAsset = Boolean(
               item.assetTier && ownedAssets.some((a) => a.id === item.id)
             );
 
-            const tier = getVisualRarityTier(item.price);
+            const tier = getVisualRarityTier(effectivePrice);
             const cornerTier = TIER_CORNER_LABEL[tier];
 
-            let buttonLabel = `ซื้อ · €${item.price.toLocaleString()}`;
+            let buttonLabel = `ซื้อ · €${effectivePrice.toLocaleString()}`;
             if (!canBuy) {
               buttonLabel = disabledReason;
+            } else if (matchingLongevity) {
+              buttonLabel = `ต่อโปรแกรม · €${effectivePrice.toLocaleString()}`;
+            } else if (item.isLongevityProgram) {
+              buttonLabel = priceMeta.isEarlyAccess
+                ? `ปลดล็อกล่วงหน้า · €${effectivePrice.toLocaleString()}`
+                : `เข้าโปรแกรม · €${effectivePrice.toLocaleString()}`;
             } else if (matchingGear) {
-              buttonLabel = `ต่ออายุ · €${item.price.toLocaleString()}`;
+              buttonLabel = `ต่ออายุ · €${effectivePrice.toLocaleString()}`;
             } else if (slotEquippedOther) {
-              buttonLabel = `เปลี่ยนสวมใส่ · €${item.price.toLocaleString()}`;
+              buttonLabel = `เปลี่ยนสวมใส่ · €${effectivePrice.toLocaleString()}`;
             } else if (matchingStaff) {
-              buttonLabel = `ต่อสัญญา · €${item.price.toLocaleString()}`;
+              buttonLabel = `ต่อสัญญา · €${effectivePrice.toLocaleString()}`;
             } else if (item.staffRole) {
-              buttonLabel = `จ้างงาน · €${item.price.toLocaleString()}`;
+              buttonLabel = `จ้างงาน · €${effectivePrice.toLocaleString()}`;
             } else if (item.assetTier) {
-              buttonLabel = `ลงทุนถาวร · €${item.price.toLocaleString()}`;
+              buttonLabel = `ลงทุนถาวร · €${effectivePrice.toLocaleString()}`;
             } else if (item.category === 'recovery') {
-              buttonLabel = `ฟื้นฟูทันที · €${item.price.toLocaleString()}`;
+              buttonLabel = `ฟื้นฟูทันที · €${effectivePrice.toLocaleString()}`;
             }
 
             return (
@@ -370,23 +435,25 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
                   <LifestyleItemArt
                     itemId={item.id}
                     itemName={item.name}
-                    price={item.price}
+                    price={effectivePrice}
                   />
 
                   {/* Subtle Top-Left Rarity Label */}
                   <div
                     className={`absolute top-2.5 left-2.5 rounded px-2 py-0.5 text-[10px] font-extrabold tracking-wider border ${cornerTier.className}`}
                   >
-                    {cornerTier.text}
+                    {priceMeta.isEarlyAccess ? 'EARLY ACCESS <28' : cornerTier.text}
                   </div>
 
                   {/* Active/Owned Indicator (Top-Right) */}
-                  {(isOwnedAsset || matchingGear || matchingStaff) && (
+                  {(isOwnedAsset || matchingGear || matchingStaff || matchingLongevity) && (
                     <div className="absolute top-2.5 right-2.5 rounded px-2 py-0.5 text-[10px] font-bold font-mono-num bg-[#08130F]/90 border border-emerald-400/65 text-emerald-300">
                       {isOwnedAsset
                         ? 'เป็นเจ้าของแล้ว'
                         : matchingGear
                         ? `กำลังใส่ (${matchingGear.remainingMatches} นัด)`
+                        : matchingLongevity
+                        ? `ใช้งาน (${matchingLongevity.remainingWeeks}W)`
                         : `จ้างอยู่ (${matchingStaff?.remainingWeeks}W)`}
                     </div>
                   )}

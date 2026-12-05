@@ -25,6 +25,7 @@ import {
   Sparkles,
   Star,
   Swords,
+  Target,
   Trophy,
   Upload,
   User,
@@ -64,6 +65,7 @@ import {
   PlayerTraitDef,
   PlayerTraitId,
   SeasonAwardsCeremony,
+  ShopItemCategory,
   ShopPurchaseResult,
   SquadRole,
   TacticalStyle,
@@ -82,6 +84,7 @@ import {
   TACTICS_META,
   acceptNationalTeamCallup,
   acceptTransferOffer,
+  applyLateCareerAdaptation,
   applyTrainingToSave,
   announceRetirement,
   calculatePlayerMarketValue,
@@ -112,18 +115,25 @@ import {
   generateClubSquad,
   generateTransferOffers,
   getAgeCurveProfile,
+  getAvailableLateCareerAdaptations,
   getCaptaincyCriteriaStatus,
   getClubReputationLabel,
+  getEffectiveMatchPosition,
   getEffectivePlayerStats,
+  getLongevitySummary,
   getNationalTeamColors,
   getNationalTeamEligibilitySummary,
   getOpponentClubTactics,
   getPersonalAgentDef,
   getPersonalStaffSummary,
+  getPlayerMaxPlayingAge,
+  getPreMatchManagerInstruction,
   getScheduledMatchForClub,
   getSponsorPortfolioSummary,
   getTeamChemistrySummary,
   getTrainingProjection,
+  getVeteranComposureProfile,
+  getVeteranFatiguePenalty,
   getWeeklyAssetReputationBonus,
   hasActiveFitnessCoach,
   hirePersonalAgent,
@@ -134,7 +144,9 @@ import {
   prepareEuropeanLiveMatch,
   prepareLiveMatch,
   prepareNationalTeamLiveMatch,
+  previewLateCareerAdaptationOvr,
   processTransferRequest,
+  proposeCoachTactics,
   purchaseLifestyleItem,
   resolveBigMatchPressAnswer,
   resolveCaptaincyAppointment,
@@ -253,6 +265,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const [activeLiveMatch, setActiveLiveMatch] = useState<LiveMatchPlan | null>(null);
   const [showOffPitchModal, setShowOffPitchModal] = useState(false);
   const [showShopModal, setShowShopModal] = useState(false);
+  const [shopInitialCategory, setShopInitialCategory] = useState<'all' | ShopItemCategory>('equipment');
+  const [adaptModePromote, setAdaptModePromote] = useState<boolean>(true);
+  const [adaptFeedback, setAdaptFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [showInterviewModal, setShowInterviewModal] = useState(false);
   const [showInjuryModal, setShowInjuryModal] = useState(false);
   const [showIntlModal, setShowIntlModal] = useState(false);
@@ -309,7 +327,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     player.ovr,
     currentClub.prestige,
     contract.role,
-    managerRelation
+    managerRelation,
+    player.lateCareerAdaptation?.startingChanceBonus ?? 0
   );
 
   const { opponent: nextOpponent, isHome: isNextHome } = useMemo(
@@ -319,10 +338,23 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
   const teamFormation: FormationType = save.teamFormation ?? '4-3-3';
   const teamTactic: TacticalStyle = save.teamTactic ?? 'possession';
+  const effectiveMatchPos = useMemo(() => getEffectiveMatchPosition(save), [save]);
+  const activeEuroOppClub = save.pendingEuropeanMatch
+    ? getClubById(save.pendingEuropeanMatch.opponentClubId)
+    : null;
+  const preMatchInstruction = useMemo(
+    () => getPreMatchManagerInstruction(save, activeEuroOppClub ?? nextOpponent),
+    [save, activeEuroOppClub, nextOpponent]
+  );
   const nextOppTactics = useMemo(() => getOpponentClubTactics(nextOpponent), [nextOpponent]);
   const playerRoleFit = useMemo(
-    () => resolvePlayerSlotInFormation(teamFormation, player.primaryPos, player.secondaryPos),
-    [teamFormation, player.primaryPos, player.secondaryPos]
+    () =>
+      resolvePlayerSlotInFormation(
+        teamFormation,
+        effectiveMatchPos.primary,
+        effectiveMatchPos.secondary
+      ),
+    [teamFormation, effectiveMatchPos.primary, effectiveMatchPos.secondary]
   );
 
   const clubSquad = useMemo(
@@ -792,6 +824,43 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         chips: sponsorChips,
       });
     }
+
+    const mir = match.managerInstructionResult;
+    if (mir) {
+      if (mir.completed) {
+        if (mir.unlockedTacticalProposalNow) {
+          sfx.playFanfare();
+        } else {
+          sfx.playObjectiveComplete();
+        }
+        pushFeedback({
+          kind: 'objective',
+          title: mir.unlockedTacticalProposalNow
+            ? 'เชื่อใจโค้ช 100%! · ปลดล็อกสิทธิ์เสนอแผน'
+            : `ทำตามคำสั่งโค้ชสำเร็จ! · ${mir.instruction.titleTh}`,
+          chips: [
+            { label: `+${mir.trustDelta} ความเชื่อใจโค้ช`, tone: 'emerald' },
+            ...(mir.moraleDelta > 0
+              ? [{ label: `+${mir.moraleDelta} ขวัญกำลังใจ`, tone: 'gold' as const }]
+              : []),
+            ...(mir.progressSummaryTh
+              ? [{ label: mir.progressSummaryTh, tone: 'sky' as const }]
+              : []),
+          ],
+        });
+      } else if (mir.trustDelta < 0) {
+        pushFeedback({
+          kind: 'objective',
+          title: `พลาดคำสั่งแท็กติกโค้ช · ${mir.instruction.titleTh}`,
+          chips: [
+            { label: `${mir.trustDelta} ความเชื่อใจโค้ช`, tone: 'amber' },
+            ...(mir.progressSummaryTh
+              ? [{ label: mir.progressSummaryTh, tone: 'amber' as const }]
+              : []),
+          ],
+        });
+      }
+    }
   };
 
   const autoTrainingEnabled = Boolean(save.autoTrainingEnabled);
@@ -1134,6 +1203,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       chips.push({
         label: `จ้างงาน ${res.result.hiredStaff.totalWeeks} สัปดาห์`,
         tone: 'sky',
+      });
+    }
+    if (res.result.activatedLongevity) {
+      chips.push({
+        label: `Bio-Hacking ${res.result.activatedLongevity.remainingWeeks}W`,
+        tone: 'emerald',
       });
     }
     if (res.result.purchasedAsset) {
@@ -1752,25 +1827,27 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     reader.readAsText(file);
   };
 
-  const trainingProjection = useMemo(
-    () =>
-      getTrainingProjection(
-        player.fatigue,
-        effectiveTrainingFocus,
-        effectiveTrainingIntensity,
-        {
-          injuryShieldActive: player.injuryShieldActive,
-          trainingBoostActive: player.trainingBoostActive,
-        }
-      ),
-    [
+  const trainingProjection = useMemo(() => {
+    const staffSummary = getPersonalStaffSummary(player);
+    const longevitySummary = getLongevitySummary(player);
+    return getTrainingProjection(
       player.fatigue,
       effectiveTrainingFocus,
       effectiveTrainingIntensity,
-      player.injuryShieldActive,
-      player.trainingBoostActive,
-    ]
-  );
+      {
+        injuryShieldActive: player.injuryShieldActive,
+        trainingBoostActive: player.trainingBoostActive,
+        staffFatigueReduction: staffSummary.trainingFatigueReduction,
+        staffInjuryReductionPct: staffSummary.trainingInjuryReductionPct,
+        playerAge: player.age,
+        chronicInjuryReductionPct: longevitySummary.chronicInjuryReductionPct,
+      }
+    );
+  }, [
+    player,
+    effectiveTrainingFocus,
+    effectiveTrainingIntensity,
+  ]);
   const projectedTrainingFatigueDelta = trainingProjection.fatigueDelta;
   const projectedTrainingInjuryRisk = trainingProjection.injuryRisk;
 
@@ -2455,6 +2532,65 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                         )}
                       </div>
 
+                      {/* Pre-Match Manager Instruction Card */}
+                      {!isIntlStage && player.injuryWeeks === 0 && (
+                        <div className="relative z-10 rounded-xl border border-amber-400/35 bg-[#0A1624]/88 backdrop-blur-md px-3.5 py-2.5 flex flex-col gap-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Target className="w-4 h-4 text-amber-400 shrink-0" />
+                              <span className="font-bold text-amber-300 truncate">
+                                คำสั่งโค้ช · {preMatchInstruction.titleTh}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                              <span className="font-mono-num text-slate-300">
+                                ความเชื่อใจ{' '}
+                                <strong
+                                  className={
+                                    managerRelation >= 100
+                                      ? 'text-amber-300'
+                                      : managerRelation >= 65
+                                      ? 'text-emerald-400'
+                                      : 'text-slate-200'
+                                  }
+                                >
+                                  {managerRelation}/100
+                                </strong>
+                              </span>
+                              {(Boolean(contract.tacticalFreedomUnlocked) ||
+                                managerRelation >= 100) && (
+                                <>
+                                  <span className="text-slate-600" aria-hidden="true">
+                                    ·
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      sfx.playTap();
+                                      setShowTacticsModal(true);
+                                    }}
+                                    className="font-bold text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
+                                  >
+                                    เสนอแผนให้โค้ช
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <div className="text-[11px] sm:text-xs text-slate-200 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="font-semibold text-emerald-300">
+                              {preMatchInstruction.conditionLabelTh}
+                            </span>
+                            <span className="text-slate-500 hidden sm:inline" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="text-slate-300">
+                              {preMatchInstruction.managerReasonTh}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
                       {/* Primary Matchday CTA & 3-Button Sports Dock */}
                       <div className="relative z-10 space-y-2">
                         <button
@@ -2516,6 +2652,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             type="button"
                             onClick={() => {
                               sfx.playTap();
+                              setShopInitialCategory('equipment');
                               setShowShopModal(true);
                             }}
                             className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#0D1926]/85 hover:bg-[#15273B] border border-amber-400/45 hover:border-amber-300 text-[11px] sm:text-xs font-bold text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all whitespace-nowrap cursor-pointer"
@@ -3367,8 +3504,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
               {(() => {
                 const ageCurve = getAgeCurveProfile(player.age);
                 const fitnessProtected = hasActiveFitnessCoach(player);
+                const longevitySummary = getLongevitySummary(player);
+                const composureProfile = getVeteranComposureProfile(player);
+                const veteranFatigueExtra = getVeteranFatiguePenalty(player);
+                const maxPlayingAge = getPlayerMaxPlayingAge(player);
                 return (
-                  <div className="bg-[#131C24] border border-slate-800 rounded-xl p-5 space-y-2.5 text-xs">
+                  <div className="bg-[#131C24] border border-slate-800 rounded-xl p-5 space-y-3 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-slate-200 flex items-center gap-1.5">
                         <Activity className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -3388,19 +3529,56 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                     </div>
                     <div className="text-sm font-semibold text-white">{ageCurve.titleTh}</div>
                     <p className="text-slate-400 leading-relaxed">{ageCurve.growthHintTh}</p>
+
+                    <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+                      <div className="rounded-lg bg-[#0E151D] border border-slate-800 px-2.5 py-2">
+                        <div className="text-slate-400">ความนิ่ง (Mental)</div>
+                        <div className="font-mono-num font-bold text-emerald-400 mt-0.5">
+                          {composureProfile.composureScore}/99
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-[#0E151D] border border-slate-800 px-2.5 py-2">
+                        <div className="text-slate-400">ความล้า/นัด</div>
+                        <div className="font-mono-num font-bold text-amber-300 mt-0.5">
+                          {veteranFatigueExtra > 0 ? `+${veteranFatigueExtra}` : 'ปกติ'}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-[#0E151D] border border-slate-800 px-2.5 py-2">
+                        <div className="text-slate-400">อายุสูงสุด</div>
+                        <div className="font-mono-num font-bold text-sky-300 mt-0.5">
+                          {maxPlayingAge} ปี
+                        </div>
+                      </div>
+                    </div>
+
                     {player.age >= 30 && (
                       <div
                         className={`rounded-lg px-3 py-2 border ${
-                          fitnessProtected
+                          fitnessProtected || longevitySummary.activePrograms.length > 0
                             ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
                             : 'bg-amber-950/35 border-amber-500/35 text-amber-200'
                         }`}
                       >
-                        {fitnessProtected
-                          ? 'โค้ชฟิตเนสส่วนตัวทำงานอยู่ · ช่วยชะลอค่าพลัง Pace และ Physical ตกช่วงจบฤดูกาล'
-                          : 'คำแนะนำวัย 30+: จ้างโค้ชฟิตเนสส่วนตัวในร้านค้าเพื่อช่วยชะลอสภาพร่างกายตก'}
+                        {longevitySummary.activePrograms.length > 0
+                          ? `Bio-Hacking ทำงานอยู่ (${longevitySummary.activePrograms.length} โปรแกรม) · กันเจ็บเรื้อรัง -${longevitySummary.chronicInjuryReductionPct}%`
+                          : fitnessProtected
+                          ? 'โค้ชฟิตเนสส่วนตัวทำงานอยู่ · ช่วยชะลอค่าพลัง PAC/PHY ตกช่วงจบฤดูกาล'
+                          : 'วัย 30+: PAC/DRI จะค่อยๆ ลดลงทุกซีซัน — แนะนำใช้โปรแกรม Bio-Hacking เพื่อชะลอ'}
                       </div>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfx.playTap();
+                        setShopInitialCategory('longevity');
+                        setShowShopModal(true);
+                      }}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/45 text-cyan-200 font-bold text-xs cursor-pointer"
+                    >
+                      เวชศาสตร์การกีฬา &amp; Bio-Hacking ({player.age >= 28 ? 'ปลดล็อกแล้ว' : '28+ หรือ Early Access'})
+                    </button>
+
                     {player.age >= 34 && (
                       <div className="pt-2 border-t border-slate-800 space-y-2.5">
                         <div className="flex items-center justify-between text-xs">
@@ -3409,7 +3587,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             แผนอำลาสนามอาชีพ
                           </span>
                           <span className="text-slate-400 font-mono-num">
-                            สูงสุด 38 ปี
+                            สูงสุด {maxPlayingAge} ปี
                           </span>
                         </div>
                         {save.retireAtSeasonEnd ? (
@@ -3574,6 +3752,199 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               );
                             })}
                           </div>
+                        </section>
+
+                        {/* Late-Career Role Adaptation & Evolution (31+) */}
+                        <section className="bg-[#131C24] border border-slate-800 rounded-xl p-6 space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                                <Sparkles className="w-5 h-5 text-cyan-400 shrink-0" />
+                                ปรับบทบาท &amp; ตำแหน่งช่วงปลายอาชีพ (Late-Career Evolution)
+                              </h3>
+                              <p className="text-xs text-slate-400 mt-0.5">
+                                อายุ 31+ ปรับเปลี่ยนตำแหน่งและสไตล์การเล่นเพื่อชดเชยความเร็วที่ลดลง และยืดอายุตัวจริงถึง 40 ปี
+                              </p>
+                            </div>
+                            <span className="font-mono-num text-xs font-semibold text-cyan-300">
+                              {player.age >= 31
+                                ? `ปลดล็อกแล้ว · อายุ ${player.age} ปี`
+                                : `ปลดล็อกเมื่ออายุ 31 ปี (${player.age}/31)`}
+                            </span>
+                          </div>
+
+                          {player.lateCareerAdaptation && (
+                            <div className="rounded-lg bg-emerald-950/35 border border-emerald-500/40 px-4 py-3 text-xs space-y-1">
+                              <div className="font-bold text-emerald-300">
+                                บทบาทปัจจุบัน: {player.lateCareerAdaptation.titleTh}
+                              </div>
+                              <div className="text-slate-200 font-mono-num">
+                                ตำแหน่งหลัก {player.primaryPos}
+                                {player.secondaryPos ? ` · รอง ${player.secondaryPos}` : ''} ·
+                                ลดความล้าหลังเกม -{player.lateCareerAdaptation.postMatchFatigueReduction} ·
+                                โอกาสตัวจริง +{player.lateCareerAdaptation.startingChanceBonus}% · เพดานอายุ 40 ปี
+                              </div>
+                            </div>
+                          )}
+
+                          {adaptFeedback && (
+                            <div
+                              className={`rounded-lg px-3.5 py-2.5 text-xs border ${
+                                adaptFeedback.type === 'success'
+                                  ? 'bg-emerald-950/45 border-emerald-500/50 text-emerald-200'
+                                  : 'bg-rose-950/50 border-rose-500/50 text-rose-200'
+                              }`}
+                            >
+                              {adaptFeedback.text}
+                            </div>
+                          )}
+
+                          {player.age < 31 ? (
+                            <div className="rounded-lg bg-[#0E151D] border border-slate-800 p-4 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                              <span>
+                                เมื่อคุณอายุครบ 31 ปี สามารถฝึกปรับบทบาท (เช่น ปีก → เพลย์เมกเกอร์ CAM/CM หรือ กองหน้า → หน้าต่ำ/ตัวพักบอล) ได้ที่นี่
+                              </span>
+                              <span className="font-mono-num text-slate-400">
+                                อีก {31 - player.age} ฤดูกาล
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="space-y-3">
+                              <div className="flex flex-wrap items-center gap-2 bg-[#0E151D] border border-slate-800 rounded-lg p-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    sfx.playTap();
+                                    setAdaptModePromote(true);
+                                  }}
+                                  className={`flex-1 min-h-[40px] px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                                    adaptModePromote
+                                      ? 'bg-cyan-400 text-slate-950'
+                                      : 'text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  เปลี่ยนเป็นตำแหน่งหลักใหม่ (คำนวณ OVR ใหม่)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    sfx.playTap();
+                                    setAdaptModePromote(false);
+                                  }}
+                                  className={`flex-1 min-h-[40px] px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                                    !adaptModePromote
+                                      ? 'bg-cyan-400 text-slate-950'
+                                      : 'text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  เพิ่มเป็นตำแหน่งรอง &amp; บทบาทใหม่
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                {getAvailableLateCareerAdaptations(player).map((opt) => {
+                                  const preview = previewLateCareerAdaptationOvr(
+                                    player,
+                                    opt,
+                                    adaptModePromote
+                                  );
+                                  const isActiveChoice =
+                                    player.lateCareerAdaptation?.roleId === opt.id &&
+                                    player.lateCareerAdaptation?.promotedToPrimary ===
+                                      (adaptModePromote &&
+                                        opt.canPromoteToPrimary &&
+                                        opt.targetPos !== player.primaryPos);
+                                  const ovrDiff = preview.projectedOvr - player.ovr;
+
+                                  return (
+                                    <div
+                                      key={opt.id}
+                                      className={`rounded-xl border p-4 flex flex-col justify-between gap-3 ${
+                                        isActiveChoice
+                                          ? 'bg-emerald-950/30 border-emerald-400/60'
+                                          : 'bg-[#0E151D] border-slate-800'
+                                      }`}
+                                    >
+                                      <div className="space-y-1.5">
+                                        <div className="text-sm font-bold text-white">
+                                          {opt.titleTh}
+                                        </div>
+                                        <div className="text-xs text-slate-400 leading-relaxed">
+                                          {opt.subtitleTh}
+                                        </div>
+                                        <div className="text-[11px] font-mono-num text-cyan-300 pt-1">
+                                          ตำแหน่ง {preview.nextPrimaryPos}
+                                          {preview.nextSecondaryPos
+                                            ? ` / ${preview.nextSecondaryPos}`
+                                            : ''}{' '}
+                                          · OVR คาดการณ์{' '}
+                                          <strong
+                                            className={
+                                              ovrDiff >= 0 ? 'text-emerald-400' : 'text-amber-300'
+                                            }
+                                          >
+                                            {preview.projectedOvr}
+                                            {ovrDiff !== 0
+                                              ? ` (${ovrDiff > 0 ? '+' : ''}${ovrDiff})`
+                                              : ''}
+                                          </strong>
+                                        </div>
+                                        <div className="text-[11px] font-mono-num text-slate-300">
+                                          ลดล้า -{opt.postMatchFatigueReduction}/นัด · ตัวจริง +
+                                          {opt.startingChanceBonus}% · เล่นได้ถึง 40 ปี
+                                        </div>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        disabled={isActiveChoice}
+                                        onClick={() => {
+                                          const res = applyLateCareerAdaptation(
+                                            save,
+                                            opt.id,
+                                            adaptModePromote
+                                          );
+                                          if (!res.ok) {
+                                            sfx.playFoul();
+                                            setAdaptFeedback({ type: 'error', text: res.error });
+                                            return;
+                                          }
+                                          sfx.playObjectiveComplete();
+                                          onUpdateSave(res.nextSave);
+                                          setAdaptFeedback({
+                                            type: 'success',
+                                            text: `ปรับบทบาทเป็น "${opt.titleTh}" สำเร็จ! ยืดอายุค้าแข้งได้ถึง 40 ปี`,
+                                          });
+                                          pushFeedback({
+                                            kind: 'objective',
+                                            title: `ปรับบทบาทสำเร็จ · ${opt.targetPos}`,
+                                            chips: [
+                                              {
+                                                label: `ลดล้า -${opt.postMatchFatigueReduction}/นัด`,
+                                                tone: 'emerald',
+                                              },
+                                              {
+                                                label: `ตัวจริง +${opt.startingChanceBonus}%`,
+                                                tone: 'sky',
+                                              },
+                                              { label: 'เล่นได้ถึง 40 ปี', tone: 'gold' },
+                                            ],
+                                          });
+                                        }}
+                                        className={`w-full min-h-[42px] px-3 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                                          isActiveChoice
+                                            ? 'bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 cursor-default'
+                                            : 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
+                                        }`}
+                                      >
+                                        {isActiveChoice ? 'ใช้งานบทบาทนี้แล้ว' : 'ฝึกปรับบทบาทนี้'}
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
                         </section>
 
                         {/* Playstyles & Traits Category */}
@@ -3984,6 +4355,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               type="button"
                               onClick={() => {
                                 sfx.playTap();
+                                setShopInitialCategory('equipment');
                                 setShowShopModal(true);
                               }}
                               className="min-h-[40px] px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
@@ -4295,12 +4667,28 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                       style={{ width: `${managerRelation}%` }}
                     />
                   </div>
-                  <div className="text-[11px] text-slate-400">
-                    {managerRelation < 35
-                      ? 'ความสัมพันธ์ตึงเครียด: เสี่ยงถูกดรอปเป็นตัวสำรองในวันแข่ง'
-                      : managerRelation < 55
-                      ? 'ผู้จัดการทีมเริ่มไม่พอใจ อาจลดโอกาสลงสนามของคุณ'
-                      : 'ได้รับความไว้วางใจจากผู้จัดการทีมอย่างเต็มที่'}
+                  <div className="text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      {Boolean(contract.tacticalFreedomUnlocked) || managerRelation >= 100
+                        ? 'ความเชื่อใจเต็ม 100%! ปลดล็อกสิทธิ์เสนอแผน ระบบการเล่น และตำแหน่งต่อโค้ชแล้ว'
+                        : managerRelation < 35
+                        ? 'ความสัมพันธ์ตึงเครียด: เสี่ยงถูกดรอปเป็นตัวสำรองในวันแข่ง'
+                        : managerRelation < 55
+                        ? 'ผู้จัดการทีมเริ่มไม่พอใจ อาจลดโอกาสลงสนามของคุณ'
+                        : `ได้รับความไว้วางใจจากผู้จัดการทีม (ถึง 100 เพื่อปลดล็อกสิทธิ์เสนอแผน)`}
+                    </span>
+                    {(Boolean(contract.tacticalFreedomUnlocked) || managerRelation >= 100) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sfx.playTap();
+                          setShowTacticsModal(true);
+                        }}
+                        className="text-emerald-400 hover:text-emerald-300 font-bold underline cursor-pointer shrink-0"
+                      >
+                        เปิดกระดานเสนอแผน
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -4347,7 +4735,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                   <div className="space-y-1">
                     <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
                       <Crown className="w-4 h-4 shrink-0" />
-                      สถานะช่วงปลายอาชีพ · อายุ {player.age} ปี (บังคับแขวนสตั๊ดเมื่อครบ 38 ปี)
+                      สถานะช่วงปลายอาชีพ · อายุ {player.age} ปี (บังคับแขวนสตั๊ดเมื่อครบ{' '}
+                      {getPlayerMaxPlayingAge(player)} ปี)
                     </div>
                     <p className="text-xs text-slate-300">
                       {save.retireAtSeasonEnd
@@ -5962,6 +6351,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           oppFormation={nextOppTactics.formation}
           oppTactic={nextOppTactics.tactic}
           tacticsMeta={TACTICS_META}
+          managerTrust={managerRelation}
+          tacticalFreedomUnlocked={
+            Boolean(contract.tacticalFreedomUnlocked) || managerRelation >= 100
+          }
+          preferredProposedPos={contract.preferredProposedPos ?? null}
+          playerPrimaryPos={player.primaryPos}
           onChangeFormation={(fmt) => {
             sfx.playTap();
             onUpdateSave({ ...save, teamFormation: fmt });
@@ -5969,6 +6364,21 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           onChangeTactic={(tac) => {
             sfx.playTap();
             onUpdateSave({ ...save, teamTactic: tac });
+          }}
+          onProposeCoachTactics={(proposal) => {
+            sfx.playObjectiveComplete();
+            const nextSave = proposeCoachTactics(save, proposal);
+            onUpdateSave(nextSave);
+            pushFeedback({
+              kind: 'objective',
+              title: 'โค้ชอนุมัติแผนและบทบาทใหม่ของคุณ!',
+              chips: [
+                { label: `ระบบ ${proposal.formation}`, tone: 'emerald' },
+                { label: TACTICS_META[proposal.tactic].label, tone: 'sky' },
+                { label: `ตำแหน่ง ${proposal.preferredPos}`, tone: 'gold' },
+              ],
+            });
+            setShowTacticsModal(false);
           }}
           onClose={() => setShowTacticsModal(false)}
         />
@@ -6005,6 +6415,13 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           onOpenShop={() => {
             sfx.playTap();
             setShowTrainingModal(false);
+            setShopInitialCategory('equipment');
+            setShowShopModal(true);
+          }}
+          onOpenLongevityShop={() => {
+            sfx.playTap();
+            setShowTrainingModal(false);
+            setShopInitialCategory('longevity');
             setShowShopModal(true);
           }}
           onTrain={handleTrain}
@@ -6118,6 +6535,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           player={player}
           bankBalance={save.bankBalance}
           activeSponsorCount={(save.activeSponsors || []).length}
+          initialCategory={shopInitialCategory}
           onOpenSponsors={() => {
             sfx.playTap();
             setShowShopModal(false);

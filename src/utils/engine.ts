@@ -9,6 +9,7 @@ import {
   resolveClubId,
 } from '../data/worldData';
 import {
+  ActiveLongevityProgram,
   ActivePersonalAgent,
   AmbientMatchEvent,
   BallonDorNominee,
@@ -39,6 +40,7 @@ import {
   EuropeanKnockoutRound,
   EuropeanTournamentState,
   FormationType,
+  HalfTimeTacticId,
   HallOfFameEntry,
   IndividualAwardId,
   IndividualAwardRecord,
@@ -47,6 +49,8 @@ import {
   InjuryTreatmentId,
   InteractiveMatchSummary,
   InternationalCareerRecord,
+  LateCareerAdaptation,
+  LateCareerAdaptationOption,
   League,
   LeagueAwardCandidate,
   LeagueAwardWinner,
@@ -55,6 +59,9 @@ import {
   LifestyleAssetTier,
   LifestyleShopItem,
   LiveMatchPlan,
+  ManagerInstruction,
+  ManagerInstructionId,
+  ManagerInstructionResult,
   MatchDecisionCategory,
   MatchDecisionOption,
   MatchDecisionOutcome,
@@ -62,6 +69,7 @@ import {
   MatchEvent,
   MatchResult,
   MatchSpotlight,
+  MatchTacticalReport,
   MiniObjective,
   MiniObjectiveReward,
   MiniObjectiveType,
@@ -268,6 +276,317 @@ export const TACTICS_META: Record<
   },
 };
 
+export const HALF_TIME_TACTIC_META: Record<
+  HalfTimeTacticId,
+  {
+    id: HalfTimeTacticId;
+    titleTh: string;
+    shortLabelTh: string;
+    subtitleTh: string;
+    effectSummaryTh: string;
+    lineHeightShift: number;
+    pressIntensityShift: number;
+    tone: 'rose' | 'emerald' | 'sky';
+  }
+> = {
+  all_out_attack: {
+    id: 'all_out_attack',
+    titleTh: 'เปิดเกมรุกเต็มสูบ (All-Out Attack)',
+    shortLabelTh: 'บุกเต็มสูบ',
+    subtitleTh: 'ดันไลน์แนวรุกและวิงแบ็กบีบสูง เพิ่มโอกาสยิงประตู แต่หลังบ้านเปิดพื้นที่สวนกลับ',
+    effectSummaryTh: 'ยิง/เลี้ยง/จ่าย +6% · เกมรับ -5%',
+    lineHeightShift: 0.1,
+    pressIntensityShift: 0.35,
+    tone: 'rose',
+  },
+  balanced: {
+    id: 'balanced',
+    titleTh: 'เล่นตามแผนเดิมอย่างรัดกุม (Balanced)',
+    shortLabelTh: 'สมดุลตามแผน',
+    subtitleTh: 'รักษารูปทรงทีมและระยะห่างระหว่างไลน์ให้สมดุล คุมจังหวะเกมอย่างมีระเบียบ',
+    effectSummaryTh: 'จ่ายบอล/คุมเกม +2% · สมดุลทั้งรุก-รับ',
+    lineHeightShift: 0,
+    pressIntensityShift: 0,
+    tone: 'emerald',
+  },
+  counter_attack: {
+    id: 'counter_attack',
+    titleTh: 'แพ็กเกมรับรอสวนกลับ (Counter-Attack)',
+    shortLabelTh: 'รับรอสวนกลับ',
+    subtitleTh: 'ถอยบล็อกแนวรับต่ำ ปิดพื้นที่อันตราย แล้วสาดบอลเร็วให้ตัวรุกวิ่งโต้กลับ',
+    effectSummaryTh: 'เกมรับ/เซฟ/จ่ายทะลุช่อง +7% · ยิง -2%',
+    lineHeightShift: -0.09,
+    pressIntensityShift: -0.25,
+    tone: 'sky',
+  },
+};
+
+export function getEffectiveMatchPosition(save: CareerSave): {
+  primary: Position;
+  secondary: Position | null;
+  usingProposedRole: boolean;
+} {
+  const unlocked = Boolean(save.contract.tacticalFreedomUnlocked) || (save.contract.managerRelation ?? 75) >= 100;
+  if (unlocked && save.contract.preferredProposedPos) {
+    return {
+      primary: save.contract.preferredProposedPos,
+      secondary: save.player.primaryPos,
+      usingProposedRole: true,
+    };
+  }
+  return {
+    primary: save.player.primaryPos,
+    secondary: save.player.secondaryPos,
+    usingProposedRole: false,
+  };
+}
+
+export function getPreMatchManagerInstruction(
+  save: CareerSave,
+  customOpponent?: Club | null
+): ManagerInstruction {
+  const club = getClubById(save.contract.clubId);
+  const league = getLeagueById(save.contract.leagueId);
+  const opponent =
+    customOpponent ?? getScheduledMatchForClub(league.id, club.id, save.season, save.week).opponent;
+  const oppTactics = getOpponentClubTactics(opponent);
+  const { primary: effPos } = getEffectiveMatchPosition(save);
+
+  const isAttacker = ['ST', 'LW', 'RW', 'CAM'].includes(effPos);
+  const isMid = ['CM', 'CDM'].includes(effPos);
+  const seed = Math.abs(
+    save.season * 31 + save.week * 17 + opponent.id.split('').reduce((a, c) => a + c.charCodeAt(0), 0)
+  );
+
+  let chosenId: ManagerInstructionId;
+  if (isAttacker) {
+    const pool: ManagerInstructionId[] =
+      oppTactics.tactic === 'counter'
+        ? ['half_space_finish', 'half_space_finish', 'midfield_tempo', 'disciplined_play']
+        : oppTactics.tactic === 'high_press'
+        ? ['half_space_finish', 'disciplined_play', 'midfield_tempo', 'high_press_defend']
+        : ['half_space_finish', 'midfield_tempo', 'half_space_finish', 'disciplined_play'];
+    chosenId = pool[seed % pool.length];
+  } else if (isMid) {
+    const pool: ManagerInstructionId[] =
+      oppTactics.tactic === 'possession'
+        ? ['high_press_defend', 'midfield_tempo', 'disciplined_play', 'midfield_tempo']
+        : oppTactics.tactic === 'high_press'
+        ? ['midfield_tempo', 'disciplined_play', 'high_press_defend', 'half_space_finish']
+        : ['midfield_tempo', 'half_space_finish', 'high_press_defend', 'disciplined_play'];
+    chosenId = pool[seed % pool.length];
+  } else {
+    const pool: ManagerInstructionId[] =
+      opponent.attack >= 75
+        ? ['high_press_defend', 'disciplined_play', 'high_press_defend', 'midfield_tempo']
+        : ['high_press_defend', 'disciplined_play', 'midfield_tempo', 'high_press_defend'];
+    chosenId = pool[seed % pool.length];
+  }
+
+  switch (chosenId) {
+    case 'half_space_finish':
+      return {
+        id: 'half_space_finish',
+        titleTh: 'เจาะพื้นที่ฮาล์ฟสเปซ / หาช่องยิง',
+        subtitleTh: 'ขยับรับบอลระหว่างไลน์และหาจังหวะสับไกให้ตรงกรอบ',
+        conditionLabelTh: 'ยิงเข้ากรอบอย่างน้อย 3 ครั้ง หรือ ยิงประตูได้',
+        managerReasonTh:
+          oppTactics.tactic === 'counter'
+            ? `${opponent.name} มักถอยรับแน่น โค้ชสั่งให้คุณแทรกช่องฮาล์ฟสเปซและกล้าสับไกจบสกอร์`
+            : `ดวลกับแนวรับ ${opponent.name} (${oppTactics.formation}) โค้ชต้องการความเฉียบคมหน้าปากประตูจากคุณ`,
+        targetCount: 3,
+        trustReward: 5,
+        moraleReward: 3,
+      };
+    case 'midfield_tempo':
+      return {
+        id: 'midfield_tempo',
+        titleTh: 'คุมจังหวะและเชื่อมเกมแดนกลาง',
+        subtitleTh: 'หมุนบอลต่อเกมให้ทีมลื่นไหลและรักษามาตรฐานฟอร์มตลอดนัด',
+        conditionLabelTh: 'จ่ายบอลสำเร็จ 12+ ครั้ง และเรตติ้ง 7.5 ขึ้นไป',
+        managerReasonTh:
+          oppTactics.tactic === 'high_press'
+            ? `${opponent.name} เพรสซิ่งดุดัน โค้ชฝากให้คุณคุมเทมโปและจ่ายบอลแกะเพรสให้แม่นยำ`
+            : `โค้ชมอบบทบาทห้องเครื่องคุมจังหวะเกมและปั้นโอกาสให้ทีมเหนือกว่า ${opponent.name}`,
+        targetCount: 12,
+        ratingTarget: 7.5,
+        trustReward: 5,
+        moraleReward: 3,
+      };
+    case 'high_press_defend':
+      return {
+        id: 'high_press_defend',
+        titleTh: 'ไล่บีบพื้นที่และช่วยเกมรับ',
+        subtitleTh: 'ชิงตัดเกมกลางสนามและช่วยแนวรับปิดสกอร์คู่แข่ง',
+        conditionLabelTh: 'แท็กเกิลแย่งบอลสำเร็จ 2+ ครั้ง และทีมเสียไม่เกิน 1 ประตู',
+        managerReasonTh: `แนวรุก ${opponent.name} (ATK ${opponent.attack}) อันตราย โค้ชสั่งให้คุณช่วยเพรสซิ่งและตัดบอลให้เด็ดขาด`,
+        targetCount: 2,
+        trustReward: 6,
+        moraleReward: 3,
+      };
+    case 'disciplined_play':
+    default:
+      return {
+        id: 'disciplined_play',
+        titleTh: 'เล่นอย่างมีวินัย',
+        subtitleTh: 'คุมจังหวะเข้าปะทะให้สะอาด หลีกเลี่ยงใบเหลืองและใบแดง',
+        conditionLabelTh: 'ห้ามโดนใบเหลือง หรือใบแดงตลอดทั้งเกม',
+        managerReasonTh: `ผู้ตัดสินเกมนี้เข้มงวดมาก โค้ชกำชับให้คุณเล่นอย่างมีวินัยและห้ามเสียใบคาดโทษเด็ดขาด`,
+        trustReward: 4,
+        moraleReward: 3,
+      };
+  }
+}
+
+export function evaluateManagerInstructionResult(
+  save: CareerSave,
+  instruction: ManagerInstruction | null | undefined,
+  params: {
+    rating: number;
+    playerGoals: number;
+    goalsConceded: number;
+    hasRedCard?: boolean;
+    tacticalReport?: MatchTacticalReport;
+    events?: MatchEvent[];
+  }
+): { nextSave: CareerSave; result: ManagerInstructionResult | null } {
+  if (!instruction) return { nextSave: save, result: null };
+
+  const rep = params.tacticalReport;
+  const events = params.events ?? [];
+  const yellowCountFromEvents = events.filter(
+    (e) => e.isPlayerHighlight && (e.type === 'YELLOW' || e.text.includes('ใบเหลือง'))
+  ).length;
+  const redCountFromEvents = params.hasRedCard ? 1 : 0;
+
+  let completed = false;
+  let progressSummaryTh = '';
+
+  if (instruction.id === 'half_space_finish') {
+    const shotsOnTarget = rep
+      ? rep.shotsOnTarget
+      : Math.max(params.playerGoals, params.rating >= 7.8 ? 3 : params.rating >= 7.0 ? 2 : 1);
+    completed = params.playerGoals >= 1 || shotsOnTarget >= 3;
+    progressSummaryTh = `ยิง ${params.playerGoals} ประตู · เข้ากรอบ ${shotsOnTarget}/3 ครั้ง`;
+  } else if (instruction.id === 'midfield_tempo') {
+    const passesCompleted = rep
+      ? rep.passesCompleted
+      : Math.round(10 + Math.max(0, params.rating - 6.0) * 4);
+    completed = passesCompleted >= 12 && params.rating >= 7.5;
+    progressSummaryTh = `จ่ายบอลสำเร็จ ${passesCompleted}/12 ครั้ง · เรตติ้ง ${params.rating.toFixed(1)}/7.5`;
+  } else if (instruction.id === 'high_press_defend') {
+    const tacklesWon = rep
+      ? rep.tacklesWon
+      : events.filter((e) => e.type === 'TACKLE' && e.isPlayerHighlight).length +
+        (params.rating >= 7.4 ? 2 : 1);
+    completed = tacklesWon >= 2 && params.goalsConceded <= 1;
+    progressSummaryTh = `สกัดสำเร็จ ${tacklesWon}/2 ครั้ง · ทีมเสีย ${params.goalsConceded} ประตู`;
+  } else {
+    const playerYellows = rep ? rep.playerYellows : yellowCountFromEvents;
+    const playerReds = rep ? rep.playerReds : redCountFromEvents;
+    completed = playerYellows === 0 && playerReds === 0 && !params.hasRedCard;
+    progressSummaryTh =
+      playerYellows === 0 && playerReds === 0
+        ? 'ไร้มลทินตลอดเกม (0 เหลือง · 0 แดง)'
+        : `โดนคาดโทษ (${playerYellows} เหลือง · ${playerReds} แดง)`;
+  }
+
+  const trustBefore = save.contract.managerRelation ?? 75;
+  const wasUnlocked = Boolean(save.contract.tacticalFreedomUnlocked) || trustBefore >= 100;
+  const trustAfter = completed
+    ? clamp(trustBefore + instruction.trustReward, 0, 100)
+    : trustBefore;
+  const trustDelta = trustAfter - trustBefore;
+  const moraleDelta = completed ? instruction.moraleReward : 0;
+  const unlockedNow = !wasUnlocked && trustAfter >= 100;
+  const tacticalFreedomUnlocked = wasUnlocked || trustAfter >= 100;
+
+  const logsToAdd: CareerLogEntry[] = [];
+  if (completed) {
+    logsToAdd.push({
+      id: `mgr_inst_${save.season}_${save.week}_${Date.now()}`,
+      season: save.season,
+      week: save.week,
+      type: 'MATCH',
+      text: `ทำตามคำสั่งโค้ชสำเร็จ! ("${instruction.titleTh}") ความไว้ใจจากโค้ช +${instruction.trustReward} (${trustAfter}/100)`,
+    });
+    if (unlockedNow) {
+      logsToAdd.push({
+        id: `mgr_trust_100_${save.season}_${save.week}_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'OBJECTIVE',
+        text: `ความไว้ใจจากโค้ชเต็ม 100%! ปลดล็อกสิทธิ์ "เสนอแผนการเล่น & ตำแหน่งที่ถนัด" ให้โค้ชปรับแท็กติกตามใจคุณได้ทันที`,
+      });
+    }
+  }
+
+  const result: ManagerInstructionResult = {
+    instruction,
+    completed,
+    progressSummaryTh,
+    trustDelta,
+    moraleDelta,
+    trustBefore,
+    trustAfter,
+    unlockedTacticalProposalNow: unlockedNow,
+  };
+
+  const nextSave: CareerSave = {
+    ...save,
+    player: {
+      ...save.player,
+      morale: clamp(save.player.morale + moraleDelta, 10, 100),
+    },
+    contract: {
+      ...save.contract,
+      managerRelation: trustAfter,
+      tacticalFreedomUnlocked,
+    },
+    careerLogs:
+      logsToAdd.length > 0 ? [...logsToAdd, ...save.careerLogs].slice(0, 60) : save.careerLogs,
+  };
+
+  return { nextSave, result };
+}
+
+export function proposeCoachTactics(
+  save: CareerSave,
+  proposal: {
+    formation: FormationType;
+    tactic: TacticalStyle;
+    preferredPos: Position;
+  }
+): CareerSave {
+  const canPropose =
+    Boolean(save.contract.tacticalFreedomUnlocked) || (save.contract.managerRelation ?? 75) >= 100;
+  if (!canPropose) return save;
+
+  const logEntry: CareerLogEntry = {
+    id: `tactic_prop_${save.season}_${save.week}_${Date.now()}`,
+    season: save.season,
+    week: save.week,
+    type: 'OBJECTIVE',
+    text: `โค้ชอนุมัติแผนที่คุณเสนอ! ปรับระบบ ${proposal.formation} (${TACTICS_META[proposal.tactic].shortLabel}) และวางคุณในตำแหน่ง ${proposal.preferredPos}`,
+  };
+
+  return {
+    ...save,
+    teamFormation: proposal.formation,
+    teamTactic: proposal.tactic,
+    player: {
+      ...save.player,
+      morale: clamp(save.player.morale + 2, 10, 100),
+    },
+    contract: {
+      ...save.contract,
+      tacticalFreedomUnlocked: true,
+      preferredProposedPos: proposal.preferredPos,
+    },
+    careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
+  };
+}
+
 export function getOpponentClubTactics(club: Club): { formation: FormationType; tactic: TacticalStyle } {
   const hash = club.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
   const formations: FormationType[] = ['4-3-3', '4-2-3-1', '3-5-2', '4-4-2'];
@@ -340,12 +659,13 @@ export function calculateStartingChance(
   playerOvr: number,
   clubPrestige: number,
   role: SquadRole = 'Rotation',
-  managerRelation: number = 75
+  managerRelation: number = 75,
+  lateCareerAdaptationBonus: number = 0
 ): number {
   const gap = playerOvr - clubPrestige;
   const roleBase = role === 'Key Player' ? 84 : role === 'Rotation' ? 62 : 38;
   const relationShift = (managerRelation - 65) * 0.25;
-  return clamp(roleBase + gap * 2.2 + relationShift, 12, 98);
+  return clamp(roleBase + gap * 2.2 + relationShift + lateCareerAdaptationBonus, 12, 98);
 }
 
 export const POSITION_OVR_WEIGHTS: Record<Position, Record<keyof PlayerStats, number>> = {
@@ -448,6 +768,353 @@ export function hasActiveFitnessCoach(player: PlayerProfile): boolean {
   );
 }
 
+export function getLongevitySummary(player: PlayerProfile): {
+  activePrograms: ActiveLongevityProgram[];
+  postMatchFatigueReduction: number;
+  weeklyRecoveryBonus: number;
+  chronicInjuryReductionPct: number;
+  declineShieldPoints: number;
+  maxAgeExtension: number;
+} {
+  const activePrograms = (player.longevityPrograms || []).filter((p) => p.remainingWeeks > 0);
+  return {
+    activePrograms,
+    postMatchFatigueReduction: activePrograms.reduce(
+      (sum, p) => sum + p.postMatchFatigueReduction,
+      0
+    ),
+    weeklyRecoveryBonus: activePrograms.reduce((sum, p) => sum + p.weeklyRecoveryBonus, 0),
+    chronicInjuryReductionPct: Math.min(
+      75,
+      activePrograms.reduce((sum, p) => sum + p.chronicInjuryReductionPct, 0)
+    ),
+    declineShieldPoints: Math.min(
+      6,
+      activePrograms.reduce((sum, p) => sum + p.declineShieldPoints, 0)
+    ),
+    maxAgeExtension: activePrograms.reduce(
+      (maxExt, p) => Math.max(maxExt, p.maxAgeExtension ?? 0),
+      0
+    ),
+  };
+}
+
+export function getPlayerMaxPlayingAge(player: PlayerProfile): number {
+  const longevityExt = getLongevitySummary(player).maxAgeExtension;
+  const roleExt = player.lateCareerAdaptation?.maxAgeExtension ?? 0;
+  return Math.min(40, 38 + Math.max(longevityExt, roleExt));
+}
+
+export function getShopItemEffectivePrice(
+  item: LifestyleShopItem,
+  player: PlayerProfile
+): {
+  price: number;
+  isEarlyAccess: boolean;
+  unlockedNormally: boolean;
+} {
+  if (item.minUnlockAge && player.age < item.minUnlockAge && item.earlyAccessPrice) {
+    return {
+      price: item.earlyAccessPrice,
+      isEarlyAccess: true,
+      unlockedNormally: false,
+    };
+  }
+  return {
+    price: item.price,
+    isEarlyAccess: false,
+    unlockedNormally: true,
+  };
+}
+
+export function getVeteranFatiguePenalty(player: PlayerProfile): number {
+  if (player.age < 23) return 0;
+  if (player.age <= 29) return 1;
+  if (player.age <= 32) return 3;
+  if (player.age <= 35) return 5;
+  return 7;
+}
+
+export function getVeteranComposureProfile(player: PlayerProfile): {
+  composureScore: number;
+  ratingPerfBonus: number;
+  decisionComposurePct: number;
+} {
+  const baseComposure =
+    player.age >= 30
+      ? clamp(76 + (player.age - 29) * 3 + Math.round((player.stats.passing - 68) * 0.2), 75, 99)
+      : clamp(60 + Math.max(0, player.age - 18) * 1.4, 60, 82);
+  const ratingPerfBonus =
+    player.age >= 30
+      ? Math.min(4.8, (player.age - 29) * 0.62) + (player.stats.passing >= 76 ? 1.5 : 0)
+      : 0;
+  const decisionComposurePct =
+    player.age >= 30 ? Math.min(7, 2 + Math.floor((player.age - 30) * 0.7)) : 0;
+  return {
+    composureScore: baseComposure,
+    ratingPerfBonus,
+    decisionComposurePct,
+  };
+}
+
+export const LATE_CAREER_ADAPTATIONS: LateCareerAdaptationOption[] = [
+  {
+    id: 'winger_to_cam',
+    titleTh: 'ขยับเป็นเพลย์เมกเกอร์หมายเลข 10 (CAM)',
+    subtitleTh: 'ลดการกระชากริมเส้น ใช้เซนส์จ่ายบอลทะลุช่องและคุมจังหวะเกมรุก',
+    descriptionTh: 'เหมาะสำหรับปีกวัยเก๋าที่สปีดลดลง แต่ครองบอลและจ่ายบอลคมกริบ',
+    suitableFromPositions: ['LW', 'RW'],
+    targetPos: 'CAM',
+    canPromoteToPrimary: true,
+    statShift: { passing: 3, dribbling: 1 },
+    postMatchFatigueReduction: 2,
+    startingChanceBonus: 8,
+    maxAgeExtension: 2,
+  },
+  {
+    id: 'winger_to_cm',
+    titleTh: 'ถอยเป็นมิดฟิลด์เชื่อมเกมแดนกลาง (CM)',
+    subtitleTh: 'ยืนคุมจังหวะแดนกลาง ใช้ความเก๋าอ่านเกมแทนการวิ่งไล่ริมเส้น',
+    descriptionTh: 'ช่วยลดภาระการสปรินต์ ประหยัดความฟิต และลงเป็นตัวจริงต่อเนื่องถึง 40 ปี',
+    suitableFromPositions: ['LW', 'RW', 'CAM'],
+    targetPos: 'CM',
+    canPromoteToPrimary: true,
+    statShift: { passing: 3, defending: 2 },
+    postMatchFatigueReduction: 3,
+    startingChanceBonus: 9,
+    maxAgeExtension: 2,
+  },
+  {
+    id: 'striker_to_cam',
+    titleTh: 'ปรับเป็นหน้าต่ำ / เพลย์เมกเกอร์ตัวสร้างสรรค์ (CAM)',
+    subtitleTh: 'ถอยลงมารับบอลระหว่างไลน์ ปั้นเกมให้กองหน้าและสอดมายิงแถวสอง',
+    descriptionTh: 'ลดการปะทะกับเซ็นเตอร์แบ็ก เปลี่ยนจุดเด่นจากความเร็วเป็นการจ่ายบอลและการยิงคม',
+    suitableFromPositions: ['ST'],
+    targetPos: 'CAM',
+    canPromoteToPrimary: true,
+    statShift: { passing: 3, shooting: 1 },
+    postMatchFatigueReduction: 2,
+    startingChanceBonus: 8,
+    maxAgeExtension: 2,
+  },
+  {
+    id: 'striker_to_target',
+    titleTh: 'กองหน้าตัวพักบอล & จอมเก๋าหน้ากรอบ (Target ST)',
+    subtitleTh: 'ยืนค้ำในพื้นที่อันตราย เก็บบอลพิงแนวรับ และจบสกอร์ด้วยประสบการณ์',
+    descriptionTh: 'ไม่ต้องวิ่งไล่บอลไกล ลดความล้าหลังเกมและเพิ่มโอกาสเป็นตัวจริงในวัย 31+',
+    suitableFromPositions: ['ST'],
+    targetPos: 'ST',
+    canPromoteToPrimary: false,
+    statShift: { passing: 2, physical: 2 },
+    postMatchFatigueReduction: 3,
+    startingChanceBonus: 9,
+    maxAgeExtension: 2,
+  },
+  {
+    id: 'mid_to_dlp',
+    titleTh: 'ห้องเครื่องตัวคุมเกมรับลึก (Deep-Lying CDM)',
+    subtitleTh: 'คุมจังหวะบอลหน้าแผงหลัง วางบอลยาวแม่นยำโดยใช้การอ่านเกมล่วงหน้า',
+    descriptionTh: 'บทบาทคลาสสิกสำหรับมิดฟิลด์วัยเก๋าที่ต้องการยืดอาชีพค้าแข้งระดับสูงถึง 40 ปี',
+    suitableFromPositions: ['CAM', 'CM'],
+    targetPos: 'CDM',
+    canPromoteToPrimary: true,
+    statShift: { passing: 2, defending: 3 },
+    postMatchFatigueReduction: 3,
+    startingChanceBonus: 9,
+    maxAgeExtension: 2,
+  },
+  {
+    id: 'fullback_to_cdm',
+    titleTh: 'อินเวิร์ตฟูลแบ็ก / กองกลางตัวรับ (CDM)',
+    subtitleTh: 'หุบเข้าพื้นที่ตรงกลางช่วยคุมแดนกลาง ลดการวิ่งขึ้น-ลงริมเส้น 90 นาที',
+    descriptionTh: 'ช่วยลดความล้าหลังจบแมตช์อย่างมากสำหรับฟูลแบ็กอายุ 31+',
+    suitableFromPositions: ['LB', 'RB'],
+    targetPos: 'CDM',
+    canPromoteToPrimary: true,
+    statShift: { passing: 2, defending: 2 },
+    postMatchFatigueReduction: 3,
+    startingChanceBonus: 8,
+    maxAgeExtension: 2,
+  },
+  {
+    id: 'fullback_to_cb',
+    titleTh: 'ขยับเป็นเซ็นเตอร์แบ็กสายออกบอล (CB)',
+    subtitleTh: 'อาศัยการยืนตำแหน่งและประสบการณ์เข้าสกัด ลดการดวลสปีดกับปีกดาวรุ่ง',
+    descriptionTh: 'เพิ่มความสำคัญในแผงรับและยืดอายุการลงตัวจริงได้จนถึงวัย 40 ปี',
+    suitableFromPositions: ['LB', 'RB', 'CDM'],
+    targetPos: 'CB',
+    canPromoteToPrimary: true,
+    statShift: { defending: 3, physical: 1 },
+    postMatchFatigueReduction: 3,
+    startingChanceBonus: 9,
+    maxAgeExtension: 2,
+  },
+  {
+    id: 'cb_to_sweeper',
+    titleTh: 'ลิเบอโร & ผู้นำแนวรับ (Veteran Sweeper)',
+    subtitleTh: 'สั่งการไลน์เกมรับ อ่านทางบอลล่วงหน้า และวางบอลเปิดเกมจากแดนหลัง',
+    descriptionTh: 'เพิ่มการจ่ายบอลและเกมรับเชิงแท็กติก พร้อมลดความเหนื่อยล้าหลังจบเกม',
+    suitableFromPositions: ['CB'],
+    targetPos: 'CB',
+    canPromoteToPrimary: false,
+    statShift: { passing: 2, defending: 2 },
+    postMatchFatigueReduction: 3,
+    startingChanceBonus: 9,
+    maxAgeExtension: 2,
+  },
+  {
+    id: 'gk_to_sweeper',
+    titleTh: 'นายทวารสายสั่งการ & Sweeper Keeper (GK)',
+    subtitleTh: 'ใช้ความนิ่งและประสบการณ์ระดับสูงอ่านทางบอลและเปิดเกมรุกแม่นยำ',
+    descriptionTh: 'ผู้รักษาประตูวัยเก๋ายืนระยะลงเฝ้าเสาเป็นตัวจริงได้สบายจนถึงอายุ 40 ปี',
+    suitableFromPositions: ['GK'],
+    targetPos: 'GK',
+    canPromoteToPrimary: false,
+    statShift: { passing: 3, defending: 2 },
+    postMatchFatigueReduction: 3,
+    startingChanceBonus: 10,
+    maxAgeExtension: 2,
+  },
+];
+
+export function getAvailableLateCareerAdaptations(
+  player: PlayerProfile
+): LateCareerAdaptationOption[] {
+  const basePos = player.lateCareerAdaptation?.originalPrimaryPos ?? player.primaryPos;
+  const matched = LATE_CAREER_ADAPTATIONS.filter(
+    (opt) =>
+      opt.suitableFromPositions.includes(basePos) ||
+      opt.suitableFromPositions.includes(player.primaryPos)
+  );
+  return matched.length > 0 ? matched : LATE_CAREER_ADAPTATIONS.slice(0, 3);
+}
+
+export function previewLateCareerAdaptationOvr(
+  player: PlayerProfile,
+  option: LateCareerAdaptationOption,
+  promoteToPrimary: boolean
+): {
+  nextPrimaryPos: Position;
+  nextSecondaryPos: Position | null;
+  projectedOvr: number;
+} {
+  const alreadyAdapted = Boolean(player.lateCareerAdaptation);
+  const nextStats: PlayerStats = { ...player.stats };
+  if (!alreadyAdapted) {
+    (Object.entries(option.statShift) as [keyof PlayerStats, number][]).forEach(([k, val]) => {
+      if (val) nextStats[k] = clamp(nextStats[k] + val, 30, 99);
+    });
+  }
+  const willPromote =
+    promoteToPrimary && option.canPromoteToPrimary && option.targetPos !== player.primaryPos;
+  const nextPrimaryPos = willPromote ? option.targetPos : player.primaryPos;
+  const nextSecondaryPos = willPromote
+    ? player.primaryPos
+    : option.targetPos !== player.primaryPos
+    ? option.targetPos
+    : player.secondaryPos;
+  return {
+    nextPrimaryPos,
+    nextSecondaryPos,
+    projectedOvr: calculateOvr(nextStats, nextPrimaryPos),
+  };
+}
+
+export function applyLateCareerAdaptation(
+  save: CareerSave,
+  roleId: string,
+  promoteToPrimary: boolean
+): { ok: true; nextSave: CareerSave; ovrDelta: number } | { ok: false; error: string } {
+  const { player } = save;
+  if (player.age < 31) {
+    return {
+      ok: false,
+      error: 'ระบบปรับบทบาทช่วงปลายอาชีพปลดล็อกเมื่อนักเตะอายุครบ 31 ปีขึ้นไป',
+    };
+  }
+  const option = LATE_CAREER_ADAPTATIONS.find((o) => o.id === roleId);
+  if (!option) {
+    return { ok: false, error: 'ไม่พบรูปแบบบทบาทที่เลือก' };
+  }
+  const willPromote =
+    promoteToPrimary && option.canPromoteToPrimary && option.targetPos !== player.primaryPos;
+  if (
+    player.lateCareerAdaptation &&
+    player.lateCareerAdaptation.roleId === roleId &&
+    player.lateCareerAdaptation.promotedToPrimary === willPromote
+  ) {
+    return { ok: false, error: 'คุณกำลังเล่นในบทบาทนี้อยู่แล้ว' };
+  }
+
+  const alreadyAdapted = Boolean(player.lateCareerAdaptation);
+  const nextStats: PlayerStats = { ...player.stats };
+  if (!alreadyAdapted) {
+    (Object.entries(option.statShift) as [keyof PlayerStats, number][]).forEach(([k, val]) => {
+      if (val) nextStats[k] = clamp(nextStats[k] + val, 30, 99);
+    });
+  }
+
+  const originalPrimaryPos = player.lateCareerAdaptation?.originalPrimaryPos ?? player.primaryPos;
+  const nextPrimaryPos = willPromote ? option.targetPos : player.primaryPos;
+  const nextSecondaryPos = willPromote
+    ? player.primaryPos
+    : option.targetPos !== player.primaryPos
+    ? option.targetPos
+    : player.secondaryPos;
+  const nextOvr = calculateOvr(nextStats, nextPrimaryPos);
+  const ovrDelta = nextOvr - player.ovr;
+
+  const adaptationRecord: LateCareerAdaptation = {
+    roleId: option.id,
+    titleTh: option.titleTh,
+    subtitleTh: option.subtitleTh,
+    originalPrimaryPos,
+    adaptedTargetPos: option.targetPos,
+    promotedToPrimary: willPromote,
+    postMatchFatigueReduction: option.postMatchFatigueReduction,
+    startingChanceBonus: option.startingChanceBonus,
+    maxAgeExtension: option.maxAgeExtension,
+    adaptedSeason: save.season,
+    adaptedAge: player.age,
+  };
+
+  const nextPlayer: PlayerProfile = {
+    ...player,
+    primaryPos: nextPrimaryPos,
+    secondaryPos: nextSecondaryPos,
+    stats: nextStats,
+    ovr: nextOvr,
+    peakOvr: Math.max(player.peakOvr ?? player.ovr, nextOvr),
+    morale: clamp(player.morale + 4, 10, 100),
+    lateCareerAdaptation: adaptationRecord,
+  };
+
+  const logEntry: CareerLogEntry = {
+    id: `role_adapt_${save.season}_${save.week}_${Date.now()}`,
+    season: save.season,
+    week: save.week,
+    type: 'TRAINING',
+    text: `ปรับบทบาทช่วงปลายอาชีพเป็น "${option.titleTh}" (${
+      willPromote ? `ตำแหน่งหลักใหม่ ${nextPrimaryPos}` : `ตำแหน่งรอง ${option.targetPos}`
+    }) · ยืดเพดานค้าแข้งถึง 40 ปี`,
+  };
+
+  const nextSquad = save.clubSquad
+    ? ensureSquadBonds(nextPlayer, save.clubSquad)
+    : save.clubSquad;
+
+  return {
+    ok: true,
+    ovrDelta,
+    nextSave: {
+      ...save,
+      player: nextPlayer,
+      clubSquad: nextSquad,
+      careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
+    },
+  };
+}
+
 export interface AgeCurveProfile {
   phase: CareerPhase;
   ageRangeLabel: string;
@@ -464,7 +1131,7 @@ export function getAgeCurveProfile(age: number): AgeCurveProfile {
       phase: 'prospect',
       ageRangeLabel: '17–22 ปี',
       titleTh: 'ช่วงดาวรุ่ง (Wonderkid)',
-      subtitleTh: 'พัฒนาไวจากการซ้อมและลงสนาม',
+      subtitleTh: 'พัฒนาไวจากการซ้อมและลงสนาม · ฟื้นตัวไว',
       growthHintTh: 'มีโอกาสได้โบนัสค่าพลัง +1 จากการซ้อมเข้มข้นและลงเล่นสม่ำเสมอ',
       trainingBonusChance: 0.42,
       postMatchGrowthChance: 0.78,
@@ -476,19 +1143,33 @@ export function getAgeCurveProfile(age: number): AgeCurveProfile {
       ageRangeLabel: '23–29 ปี',
       titleTh: 'ช่วงพีค (Prime Era)',
       subtitleTh: 'สภาพร่างกายเต็ม 100% · ดึงศักยภาพ POT เต็มพิกัด',
-      growthHintTh: 'ฟื้นตัวไว รักษาความฟิตได้ยอดเยี่ยม และพัฒนาถึงเพดาน POT เต็ม 100%',
+      growthHintTh:
+        'ฟื้นตัวไว รักษาความฟิตได้ยอดเยี่ยม และพัฒนาถึงเพดาน POT เต็ม 100% (อายุ 28+ ปลดล็อกเวชศาสตร์การกีฬา)',
       trainingBonusChance: 0.16,
       postMatchGrowthChance: 0.62,
     };
   }
+  if (age <= 34) {
+    return {
+      phase: 'veteran',
+      ageRangeLabel: '30–34 ปี',
+      titleTh: 'ช่วงจอมเก๋า (Veteran Prime)',
+      subtitleTh: 'PAC/DRI เริ่มลดและล้าหลังเกมไวขึ้น · PAS & ความนิ่งพุ่งสูง',
+      growthHintTh:
+        'ใช้เวชศาสตร์การกีฬา (Bio-Hacking) ชะลอพลังตก และอายุ 31+ ปรับตำแหน่งใหม่เพื่อยืดอาชีพถึง 40 ปี',
+      trainingBonusChance: 0,
+      postMatchGrowthChance: 0.45,
+    };
+  }
   return {
     phase: 'veteran',
-    ageRangeLabel: '30+ ปี',
-    titleTh: 'ช่วงจอมเก๋า (Veteran)',
-    subtitleTh: 'สปีด/กายภาพเริ่มลดตามวัย · ชดเชยด้วยเซนส์บอลและ Passing',
-    growthHintTh: 'ประสบการณ์ช่วยยกระดับฟอร์มในสนาม (จ้างโค้ชฟิตเนสช่วยชะลอค่าพลังตกได้)',
+    ageRangeLabel: '35–40 ปี',
+    titleTh: 'ช่วงบั้นปลายระดับตำนาน (Late-Career Icon)',
+    subtitleTh: 'ร่างกายตกรวดเร็วแต่สมองบอลและ Composure ระดับปรมาจารย์',
+    growthHintTh:
+      'อาศัยโปรแกรม Bio-Hacking และบทบาทที่ปรับใหม่เพื่อรักษาตำแหน่งตัวจริงจนถึงวัย 38–40 ปี',
     trainingBonusChance: 0,
-    postMatchGrowthChance: 0.45,
+    postMatchGrowthChance: 0.35,
   };
 }
 
@@ -1014,6 +1695,8 @@ export function createNewCareer(
     individualAwards: [],
     peakOvr: ovr,
     isClubCaptain: false,
+    longevityPrograms: [],
+    lateCareerAdaptation: null,
   };
 
   const contract: Contract = {
@@ -1341,6 +2024,9 @@ export function migrateSave(raw: CareerSave): CareerSave {
       typeof raw.contract.seasonsAtCurrentClub === 'number'
         ? raw.contract.seasonsAtCurrentClub
         : inferredSeasonsAtClub,
+    tacticalFreedomUnlocked:
+      Boolean(raw.contract.tacticalFreedomUnlocked) || (raw.contract.managerRelation ?? 75) >= 100,
+    preferredProposedPos: raw.contract.preferredProposedPos ?? null,
   };
 
   const seenOfferClubs = new Set<string>();
@@ -1464,6 +2150,10 @@ export function migrateSave(raw: CareerSave): CareerSave {
     peakOvr: Math.max(raw.player.peakOvr ?? 0, raw.player.ovr || 50),
     isClubCaptain: Boolean(raw.player.isClubCaptain),
     captaincyAppointedSeason: raw.player.captaincyAppointedSeason,
+    longevityPrograms: Array.isArray(raw.player.longevityPrograms)
+      ? raw.player.longevityPrograms.filter((p) => p && p.remainingWeeks > 0)
+      : [],
+    lateCareerAdaptation: raw.player.lateCareerAdaptation ?? null,
   };
 
   const seenRumorClubs = new Set<string>();
@@ -1637,6 +2327,8 @@ export function getTrainingProjection(
     trainingBoostActive?: boolean;
     staffFatigueReduction?: number;
     staffInjuryReductionPct?: number;
+    playerAge?: number;
+    chronicInjuryReductionPct?: number;
   }
 ): { fatigueDelta: number; injuryRisk: number } {
   if (focus === 'recovery') {
@@ -1650,13 +2342,17 @@ export function getTrainingProjection(
   }
   const baseGain = intensity === 'light' ? 8 : intensity === 'normal' ? 15 : 25;
   const staffCut = options?.staffFatigueReduction ?? 0;
+  const age = options?.playerAge ?? 22;
+  const veteranTrainExtraFatigue = age >= 34 ? 3 : age >= 30 ? 2 : 0;
   const fatigueGain = Math.max(
     3,
-    baseGain - (options?.trainingBoostActive ? 4 : 0) - staffCut
+    baseGain + veteranTrainExtraFatigue - (options?.trainingBoostActive ? 4 : 0) - staffCut
   );
   const projectedFatigue = fatigue + fatigueGain;
+  const chronicAgeRisk =
+    age >= 35 ? (intensity === 'intense' ? 8 : 4) : age >= 30 ? (intensity === 'intense' ? 5 : 2) : 0;
   const rawRisk =
-    intensity === 'intense'
+    (intensity === 'intense'
       ? projectedFatigue > 78
         ? 42
         : projectedFatigue > 60
@@ -1664,11 +2360,15 @@ export function getTrainingProjection(
         : 6
       : projectedFatigue > 88
       ? 22
-      : 2;
+      : 2) + chronicAgeRisk;
 
   const shieldFactor = options?.injuryShieldActive ? 0.25 : 1;
   const staffFactor = 1 - Math.min(0.65, (options?.staffInjuryReductionPct ?? 0) / 100);
-  const injuryRisk = Math.max(0, Math.round(rawRisk * shieldFactor * staffFactor));
+  const longevityFactor = 1 - Math.min(0.75, (options?.chronicInjuryReductionPct ?? 0) / 100);
+  const injuryRisk = Math.max(
+    0,
+    Math.round(rawRisk * shieldFactor * staffFactor * longevityFactor)
+  );
 
   return {
     fatigueDelta: fatigueGain,
@@ -1697,11 +2397,14 @@ function selectRecommendedSkillForPlayer(player: PlayerProfile): keyof PlayerSta
 export function calculateSmartAutoTraining(player: PlayerProfile): SmartTrainingRecommendation {
   const { fatigue, morale } = player;
   const staffSummary = getPersonalStaffSummary(player);
+  const longevitySummary = getLongevitySummary(player);
   const buffOpts = {
     injuryShieldActive: player.injuryShieldActive,
     trainingBoostActive: player.trainingBoostActive,
     staffFatigueReduction: staffSummary.trainingFatigueReduction,
     staffInjuryReductionPct: staffSummary.trainingInjuryReductionPct,
+    playerAge: player.age,
+    chronicInjuryReductionPct: longevitySummary.chronicInjuryReductionPct,
   };
   const lightCheck = getTrainingProjection(fatigue, 'pace', 'light', buffOpts);
   const normalCheck = getTrainingProjection(fatigue, 'pace', 'normal', buffOpts);
@@ -1795,11 +2498,14 @@ export function performTraining(
 
   const hasBoost = Boolean(player.trainingBoostActive);
   const hasShield = Boolean(player.injuryShieldActive);
+  const longevitySummary = getLongevitySummary(player);
   const projection = getTrainingProjection(player.fatigue, focus, intensity, {
     injuryShieldActive: hasShield,
     trainingBoostActive: hasBoost,
     staffFatigueReduction: staffSummary.trainingFatigueReduction,
     staffInjuryReductionPct: staffSummary.trainingInjuryReductionPct,
+    playerAge: player.age,
+    chronicInjuryReductionPct: longevitySummary.chronicInjuryReductionPct,
   });
   const fatigueGain = projection.fatigueDelta;
   const projectedFatigue = player.fatigue + fatigueGain;
@@ -2419,7 +3125,8 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     player.ovr,
     club.prestige,
     contract.role,
-    contract.managerRelation ?? 75
+    contract.managerRelation ?? 75,
+    player.lateCareerAdaptation?.startingChanceBonus ?? 0
   );
   const benchedByFallout =
     (contract.managerRelation ?? 75) < 35 && Math.random() < 0.45;
@@ -2516,11 +3223,8 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     (contract.role === 'Key Player' ? 1 : contract.role === 'Rotation' ? 0.8 : 0.65) *
     (startingChance >= 70 ? 1 : startingChance >= 45 ? 0.85 : 0.72);
   const ovrEdge = (effectiveProfile.effectiveOvr - league.difficulty * 0.85) * 0.014;
-  const veteranComposureBonus =
-    player.age >= 30
-      ? Math.min(3.4, (player.age - 29) * 0.52) +
-        (effectiveProfile.stats.passing >= 76 ? 1.4 : 0)
-      : 0;
+  const composureProfile = getVeteranComposureProfile(player);
+  const veteranComposureBonus = composureProfile.ratingPerfBonus;
   const perfScore = clamp(
     66 +
       (effectiveProfile.effectiveOvr - opponent.prestige) * 0.55 +
@@ -2685,6 +3389,9 @@ function finalizePlayedMatch(
     rating: number;
     events: MatchEvent[];
     hasRedCard?: boolean;
+    managerInstruction?: ManagerInstruction | null;
+    halfTimeTactic?: HalfTimeTacticId;
+    tacticalReport?: MatchTacticalReport;
   }
 ): CareerSave {
   const { player, contract, season, week } = save;
@@ -2747,14 +3454,20 @@ function finalizePlayedMatch(
   const activeTactic: TacticalStyle = save.teamTactic ?? 'possession';
   const tacticFatigueDelta = TACTICS_META[activeTactic].fatigueDelta;
   const staffSummary = getPersonalStaffSummary(player);
+  const longevitySummary = getLongevitySummary(player);
+  const veteranFatiguePenalty = getVeteranFatiguePenalty(player);
+  const adaptationFatigueCut = player.lateCareerAdaptation?.postMatchFatigueReduction ?? 0;
   const nextOvr = calculateOvr(nextStats, player.primaryPos);
   const moraleShift = teamScore > opponentScore ? 4 : teamScore === opponentScore ? 1 : -3;
   const nextFatigue = clamp(
     player.fatigue +
       (contract.role === 'Key Player' ? 12 : 8) -
       4 +
+      veteranFatiguePenalty +
       tacticFatigueDelta -
-      staffSummary.postMatchFatigueReduction,
+      staffSummary.postMatchFatigueReduction -
+      longevitySummary.postMatchFatigueReduction -
+      adaptationFatigueCut,
     0,
     100
   );
@@ -2803,7 +3516,13 @@ function finalizePlayedMatch(
 
   let postMatchInjuryWeeks = player.injuryWeeks;
   let postMatchPendingInjury: PendingInjuryEvent | null = save.pendingInjuryEvent ?? null;
-  if (postMatchInjuryWeeks === 0 && nextFatigue >= 82 && Math.random() < 0.14) {
+  const chronicRiskFactor = 1 - Math.min(0.75, longevitySummary.chronicInjuryReductionPct / 100);
+  const agePostMatchInjuryBase = player.age >= 34 ? 0.19 : player.age >= 30 ? 0.16 : 0.14;
+  if (
+    postMatchInjuryWeeks === 0 &&
+    nextFatigue >= 82 &&
+    Math.random() < agePostMatchInjuryBase * chronicRiskFactor
+  ) {
     postMatchInjuryWeeks = Math.random() < 0.35 ? 2 : 1;
   }
 
@@ -2946,6 +3665,7 @@ function finalizePlayedMatch(
     ...baseMatchResult,
     socialFeed,
     pressQuestion,
+    halfTimeTacticUsed: params.halfTimeTactic,
   };
 
   const logEntries: CareerLogEntry[] = [
@@ -3042,6 +3762,28 @@ function finalizePlayedMatch(
       ? {
           ...sponsorEval.nextSave.lastMatch,
           sponsorReport: sponsorEval.report,
+        }
+      : null,
+  };
+
+  const instrEval = evaluateManagerInstructionResult(
+    postMatchSave,
+    params.managerInstruction ?? null,
+    {
+      rating,
+      playerGoals,
+      goalsConceded: opponentScore,
+      hasRedCard,
+      tacticalReport: params.tacticalReport,
+      events,
+    }
+  );
+  postMatchSave = {
+    ...instrEval.nextSave,
+    lastMatch: instrEval.nextSave.lastMatch
+      ? {
+          ...instrEval.nextSave.lastMatch,
+          managerInstructionResult: instrEval.result,
         }
       : null,
   };
@@ -3262,7 +4004,8 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
     player.ovr,
     club.prestige,
     contract.role,
-    contract.managerRelation ?? 75
+    contract.managerRelation ?? 75,
+    player.lateCareerAdaptation?.startingChanceBonus ?? 0
   );
 
   // Pick 4 or 5 distinct minutes across match phases
@@ -3293,11 +4036,12 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
   const teamFormation: FormationType = save.teamFormation ?? '4-3-3';
   const teamTactic: TacticalStyle = save.teamTactic ?? 'possession';
   const oppTactics = getOpponentClubTactics(opponent);
-  const roleFit = resolvePlayerSlotInFormation(teamFormation, player.primaryPos, player.secondaryPos);
+  const effMatchPos = getEffectiveMatchPosition(save);
+  const roleFit = resolvePlayerSlotInFormation(teamFormation, effMatchPos.primary, effMatchPos.secondary);
 
-  const isAtk = ['ST', 'LW', 'RW', 'CAM'].includes(player.primaryPos);
-  const isMid = ['CM', 'CDM'].includes(player.primaryPos);
-  const isGk = player.primaryPos === 'GK';
+  const isAtk = ['ST', 'LW', 'RW', 'CAM'].includes(effMatchPos.primary);
+  const isMid = ['CM', 'CDM'].includes(effMatchPos.primary);
+  const isGk = effMatchPos.primary === 'GK';
 
   const basePool: MatchDecisionCategory[] = isGk
     ? ['GK_SAVE', 'GK_SAVE', 'DEFEND_DUEL', 'FINAL_PASS', 'FREE_KICK']
@@ -3384,6 +4128,7 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
 
   const spotlight = detectMatchSpotlight(save, club, opponent);
   const chemistry = getTeamChemistrySummary(player, save.clubSquad ?? []);
+  const managerInstruction = getPreMatchManagerInstruction(save, opponent);
 
   return {
     week,
@@ -3404,6 +4149,7 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
     spotlight,
     chemistryBonusPct: Math.round(chemistry.decisionSuccessBonus * 100),
     isClubCaptain: Boolean(player.isClubCaptain),
+    managerInstruction,
   };
 }
 
@@ -3612,11 +4358,12 @@ export function evaluateDecisionOptionProb(
   plan: LiveMatchPlan,
   prompt: MatchDecisionPrompt,
   option: MatchDecisionOption,
-  matchContext?: { captainShoutActive?: boolean }
+  matchContext?: { captainShoutActive?: boolean; halfTimeTactic?: HalfTimeTacticId }
 ): {
   baseProbPct: number;
   traitBonusPct: number;
   captainShoutBonusPct: number;
+  halfTimeTacticBonusPct: number;
   finalProbPct: number;
   triggeredTraits: PlayerTraitDef[];
 } {
@@ -3647,6 +4394,40 @@ export function evaluateDecisionOptionProb(
     }
   }
 
+  let halfTimeTacticBonusPct = 0;
+  if (prompt.minute > 45 && matchContext?.halfTimeTactic) {
+    if (matchContext.halfTimeTactic === 'all_out_attack') {
+      if (option.actionKind === 'shoot' || option.actionKind === 'dribble' || option.actionKind === 'pass') {
+        halfTimeTacticBonusPct = 6;
+      } else if (
+        prompt.category === 'DEFEND_DUEL' ||
+        prompt.category === 'GK_SAVE' ||
+        option.actionKind === 'tackle' ||
+        option.actionKind === 'intercept' ||
+        option.actionKind === 'save'
+      ) {
+        halfTimeTacticBonusPct = -5;
+      }
+    } else if (matchContext.halfTimeTactic === 'balanced') {
+      if (option.actionKind === 'pass' || option.actionKind === 'tackle' || option.actionKind === 'dribble') {
+        halfTimeTacticBonusPct = 2;
+      }
+    } else if (matchContext.halfTimeTactic === 'counter_attack') {
+      if (
+        prompt.category === 'DEFEND_DUEL' ||
+        prompt.category === 'GK_SAVE' ||
+        option.actionKind === 'tackle' ||
+        option.actionKind === 'intercept' ||
+        option.actionKind === 'save' ||
+        prompt.category === 'FINAL_PASS'
+      ) {
+        halfTimeTacticBonusPct = 7;
+      } else if (option.actionKind === 'shoot') {
+        halfTimeTacticBonusPct = -2;
+      }
+    }
+  }
+
   const chemistryBonus = (plan.chemistryBonusPct ?? 0) / 100;
   const pressurePenalty = player.nextMatchPressure ? -0.04 : 0;
   const baseProb = Math.max(
@@ -3669,13 +4450,33 @@ export function evaluateDecisionOptionProb(
   const traitBonusPct = triggeredTraits.reduce((sum, t) => sum + t.bonusPct, 0);
   const captainShoutBonusPct =
     plan.isClubCaptain && matchContext?.captainShoutActive ? 9 : 0;
+  const composureProfile = getVeteranComposureProfile(player);
+  const appliesVeteranComposure =
+    player.age >= 30 &&
+    (option.actionKind === 'pass' ||
+      prompt.category === 'FINAL_PASS' ||
+      prompt.category === 'PENALTY' ||
+      prompt.category === 'FREE_KICK' ||
+      prompt.category === 'GK_SAVE');
+  const veteranComposurePct = appliesVeteranComposure ? composureProfile.decisionComposurePct : 0;
   const baseProbPct = Math.round(baseProb * 100);
-  const finalProbPct = Math.min(96, baseProbPct + traitBonusPct + captainShoutBonusPct);
+  const finalProbPct = Math.max(
+    18,
+    Math.min(
+      96,
+      baseProbPct +
+        traitBonusPct +
+        captainShoutBonusPct +
+        halfTimeTacticBonusPct +
+        veteranComposurePct
+    )
+  );
 
   return {
     baseProbPct,
     traitBonusPct,
     captainShoutBonusPct,
+    halfTimeTacticBonusPct,
     finalProbPct,
     triggeredTraits,
   };
@@ -3686,7 +4487,7 @@ export function resolveMatchDecision(
   plan: LiveMatchPlan,
   prompt: MatchDecisionPrompt,
   chosenOptionId: string,
-  matchContext?: { captainShoutActive?: boolean }
+  matchContext?: { captainShoutActive?: boolean; halfTimeTactic?: HalfTimeTacticId }
 ): MatchDecisionOutcome {
   const { player } = save;
   const option = prompt.options.find((o) => o.id === chosenOptionId) || prompt.options[0];
@@ -3698,7 +4499,11 @@ export function resolveMatchDecision(
       : '';
   const shoutPart =
     success && probEval.captainShoutBonusPct > 0 ? ' [กัปตันปลุกใจ]' : '';
-  const traitTag = `${traitPart}${shoutPart}`;
+  const halfTimePart =
+    success && probEval.halfTimeTacticBonusPct > 0 && matchContext?.halfTimeTactic
+      ? ` [${HALF_TIME_TACTIC_META[matchContext.halfTimeTactic].shortLabelTh}]`
+      : '';
+  const traitTag = `${traitPart}${shoutPart}${halfTimePart}`;
   const hasSpeedster = probEval.triggeredTraits.some((t) => t.id === 'speedster');
 
   const makeOutcome = (
@@ -4079,6 +4884,9 @@ export function commitInteractiveMatch(
     rating: finalRating,
     events: normalizedEvents,
     hasRedCard: summary.hasRedCard,
+    managerInstruction: plan.managerInstruction ?? null,
+    halfTimeTactic: summary.halfTimeTactic,
+    tacticalReport: summary.tacticalReport,
   });
 }
 
@@ -4103,6 +4911,21 @@ function tickWeeklyStaffAndAssets(
       });
     }
   }
+  const nextLongevity: ActiveLongevityProgram[] = [];
+  for (const prog of player.longevityPrograms || []) {
+    const rem = prog.remainingWeeks - 1;
+    if (rem > 0) {
+      nextLongevity.push({ ...prog, remainingWeeks: rem });
+    } else {
+      logs.push({
+        id: `long_exp_${prog.id}_${Date.now()}`,
+        season,
+        week,
+        type: 'TRAINING',
+        text: `โปรแกรมเวชศาสตร์การกีฬา "${prog.name}" ครบกำหนดแล้ว (ต่ออายุได้ในหมวดเวชศาสตร์ฯ)`,
+      });
+    }
+  }
   const repBonus = getWeeklyAssetReputationBonus(player);
   const nextRep = repBonus > 0 ? clamp((player.reputation ?? 40) + repBonus, 0, 99) : player.reputation;
   const hasVillaAsset = (player.ownedAssets || []).some((a) => a.tier === 'villa');
@@ -4113,6 +4936,7 @@ function tickWeeklyStaffAndAssets(
     nextPlayer: {
       ...player,
       personalStaff: nextStaff,
+      longevityPrograms: nextLongevity,
       reputation: nextRep,
       teammateRelation: nextTeammate,
     },
@@ -4128,11 +4952,18 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
     save.season,
     save.week
   );
-  const primeRecoveryDrop = rawTickedPlayer.age >= 23 && rawTickedPlayer.age <= 29 ? 3 : 2;
+  const longevitySummary = getLongevitySummary(rawTickedPlayer);
+  const primeRecoveryDrop =
+    rawTickedPlayer.age >= 23 && rawTickedPlayer.age <= 29
+      ? 3
+      : rawTickedPlayer.age >= 33
+      ? 1
+      : 2;
   const hasPoolHouseRecovery = (rawTickedPlayer.ownedAssets || []).some(
     (a) => a.tier === 'pool_house' || a.tier === 'villa'
   );
-  const weeklyRecoveryTotal = primeRecoveryDrop + (hasPoolHouseRecovery ? 2 : 0);
+  const weeklyRecoveryTotal =
+    primeRecoveryDrop + (hasPoolHouseRecovery ? 2 : 0) + longevitySummary.weeklyRecoveryBonus;
   const tickedPlayer: PlayerProfile =
     rawTickedPlayer.injuryWeeks === 0
       ? {
@@ -4216,46 +5047,51 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
     // Age Curve Season-End Progression & Decline
     let agedStats: PlayerStats = { ...tickedPlayer.stats };
     const fitnessCoachProtected = hasActiveFitnessCoach(tickedPlayer);
+    const endSeasonLongevity = getLongevitySummary(tickedPlayer);
     if (nextAge >= 30) {
       const rawPaceDrop = nextAge >= 36 ? 3 : nextAge >= 33 ? 2 : 1;
-      const rawPhysDrop = nextAge >= 36 ? 2 : nextAge >= 33 ? 1 : 1;
-      const paceDrop = fitnessCoachProtected ? Math.max(0, rawPaceDrop - 1) : rawPaceDrop;
-      const physDrop = fitnessCoachProtected
-        ? nextAge <= 33
-          ? 0
-          : Math.max(0, rawPhysDrop - 1)
-        : rawPhysDrop;
-      const passingGain = tickedPlayer.seasonApps >= 8 && agedStats.passing < 96 ? 1 : 0;
+      const rawDribDrop = nextAge >= 36 ? 2 : 1;
+      const rawPhysDrop = nextAge >= 36 ? 2 : 1;
+
+      const totalShield =
+        (fitnessCoachProtected ? 1 : 0) + endSeasonLongevity.declineShieldPoints;
+      const paceDrop = Math.max(0, rawPaceDrop - Math.ceil(totalShield * 0.5));
+      const dribDrop = Math.max(0, rawDribDrop - Math.floor((totalShield + 1) * 0.4));
+      const physDrop = Math.max(0, rawPhysDrop - Math.floor(totalShield * 0.5));
+      const passingGain = tickedPlayer.seasonApps >= 8 && agedStats.passing < 97 ? 1 : 0;
 
       agedStats = {
         ...agedStats,
         pace: clamp(agedStats.pace - paceDrop, 35, 99),
+        dribbling: clamp(agedStats.dribbling - dribDrop, 40, 99),
         physical: clamp(agedStats.physical - physDrop, 38, 99),
         passing: clamp(agedStats.passing + passingGain, 35, 99),
       };
 
       const ageSummaryParts: string[] = [];
-      if (paceDrop > 0) ageSummaryParts.push(`Pace -${paceDrop}`);
-      if (physDrop > 0) ageSummaryParts.push(`Physical -${physDrop}`);
-      if (passingGain > 0) ageSummaryParts.push(`Passing +${passingGain} (ประสบการณ์)`);
-      if (fitnessCoachProtected) ageSummaryParts.push('โค้ชฟิตเนสช่วยชะลอสภาพตก');
+      if (paceDrop > 0) ageSummaryParts.push(`PAC -${paceDrop}`);
+      if (dribDrop > 0) ageSummaryParts.push(`DRI -${dribDrop}`);
+      if (physDrop > 0) ageSummaryParts.push(`PHY -${physDrop}`);
+      if (passingGain > 0) ageSummaryParts.push(`PAS +${passingGain} (ความเก๋า)`);
+      if (totalShield > 0) ageSummaryParts.push('เวชศาสตร์การกีฬา/โค้ชช่วยชะลอพลังตก');
       if (ageSummaryParts.length > 0) {
         logs.unshift({
           id: `age_curve_${save.season}_${Date.now()}`,
           season: save.season,
           week: save.week,
           type: 'TRAINING',
-          text: `ช่วงอายุ ${nextAge} ปี (จอมเก๋า): ${ageSummaryParts.join(' · ')}`,
+          text: `ช่วงอายุ ${nextAge} ปี (วิวัฒนาการตามวัย): ${ageSummaryParts.join(' · ')}`,
         });
       }
     }
     const agedOvr = calculateOvr(agedStats, tickedPlayer.primaryPos);
     const updatedPeakOvr = Math.max(tickedPlayer.peakOvr ?? tickedPlayer.ovr, agedOvr);
 
-    const retiringNow = Boolean(save.retireAtSeasonEnd || nextAge >= 38);
+    const maxPlayingAge = getPlayerMaxPlayingAge(tickedPlayer);
+    const retiringNow = Boolean(save.retireAtSeasonEnd || nextAge >= maxPlayingAge);
     const pendingRetirement = retiringNow
       ? {
-          forcedByMaxAge: nextAge >= 38 && !save.retireAtSeasonEnd,
+          forcedByMaxAge: nextAge >= maxPlayingAge && !save.retireAtSeasonEnd,
           finalSeason: save.season,
           retiredAge: nextAge,
         }
@@ -4267,7 +5103,7 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
         week: save.week,
         type: 'TROPHY',
         text:
-          nextAge >= 38 && !save.retireAtSeasonEnd
+          nextAge >= maxPlayingAge && !save.retireAtSeasonEnd
             ? `ปิดฉากเส้นทางลูกหนังอาชีพอย่างสมเกียรติในวัย ${nextAge} ปี!`
             : `ปิดฉากฤดูกาลอำลาสนามอย่างยิ่งใหญ่ตามที่ประกาศไว้ในวัย ${nextAge} ปี!`,
       });
@@ -6298,6 +7134,8 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
       managerRelation: 80,
       boardRelation: 80,
       seasonsAtCurrentClub: 0,
+      tacticalFreedomUnlocked: false,
+      preferredProposedPos: null,
     },
     pendingOffers: [],
     transferRumors: [],
@@ -7592,6 +8430,81 @@ export const LIFESTYLE_SHOP_ITEMS: LifestyleShopItem[] = [
     fatigueDelta: -100,
     moraleDelta: 100,
   },
+
+  // 5. Pro Longevity & Sports Science Bio-Hacking (4 items)
+  {
+    id: 'longevity_sports_physio',
+    category: 'longevity',
+    name: 'นักกายภาพเวชศาสตร์การกีฬาเฉพาะทาง',
+    subtitle: 'โปรแกรมฟื้นฟูกล้ามเนื้อระดับสโมสรชั้นนำ (28+ หรือ Early Access)',
+    price: 48000,
+    earlyAccessPrice: 110000,
+    minUnlockAge: 28,
+    effectSummary: 'ลดเจ็บเรื้อรัง -35% | ลดล้าหลังเกม -3 | ชะลอพลังตก',
+    luxuryTier: 2,
+    isLongevityProgram: true,
+    durationWeeks: SEASON_TOTAL_WEEKS,
+    postMatchFatigueReduction: 3,
+    weeklyRecoveryBonus: 1,
+    chronicInjuryReductionPct: 35,
+    declineShieldPoints: 1,
+    maxAgeExtension: 0,
+  },
+  {
+    id: 'longevity_cryo_lab',
+    category: 'longevity',
+    name: 'ห้องบำบัดความเย็น Cryotherapy Lab',
+    subtitle: 'ตู้ไครโอ -110°C ส่วนตัวที่บ้านพัก (28+ หรือ Early Access)',
+    price: 85000,
+    earlyAccessPrice: 185000,
+    minUnlockAge: 28,
+    effectSummary: 'ลดล้าหลังเกม -4 | ฟื้นฟูรายสัปดาห์ +3 | ชะลอ PAC/DRI ตก',
+    luxuryTier: 3,
+    isLongevityProgram: true,
+    durationWeeks: SEASON_TOTAL_WEEKS,
+    postMatchFatigueReduction: 4,
+    weeklyRecoveryBonus: 3,
+    chronicInjuryReductionPct: 25,
+    declineShieldPoints: 2,
+    maxAgeExtension: 1,
+  },
+  {
+    id: 'longevity_bio_nutrition',
+    category: 'longevity',
+    name: 'โภชนาการระดับโมเลกุล & DNA Lab',
+    subtitle: 'อาหารและการนอนหลับเฉพาะบุคคลเพื่อยืดอายุค้าแข้ง',
+    price: 120000,
+    earlyAccessPrice: 260000,
+    minUnlockAge: 28,
+    effectSummary: 'ลดเจ็บเรื้อรัง -45% | ชะลอพลังตก | เล่นระดับสูงถึงอายุ 40 ปี',
+    luxuryTier: 4,
+    isLongevityProgram: true,
+    durationWeeks: SEASON_TOTAL_WEEKS,
+    postMatchFatigueReduction: 3,
+    weeklyRecoveryBonus: 2,
+    chronicInjuryReductionPct: 45,
+    declineShieldPoints: 2,
+    maxAgeExtension: 2,
+  },
+  {
+    id: 'longevity_hyper_stem_recovery',
+    category: 'longevity',
+    name: 'ศูนย์เวชศาสตร์ Bio-Hacking ครบวงจร',
+    subtitle: 'ออกซิเจนแรงดันสูง + ฟื้นฟูระดับเซลล์เต็มรูปแบบ',
+    price: 165000,
+    earlyAccessPrice: 350000,
+    minUnlockAge: 28,
+    effectSummary: 'ลดล้า -50% ทันที | กันเจ็บเรื้อรัง -50% | เล่นได้ถึง 40 ปี',
+    luxuryTier: 4,
+    isLongevityProgram: true,
+    fatigueDelta: -50,
+    durationWeeks: SEASON_TOTAL_WEEKS,
+    postMatchFatigueReduction: 5,
+    weeklyRecoveryBonus: 4,
+    chronicInjuryReductionPct: 50,
+    declineShieldPoints: 3,
+    maxAgeExtension: 2,
+  },
 ];
 
 export function purchaseLifestyleItem(
@@ -7602,14 +8515,17 @@ export function purchaseLifestyleItem(
   if (!item) {
     return { ok: false, error: 'ไม่พบรายการสินค้านี้ในร้านค้า' };
   }
-  if (save.bankBalance < item.price) {
-    return {
-      ok: false,
-      error: `ยอดเงินไม่เพียงพอ (ต้องการ €${item.price.toLocaleString()})`,
-    };
-  }
 
   const { player } = save;
+  const priceMeta = getShopItemEffectivePrice(item, player);
+  const actualPrice = priceMeta.price;
+
+  if (save.bankBalance < actualPrice) {
+    return {
+      ok: false,
+      error: `ยอดเงินไม่เพียงพอ (ต้องการ €${actualPrice.toLocaleString()})`,
+    };
+  }
   if (item.grantTrainingBoost && player.trainingBoostActive) {
     return {
       ok: false,
@@ -7690,6 +8606,23 @@ export function purchaseLifestyleItem(
     nextStaff = [...nextStaff.filter((s) => s.role !== item.staffRole), hiredStaff];
   }
 
+  let nextLongevity = [...(player.longevityPrograms || [])];
+  let activatedLongevity: ActiveLongevityProgram | undefined;
+  if (item.isLongevityProgram && item.durationWeeks) {
+    activatedLongevity = {
+      id: item.id,
+      name: item.name,
+      remainingWeeks: item.durationWeeks,
+      totalWeeks: item.durationWeeks,
+      postMatchFatigueReduction: item.postMatchFatigueReduction ?? 0,
+      weeklyRecoveryBonus: item.weeklyRecoveryBonus ?? 0,
+      chronicInjuryReductionPct: item.chronicInjuryReductionPct ?? 0,
+      declineShieldPoints: item.declineShieldPoints ?? 0,
+      maxAgeExtension: item.maxAgeExtension ?? 0,
+    };
+    nextLongevity = [...nextLongevity.filter((p) => p.id !== item.id), activatedLongevity];
+  }
+
   let nextAssets = [...(player.ownedAssets || [])];
   let purchasedAsset: OwnedLifestyleAsset | undefined;
   if (item.assetTier && item.weeklyReputationGain) {
@@ -7715,6 +8648,7 @@ export function purchaseLifestyleItem(
     injuryShieldActive: activatedShield ? true : player.injuryShieldActive,
     equippedGear: nextEquippedGear,
     personalStaff: nextStaff,
+    longevityPrograms: nextLongevity,
     ownedAssets: nextAssets,
   };
 
@@ -7723,7 +8657,7 @@ export function purchaseLifestyleItem(
     season: save.season,
     week: save.week,
     type: 'TRAINING',
-    text: `ลงทุนส่วนตัว €${item.price.toLocaleString()} กับ "${item.name}" (${item.effectSummary})`,
+    text: `ลงทุนส่วนตัว €${actualPrice.toLocaleString()} กับ "${item.name}" (${item.effectSummary})`,
   };
 
   const nextSquad =
@@ -7740,7 +8674,7 @@ export function purchaseLifestyleItem(
         ...save,
         player: nextPlayer,
         clubSquad: nextSquad,
-        bankBalance: save.bankBalance - item.price,
+        bankBalance: save.bankBalance - actualPrice,
         careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
       },
       { kind: 'OFF_PITCH' }
@@ -7761,6 +8695,7 @@ export function purchaseLifestyleItem(
       activatedShield,
       equippedGear,
       hiredStaff,
+      activatedLongevity,
       purchasedAsset,
       message: `อัปเกรด "${item.name}" สำเร็จ!`,
     },
@@ -9661,8 +10596,17 @@ export function commitNationalTeamMatch(
   };
 
   const hasPrivateJet = (player.ownedAssets || []).some((a) => a.tier === 'private_jet');
+  const longevitySummary = getLongevitySummary(player);
+  const veteranFatiguePenalty = getVeteranFatiguePenalty(player);
+  const adaptationFatigueCut = player.lateCareerAdaptation?.postMatchFatigueReduction ?? 0;
   const nextFatigue = clamp(
-    player.fatigue + 9 - staffSummary.postMatchFatigueReduction - (hasPrivateJet ? 4 : 0),
+    player.fatigue +
+      9 +
+      veteranFatiguePenalty -
+      staffSummary.postMatchFatigueReduction -
+      longevitySummary.postMatchFatigueReduction -
+      adaptationFatigueCut -
+      (hasPrivateJet ? 4 : 0),
     0,
     100
   );
@@ -10552,7 +11496,8 @@ export function prepareEuropeanLiveMatch(save: CareerSave): LiveMatchPlan | null
     effectiveProfile.effectiveOvr,
     club.prestige,
     save.contract.role,
-    save.contract.managerRelation ?? 75
+    save.contract.managerRelation ?? 75,
+    save.player.lateCareerAdaptation?.startingChanceBonus ?? 0
   );
 
   const virtualLeague: League = {
@@ -10566,15 +11511,16 @@ export function prepareEuropeanLiveMatch(save: CareerSave): LiveMatchPlan | null
   const teamFormation: FormationType = save.teamFormation ?? '4-3-3';
   const teamTactic: TacticalStyle = save.teamTactic ?? 'possession';
   const oppTactics = getOpponentClubTactics(opponent);
+  const effMatchPos = getEffectiveMatchPosition(save);
   const roleFit = resolvePlayerSlotInFormation(
     teamFormation,
-    save.player.primaryPos,
-    save.player.secondaryPos
+    effMatchPos.primary,
+    effMatchPos.secondary
   );
 
-  const isAtk = ['ST', 'LW', 'RW', 'CAM'].includes(save.player.primaryPos);
-  const isMid = ['CM', 'CDM'].includes(save.player.primaryPos);
-  const isGk = save.player.primaryPos === 'GK';
+  const isAtk = ['ST', 'LW', 'RW', 'CAM'].includes(effMatchPos.primary);
+  const isMid = ['CM', 'CDM'].includes(effMatchPos.primary);
+  const isGk = effMatchPos.primary === 'GK';
   const pool: MatchDecisionCategory[] = isGk
     ? ['GK_SAVE', 'GK_SAVE', 'DEFEND_DUEL', 'FINAL_PASS', 'FREE_KICK']
     : isAtk
@@ -10621,6 +11567,7 @@ export function prepareEuropeanLiveMatch(save: CareerSave): LiveMatchPlan | null
   }
 
   const chemistry = getTeamChemistrySummary(save.player, save.clubSquad ?? []);
+  const managerInstruction = getPreMatchManagerInstruction(save, opponent);
 
   return {
     week: save.week,
@@ -10656,6 +11603,7 @@ export function prepareEuropeanLiveMatch(save: CareerSave): LiveMatchPlan | null
     euroRoundLabel: pending.roundLabel,
     euroBonusMoney: pending.bonusMoney,
     euroReputationBonus: pending.reputationBonus,
+    managerInstruction,
   };
 }
 
@@ -10908,8 +11856,17 @@ export function commitEuropeanMatch(
     (motm ? 1 : 0);
 
   const hasPrivateJet = (player.ownedAssets || []).some((a) => a.tier === 'private_jet');
+  const longevitySummary = getLongevitySummary(player);
+  const veteranFatiguePenalty = getVeteranFatiguePenalty(player);
+  const adaptationFatigueCut = player.lateCareerAdaptation?.postMatchFatigueReduction ?? 0;
   const nextFatigue = clamp(
-    player.fatigue + 7 - staffSummary.postMatchFatigueReduction - (hasPrivateJet ? 3 : 0),
+    player.fatigue +
+      7 +
+      veteranFatiguePenalty -
+      staffSummary.postMatchFatigueReduction -
+      longevitySummary.postMatchFatigueReduction -
+      adaptationFatigueCut -
+      (hasPrivateJet ? 3 : 0),
     0,
     100
   );
@@ -10970,6 +11927,7 @@ export function commitEuropeanMatch(
       isEuropeanCup: true,
       competitionLabel,
     }),
+    halfTimeTacticUsed: summary.halfTimeTactic,
   };
 
   const logs: CareerLogEntry[] = [
@@ -11068,6 +12026,28 @@ export function commitEuropeanMatch(
       ? {
           ...spEuroPost.nextSave.lastMatch,
           sponsorReport: spEuroPost.report,
+        }
+      : null,
+  };
+
+  const euroInstrEval = evaluateManagerInstructionResult(
+    nextSave,
+    plan.managerInstruction ?? null,
+    {
+      rating: finalRating,
+      playerGoals,
+      goalsConceded: opponentScore,
+      hasRedCard,
+      tacticalReport: summary.tacticalReport,
+      events: summary.events,
+    }
+  );
+  nextSave = {
+    ...euroInstrEval.nextSave,
+    lastMatch: euroInstrEval.nextSave.lastMatch
+      ? {
+          ...euroInstrEval.nextSave.lastMatch,
+          managerInstructionResult: euroInstrEval.result,
         }
       : null,
   };

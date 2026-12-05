@@ -153,6 +153,10 @@ export interface PlayerProfile {
   isClubCaptain?: boolean;
   /** Season number when appointed Club Captain at current club */
   captaincyAppointedSeason?: number;
+  /** Active Pro Longevity & Sports Science bio-hacking protocols */
+  longevityPrograms?: ActiveLongevityProgram[];
+  /** Late-career role/position adaptation chosen at age 31+ */
+  lateCareerAdaptation?: LateCareerAdaptation | null;
 }
 
 export interface Club {
@@ -216,6 +220,10 @@ export interface Contract {
   lastRequestVerdict?: string;
   /** Number of completed seasons played at current club */
   seasonsAtCurrentClub?: number;
+  /** Unlocked when Manager Trust (managerRelation) reaches 100% at current club */
+  tacticalFreedomUnlocked?: boolean;
+  /** Preferred tactical position proposed to & approved by the coach once Trust reaches 100% */
+  preferredProposedPos?: Position | null;
 }
 
 export type TransferReason =
@@ -546,8 +554,49 @@ export type ShopItemCategory =
   | 'staff'
   | 'assets'
   | 'recovery'
+  | 'longevity'
   | 'training'
   | 'lifestyle';
+
+export interface ActiveLongevityProgram {
+  id: string;
+  name: string;
+  remainingWeeks: number;
+  totalWeeks: number;
+  postMatchFatigueReduction: number;
+  weeklyRecoveryBonus: number;
+  chronicInjuryReductionPct: number;
+  declineShieldPoints: number;
+  maxAgeExtension: number;
+}
+
+export interface LateCareerAdaptationOption {
+  id: string;
+  titleTh: string;
+  subtitleTh: string;
+  descriptionTh: string;
+  suitableFromPositions: Position[];
+  targetPos: Position;
+  canPromoteToPrimary: boolean;
+  statShift: Partial<PlayerStats>;
+  postMatchFatigueReduction: number;
+  startingChanceBonus: number;
+  maxAgeExtension: number;
+}
+
+export interface LateCareerAdaptation {
+  roleId: string;
+  titleTh: string;
+  subtitleTh: string;
+  originalPrimaryPos: Position;
+  adaptedTargetPos: Position;
+  promotedToPrimary: boolean;
+  postMatchFatigueReduction: number;
+  startingChanceBonus: number;
+  maxAgeExtension: number;
+  adaptedSeason: number;
+  adaptedAge: number;
+}
 
 export interface LifestyleShopItem {
   id: string;
@@ -555,6 +604,9 @@ export interface LifestyleShopItem {
   name: string;
   subtitle: string;
   price: number;
+  /** Early-access wealth price when player is under minUnlockAge (e.g. < 28) */
+  earlyAccessPrice?: number;
+  minUnlockAge?: number;
   effectSummary: string;
   luxuryTier?: 1 | 2 | 3 | 4;
   fatigueDelta?: number;
@@ -577,6 +629,12 @@ export interface LifestyleShopItem {
   trainingInjuryReductionPct?: number;
   trainingBonusStatChance?: number;
   slowsVeteranDecline?: boolean;
+  /** Pro Longevity & Bio-Hacking fields */
+  isLongevityProgram?: boolean;
+  weeklyRecoveryBonus?: number;
+  chronicInjuryReductionPct?: number;
+  declineShieldPoints?: number;
+  maxAgeExtension?: number;
   /** Real estate & vehicle asset fields */
   assetTier?: LifestyleAssetTier;
   weeklyReputationGain?: number;
@@ -597,6 +655,7 @@ export interface ShopPurchaseResult {
   activatedShield: boolean;
   equippedGear?: EquippedGearBuff;
   hiredStaff?: PersonalStaffContract;
+  activatedLongevity?: ActiveLongevityProgram;
   purchasedAsset?: OwnedLifestyleAsset;
   message: string;
 }
@@ -1044,6 +1103,8 @@ export interface MatchResult {
   socialFeed?: PostMatchSocialPost[];
   pressQuestion?: BigMatchPressQuestion | null;
   sponsorReport?: SponsorMatchReport;
+  managerInstructionResult?: ManagerInstructionResult | null;
+  halfTimeTacticUsed?: HalfTimeTacticId;
 }
 
 export type MatchDecisionCategory =
@@ -1137,6 +1198,49 @@ export interface LiveMatchPlan {
   euroBonusMoney?: number;
   euroReputationBonus?: number;
   isClubCaptain?: boolean;
+  managerInstruction?: ManagerInstruction | null;
+}
+
+export type ManagerInstructionId =
+  | 'half_space_finish'
+  | 'midfield_tempo'
+  | 'high_press_defend'
+  | 'disciplined_play';
+
+export interface ManagerInstruction {
+  id: ManagerInstructionId;
+  titleTh: string;
+  subtitleTh: string;
+  conditionLabelTh: string;
+  managerReasonTh: string;
+  targetCount?: number;
+  ratingTarget?: number;
+  trustReward: number;
+  moraleReward: number;
+}
+
+export type HalfTimeTacticId = 'all_out_attack' | 'balanced' | 'counter_attack';
+
+export interface MatchTacticalReport {
+  shotsOnTarget: number;
+  passesCompleted: number;
+  tacklesWon: number;
+  userYellows: number;
+  userReds: number;
+  playerYellows: number;
+  playerReds: number;
+  goalsConceded: number;
+}
+
+export interface ManagerInstructionResult {
+  instruction: ManagerInstruction;
+  completed: boolean;
+  progressSummaryTh: string;
+  trustDelta: number;
+  moraleDelta: number;
+  trustBefore: number;
+  trustAfter: number;
+  unlockedTacticalProposalNow: boolean;
 }
 
 export interface InteractiveMatchSummary {
@@ -1148,6 +1252,8 @@ export interface InteractiveMatchSummary {
   rating: number;
   events: MatchEvent[];
   hasRedCard?: boolean;
+  halfTimeTactic?: HalfTimeTacticId;
+  tacticalReport?: MatchTacticalReport;
 }
 
 export interface CareerLogEntry {
