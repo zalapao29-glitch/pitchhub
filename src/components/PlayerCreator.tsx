@@ -21,6 +21,7 @@ import {
   pickStarterClub,
 } from '../utils/engine';
 import { sfx } from '../utils/audio';
+import { AudioControlButton } from './AudioControlButton';
 import { ClubBadge } from './ClubBadge';
 import { PlayerAvatar } from './PlayerAvatar';
 
@@ -200,7 +201,10 @@ export const PlayerCreator: React.FC<PlayerCreatorProps> = ({ onBack, onComplete
       <header className="sticky top-0 z-20 bg-[#0B1117]/95 backdrop-blur-sm border-b border-slate-800 px-3 sm:px-6 py-2.5 sm:py-3.5 flex items-center justify-between gap-2 sm:gap-4">
         <button
           type="button"
-          onClick={onBack}
+          onClick={() => {
+            sfx.playTap();
+            onBack();
+          }}
           className="min-h-[44px] px-2 inline-flex items-center gap-1.5 text-xs sm:text-sm text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
@@ -210,14 +214,17 @@ export const PlayerCreator: React.FC<PlayerCreatorProps> = ({ onBack, onComplete
         <div className="text-sm sm:text-lg font-bold tracking-tight text-white truncate">
           สร้างนักเตะใหม่
         </div>
-        <button
-          type="button"
-          onClick={handleRandomizeAvatar}
-          className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Shuffle className="w-3.5 h-3.5" />
-          สุ่มหน้าตา
-        </button>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleRandomizeAvatar}
+            className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Shuffle className="w-3.5 h-3.5" />
+            สุ่มหน้าตา
+          </button>
+          <AudioControlButton compact />
+        </div>
       </header>
 
       <form

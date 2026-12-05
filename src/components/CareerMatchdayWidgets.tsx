@@ -1,12 +1,20 @@
 import React, { useId } from 'react';
 import {
   Award,
+  BadgeCheck,
+  Briefcase,
+  CheckCircle2,
   ChevronRight,
   Dumbbell,
   FastForward,
   Flame,
+  Heart,
+  HeartHandshake,
   HeartPulse,
+  MessageCircle,
   MessageSquareQuote,
+  Mic,
+  Repeat2,
   Shield,
   ShieldCheck,
   ShoppingBag,
@@ -16,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BigMatchPressStyle,
   Club,
   FormationType,
   MatchEvent,
@@ -23,6 +32,7 @@ import {
   MiniObjective,
   PlayerProfile,
   PlayerStats,
+  PostMatchSocialPost,
   SmartTrainingRecommendation,
   TacticalStyle,
   TrainingFocus,
@@ -439,6 +449,17 @@ export const LastMatchCompactBar: React.FC<LastMatchCompactBarProps> = ({
             >
               <MessageSquareQuote className="w-3 h-3 text-sky-300 shrink-0" />
               <span>ตอบสื่อ</span>
+            </button>
+          )}
+
+          {lastMatch.pressQuestion && !lastMatch.pressQuestion.answeredOptionId && !isSimulating && (
+            <button
+              type="button"
+              onClick={onOpenReport}
+              className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-[11px] font-bold text-amber-200 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Mic className="w-3 h-3 text-amber-300 shrink-0" />
+              <span>สัมภาษณ์</span>
             </button>
           )}
 
@@ -966,13 +987,53 @@ interface MatchReportModalProps {
   match: MatchResult;
   eventMeta: Record<MatchEvent['type'], { label: string; toneClass: string }>;
   visibleCount?: number;
+  playerName?: string;
+  onAnswerPressQuestion?: (optionId: BigMatchPressStyle) => void;
   onClose: () => void;
 }
+
+const PRESS_STYLE_ICON: Record<BigMatchPressStyle, React.ReactNode> = {
+  humble: <HeartHandshake className="w-4 h-4 text-emerald-400 shrink-0" />,
+  confident: <Flame className="w-4 h-4 text-amber-400 shrink-0" />,
+  professional: <Briefcase className="w-4 h-4 text-sky-400 shrink-0" />,
+};
+
+const SENTIMENT_CARD_STYLE: Record<
+  PostMatchSocialPost['sentiment'],
+  { borderClass: string; avatarBg: string; tagText: string; tagColor: string }
+> = {
+  hype: {
+    borderClass: 'border-amber-400/45 bg-amber-950/15',
+    avatarBg: 'bg-amber-500/20 text-amber-300 border-amber-400/40',
+    tagText: 'กระแสติดทีมชาติ',
+    tagColor: 'text-amber-300',
+  },
+  praise: {
+    borderClass: 'border-emerald-500/35 bg-[#0D1620]',
+    avatarBg: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
+    tagText: 'เสียงชื่นชม',
+    tagColor: 'text-emerald-400',
+  },
+  neutral: {
+    borderClass: 'border-slate-700/80 bg-[#0D1620]',
+    avatarBg: 'bg-sky-500/20 text-sky-300 border-sky-400/40',
+    tagText: 'มุมมองแฟนบอล',
+    tagColor: 'text-sky-300',
+  },
+  critical: {
+    borderClass: 'border-rose-500/40 bg-rose-950/15',
+    avatarBg: 'bg-rose-500/20 text-rose-300 border-rose-400/40',
+    tagText: 'เสียงวิจารณ์',
+    tagColor: 'text-rose-400',
+  },
+};
 
 export const MatchReportModal: React.FC<MatchReportModalProps> = ({
   match,
   eventMeta,
   visibleCount,
+  playerName,
+  onAnswerPressQuestion,
   onClose,
 }) => {
   const club = getClubById(match.clubId);
@@ -984,23 +1045,30 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
   const shownEvents =
     typeof visibleCount === 'number' ? allShownEvents.slice(0, visibleCount) : allShownEvents;
 
+  const press = match.pressQuestion;
+  const chosenPressOption = press?.answeredOptionId
+    ? press.options.find((o) => o.id === press.answeredOptionId)
+    : undefined;
+  const socialFeed = match.socialFeed ?? [];
+  const isSpecialTheme = Boolean(match.spotlightTitle || match.isDerby || match.isEuropeanCup || match.isInternational);
+
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-[#111922] border border-slate-700 rounded-2xl max-w-xl w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-5 my-auto shadow-2xl">
+      <div className="bg-[#111922] border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-5 my-auto shadow-2xl">
         <div className="relative rounded-xl overflow-hidden border border-slate-700/80">
           <PreMatchAtmosphereBanner
             homeColor={club.primaryColor}
             awayColor={opp.primaryColor}
-            isSpotlight={Boolean(match.spotlightTitle)}
-            theme={match.spotlightTitle ? 'derby' : 'default'}
+            isSpotlight={isSpecialTheme}
+            theme={match.isDerby || match.spotlightTitle ? 'derby' : 'default'}
             className="h-20"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#111922]/90 via-transparent to-transparent pointer-events-none" />
-          <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px]">
-            <span className="font-bold text-emerald-300 tracking-wide uppercase">
-              Full-Time Match Report
+          <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px] gap-2">
+            <span className="font-bold text-emerald-300 tracking-wide uppercase truncate">
+              {match.competitionLabel ? `Full-Time · ${match.competitionLabel}` : 'Full-Time Match Report'}
             </span>
-            <span className="font-mono-num text-slate-200 font-bold">
+            <span className="font-mono-num text-slate-200 font-bold shrink-0">
               {club.shortCode} {match.teamScore} - {match.opponentScore} {opp.shortCode}
             </span>
           </div>
@@ -1008,8 +1076,13 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
 
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
           <div className="space-y-1 min-w-0">
-            <div className="text-xs text-slate-400">
-              รายงานหลังเกม · ฤดูกาลที่ {match.season} สัปดาห์ที่ {match.week} ({match.isHome ? 'เหย้า' : 'เยือน'})
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+              <span>
+                สรุปหลังเกม · ฤดูกาลที่ {match.season} สัปดาห์ที่ {match.week} ({match.isHome ? 'เหย้า' : 'เยือน'})
+              </span>
+              {match.hadNextMatchPressure && (
+                <span className="font-semibold text-amber-300">· เกมกดดันสื่อ</span>
+              )}
             </div>
             <div className="flex items-center gap-2.5 flex-wrap text-base sm:text-xl font-bold text-white">
               <ClubBadge club={club} size={32} />
@@ -1050,7 +1123,11 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
               {match.spotlightDoubleBonus
                 ? `โบนัสชื่อเสียง & ขวัญ x2 (8.0+) · +€${(match.spotlightBonusEarned ?? 0).toLocaleString()}`
                 : match.spotlightMetExpectation
-                ? `ทำได้ตามเป้า (+€${(match.spotlightBonusEarned ?? 0).toLocaleString()})`
+                ? `ทำได้ตามเป้า${
+                    match.spotlightBonusEarned
+                      ? ` (+€${match.spotlightBonusEarned.toLocaleString()})`
+                      : ''
+                  }`
                 : 'พลาดเป้าหมายเกมใหญ่'}
             </span>
           </div>
@@ -1092,9 +1169,164 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
           </div>
         )}
 
+        {/* Important Match Journalist Question Box */}
+        {press && (
+          <div className="rounded-xl border border-amber-400/50 bg-gradient-to-b from-[#131E2B] to-[#0C141D] p-4 space-y-3 shadow-lg">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <Mic className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="text-xs sm:text-sm font-extrabold text-white">
+                  คำถามจากนักข่าวหลังเกม
+                </span>
+                <span className="text-[11px] font-bold text-amber-300">
+                  · {press.triggerBadgeLabel}
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-400">
+                {press.reporterName} ({press.outletName})
+              </span>
+            </div>
+
+            <div className="rounded-lg bg-[#091017] border border-slate-800 px-3.5 py-2.5">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-sky-300 mb-1">
+                คำถามถึง {playerName ?? 'คุณ'}
+              </div>
+              <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">
+                &ldquo;{press.question}&rdquo;
+              </p>
+            </div>
+
+            {!chosenPressOption ? (
+              <div className="space-y-2">
+                <div className="text-[11px] font-semibold text-slate-300">
+                  เลือกแนวทางการตอบคำถามหลังเกม (3 รูปแบบ)
+                </div>
+                {press.options.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={!onAnswerPressQuestion}
+                    onClick={() => onAnswerPressQuestion?.(opt.id)}
+                    className="w-full text-left rounded-xl bg-[#0B121B] hover:bg-[#152233] border border-slate-700/85 hover:border-amber-400/70 p-3 transition-all cursor-pointer space-y-1 disabled:opacity-60"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 text-xs font-extrabold text-white">
+                        {PRESS_STYLE_ICON[opt.id]}
+                        <span>{opt.styleLabel}</span>
+                      </span>
+                      <span
+                        className={`font-mono-num text-[11px] font-bold shrink-0 ${
+                          opt.addsNextMatchPressure
+                            ? 'text-amber-300'
+                            : opt.teammateDelta > 0
+                            ? 'text-emerald-400'
+                            : 'text-sky-300'
+                        }`}
+                      >
+                        {opt.effectHint}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      &ldquo;{opt.quote}&rdquo;
+                    </p>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-xl bg-emerald-950/30 border border-emerald-500/45 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-300">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>ตอบสัมภาษณ์แล้ว · {chosenPressOption.styleLabel}</span>
+                  </span>
+                  <span className="font-mono-num text-[11px] font-bold text-amber-300">
+                    {chosenPressOption.effectHint}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-200 italic leading-relaxed">
+                  &ldquo;{chosenPressOption.quote}&rdquo;
+                </p>
+                <div className="text-xs text-emerald-100/90 leading-relaxed pt-1.5 border-t border-emerald-500/20">
+                  {press.answerSummaryText ?? chosenPressOption.responseText}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Post-Match Fan & Sports Media Social Feed */}
+        {socialFeed.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
+                <MessageCircle className="w-4 h-4 text-sky-400 shrink-0" />
+                <span>ฟีดโซเชียลแฟนบอล &amp; สื่อกีฬา</span>
+              </div>
+              <span className="text-[11px] text-slate-400">
+                กระแสหลังจบเกม ({socialFeed.length} โพสต์)
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {socialFeed.map((post) => {
+                const style = SENTIMENT_CARD_STYLE[post.sentiment];
+                const initial = post.authorName.trim().charAt(0).toUpperCase() || 'F';
+                return (
+                  <article
+                    key={post.id}
+                    className={`rounded-xl border p-3 sm:p-3.5 space-y-2 ${style.borderClass}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className={`w-8 h-8 rounded-full border flex items-center justify-center text-xs font-extrabold shrink-0 ${style.avatarBg}`}
+                        >
+                          {initial}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className="text-xs font-bold text-white truncate">
+                              {post.authorName}
+                            </span>
+                            {post.verified && (
+                              <BadgeCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                            )}
+                            <span className="text-[11px] text-slate-400 truncate">
+                              {post.handle}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {post.roleBadge} · {post.timeAgo}
+                          </div>
+                        </div>
+                      </div>
+                      <span className={`text-[10px] font-bold shrink-0 ${style.tagColor}`}>
+                        {style.tagText}
+                      </span>
+                    </div>
+
+                    <p className="text-xs text-slate-100 leading-relaxed">{post.text}</p>
+
+                    <div className="flex items-center gap-4 text-[11px] font-mono-num text-slate-400 pt-0.5">
+                      <span className="inline-flex items-center gap-1">
+                        <Heart className="w-3 h-3 text-rose-400" />
+                        {post.likes.toLocaleString()}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Repeat2 className="w-3 h-3 text-emerald-400" />
+                        {post.reposts.toLocaleString()}
+                      </span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="space-y-2">
           <div className="text-xs font-semibold text-slate-300">ไฮไลต์สำคัญในเกม</div>
-          <div className="divide-y divide-slate-800/70 max-h-64 overflow-y-auto pr-1 bg-[#0E151D] border border-slate-800 rounded-xl px-3.5 py-2">
+          <div className="divide-y divide-slate-800/70 max-h-56 overflow-y-auto pr-1 bg-[#0E151D] border border-slate-800 rounded-xl px-3.5 py-2">
             {shownEvents.map((ev, idx) => {
               const meta = eventMeta[ev.type];
               return (

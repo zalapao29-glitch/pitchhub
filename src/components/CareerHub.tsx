@@ -30,8 +30,6 @@ import {
   User,
   UserCheck,
   Users,
-  Volume2,
-  VolumeX,
   XCircle,
 } from 'lucide-react';
 import {
@@ -49,6 +47,7 @@ import {
 import {
   ActionFeedbackChip,
   ActionFeedbackItem,
+  BigMatchPressStyle,
   CareerSave,
   Club,
   Continent,
@@ -75,6 +74,7 @@ import {
   TransferReason,
 } from '../types/game';
 import { sfx } from '../utils/audio';
+import { AudioControlButton } from './AudioControlButton';
 import {
   CAREER_MILESTONES,
   PERSONAL_AGENTS,
@@ -132,6 +132,7 @@ import {
   prepareNationalTeamLiveMatch,
   processTransferRequest,
   purchaseLifestyleItem,
+  resolveBigMatchPressAnswer,
   resolveInjuredEuropeanMatch,
   resolveInjuryEvent,
   resolvePlayerSlotInFormation,
@@ -225,7 +226,6 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const [activeTab, setActiveTab] = useState<HubTab>('matchday');
   const [profileSubTab, setProfileSubTab] = useState<'overview' | 'honors'>('overview');
   const [worldSubTab, setWorldSubTab] = useState<'leagues' | 'europe' | 'intl'>('leagues');
-  const [muted, setMuted] = useState(sfx.muted);
 
   // Training local UI state
   const [trainingFocus, setTrainingFocus] = useState<TrainingFocus>('shooting');
@@ -252,6 +252,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const simTimerRef = useRef<number | null>(null);
   const feedbackTimersRef = useRef<number[]>([]);
   const shownCeremonyIdRef = useRef<string | null>(null);
+  const pendingIntlCampSummaryOpenRef = useRef(false);
 
   // Transfer request modal state
   const [showRequestModal, setShowRequestModal] = useState(false);
@@ -382,6 +383,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       !showIntlModal
     ) {
       shownCeremonyIdRef.current = ceremony.id;
+      if (ceremony.userWonAwardIds.length > 0 || ceremony.userMadeBallonDorTop10) {
+        sfx.playFanfare();
+      }
       setShowAwardsModal(true);
     } else if (
       save.pendingRetirement &&
@@ -404,6 +408,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     showInjuryModal,
     showIntlModal,
   ]);
+
+  useEffect(() => {
+    if (!activeLiveMatch) {
+      sfx.setBgmMode(isSimulating ? 'matchday' : 'ambient');
+    }
+  }, [activeLiveMatch, isSimulating]);
 
   useEffect(() => {
     return () => {
@@ -463,7 +473,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       (def) => nextTraitIds.includes(def.id) && !prevTraitIds.has(def.id)
     );
     if (newTraitDefs.length > 0) {
-      sfx.playObjectiveComplete();
+      sfx.playFanfare();
       const lead = newTraitDefs[0];
       pushFeedback({
         kind: 'trait',
@@ -568,6 +578,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   };
 
   const emitMatchFeedback = (prevSave: CareerSave, nextSave: CareerSave) => {
+    if (nextSave.player.careerTrophies > prevSave.player.careerTrophies) {
+      sfx.playFanfare();
+    }
     const match = nextSave.lastMatch;
     if (!match) return;
 
@@ -640,12 +653,6 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       title: feedbackTitle,
       chips,
     });
-  };
-
-  const toggleMute = () => {
-    sfx.muted = !muted;
-    setMuted(!muted);
-    if (!sfx.muted) sfx.playTap();
   };
 
   const autoTrainingEnabled = Boolean(save.autoTrainingEnabled);
@@ -756,6 +763,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         setTrainingOutcome(null);
         onUpdateSave(nextSave);
         emitMatchFeedback(save, nextSave);
+        if (nextSave.lastMatch) {
+          setVisibleEventCount(getKeyMatchEvents(nextSave.lastMatch.events, nextSave.lastMatch.rating).length);
+          setShowMatchReport(true);
+        }
         return;
       }
       const euPlan = prepareEuropeanLiveMatch(save);
@@ -783,7 +794,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     emitMatchFeedback(save, nextSave);
     maybeCelebrateObjective(save, nextSave);
     maybeCelebrateMilestonesAndMarket(save, nextSave, { showTraitPopup: true });
-    maybeCelebrateIntlCallup(save, nextSave, hasInterview || hasPendingAwards);
+    maybeCelebrateIntlCallup(save, nextSave, Boolean(nextSave.lastMatch) || hasInterview || hasPendingAwards);
 
     if (nextSave.lastMatch) {
       setIsSimulating(true);
@@ -799,12 +810,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             if (nextSave.lastMatch && nextSave.lastMatch.playerGoals > 0) {
               sfx.playGoal();
             }
-            if (hasInterview) {
-              setShowInterviewModal(true);
-            } else if (hasPendingAwards && nextSave.pendingAwardsCeremony) {
-              shownCeremonyIdRef.current = nextSave.pendingAwardsCeremony.id;
-              setShowAwardsModal(true);
-            }
+            setShowMatchReport(true);
           }
           return next;
         });
@@ -836,6 +842,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       maybeCelebrateMilestonesAndMarket(save, nextSave, { showTraitPopup: true });
       if (!nextSave.activeIntlCallup && nextSave.lastIntlCampResult) {
         if (nextSave.lastIntlCampResult.wonTournament) {
+          sfx.playFanfare();
           pushFeedback({
             kind: 'intl',
             title: `คว้าแชมป์ ${nextSave.lastIntlCampResult.tournamentNameTh}!`,
@@ -845,6 +852,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             ],
           });
         }
+        pendingIntlCampSummaryOpenRef.current = true;
+      }
+      if (nextSave.lastMatch) {
+        setShowMatchReport(true);
+      } else if (pendingIntlCampSummaryOpenRef.current) {
+        pendingIntlCampSummaryOpenRef.current = false;
         setShowIntlModal(true);
       }
       return;
@@ -873,7 +886,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         (nextSave.player.europeanCareer?.championsCupTitles ?? 0) +
         (nextSave.player.europeanCareer?.europaCupTitles ?? 0);
       if (nextEuroTitles > prevEuroTitles) {
-        sfx.playObjectiveComplete();
+        sfx.playFanfare();
         pushFeedback({
           kind: 'euro',
           title: `คว้าแชมป์ ${summary.plan.euroCompetitionName ?? 'ถ้วยสโมสรยุโรป'}!`,
@@ -882,6 +895,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             { label: '+ถ้วยยุโรปใบประวัติศาสตร์', tone: 'emerald' },
           ],
         });
+      }
+      if (nextSave.lastMatch) {
+        setShowMatchReport(true);
       }
       return;
     }
@@ -903,8 +919,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     emitMatchFeedback(save, nextSave);
     maybeCelebrateObjective(save, nextSave);
     maybeCelebrateMilestonesAndMarket(save, nextSave, { showTraitPopup: true });
-    maybeCelebrateIntlCallup(save, nextSave, hasInterview || hasPendingAwards);
-    if (hasInterview) {
+    maybeCelebrateIntlCallup(save, nextSave, Boolean(nextSave.lastMatch) || hasInterview || hasPendingAwards);
+    if (nextSave.lastMatch) {
+      setShowMatchReport(true);
+    } else if (hasInterview) {
       setShowInterviewModal(true);
     } else if (hasPendingAwards && nextSave.pendingAwardsCeremony) {
       shownCeremonyIdRef.current = nextSave.pendingAwardsCeremony.id;
@@ -917,6 +935,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     setIsSimulating(false);
     if (save.lastMatch) {
       setVisibleEventCount(getKeyMatchEvents(save.lastMatch.events, save.lastMatch.rating).length);
+      setShowMatchReport(true);
+      return;
     }
     if (save.pendingInterview && !save.pendingInterview.outcome) {
       setShowInterviewModal(true);
@@ -1066,6 +1086,75 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     }
   };
 
+  const handleAnswerBigMatchPress = (optionId: BigMatchPressStyle) => {
+    const res = resolveBigMatchPressAnswer(save, optionId);
+    sfx.playSign();
+    onUpdateSave(res.nextSave);
+
+    const chips: ActionFeedbackChip[] = [];
+    if (res.appliedTeammate !== 0) {
+      chips.push({
+        label: `+${res.appliedTeammate} เพื่อนร่วมทีม`,
+        tone: 'sky',
+      });
+    }
+    if (res.appliedReputation !== 0) {
+      chips.push({
+        label: `+${res.appliedReputation} ชื่อเสียง`,
+        tone: 'gold',
+      });
+    }
+    if (res.appliedMorale !== 0) {
+      chips.push({
+        label: `+${res.appliedMorale}% ขวัญกำลังใจ`,
+        tone: 'emerald',
+      });
+    }
+    if (res.addedPressure) {
+      chips.push({
+        label: 'ความกดดันนัดถัดไป +',
+        tone: 'amber',
+      });
+    }
+
+    pushFeedback({
+      kind: 'interview',
+      title: `สัมภาษณ์หลังเกม: ${res.option.styleLabel}`,
+      chips,
+    });
+    maybeCelebrateObjective(save, res.nextSave);
+    maybeCelebrateMilestonesAndMarket(save, res.nextSave);
+  };
+
+  const handleCloseMatchReport = () => {
+    sfx.playTap();
+    setShowMatchReport(false);
+
+    if (save.pendingInterview && !save.pendingInterview.outcome) {
+      setShowInterviewModal(true);
+      return;
+    }
+    if (pendingIntlCampSummaryOpenRef.current) {
+      pendingIntlCampSummaryOpenRef.current = false;
+      if (!save.activeIntlCallup && save.lastIntlCampResult) {
+        setShowIntlModal(true);
+        return;
+      }
+    }
+    if (save.pendingAwardsCeremony && !save.pendingAwardsCeremony.claimed) {
+      shownCeremonyIdRef.current = save.pendingAwardsCeremony.id;
+      setShowAwardsModal(true);
+      return;
+    }
+    if (save.pendingInjuryEvent && !save.pendingInjuryEvent.outcome) {
+      setShowInjuryModal(true);
+      return;
+    }
+    if (save.activeIntlCallup?.status === 'pending') {
+      setShowIntlModal(true);
+    }
+  };
+
   const handleClaimAwardsCeremony = () => {
     if (!save.pendingAwardsCeremony) {
       setShowAwardsModal(false);
@@ -1074,7 +1163,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     const ceremony = save.pendingAwardsCeremony;
     const nextSave = claimSeasonAwardsCeremony(save);
     if (ceremony.userWonAwardIds.length > 0 || ceremony.userMadeBallonDorTop10) {
-      sfx.playObjectiveComplete();
+      sfx.playFanfare();
     } else {
       sfx.playSign();
     }
@@ -1619,21 +1708,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
               <span className="text-emerald-400">ขวัญ {player.morale}%</span>
             </div>
 
-            <button
-              type="button"
-              onClick={toggleMute}
-              title={muted ? 'เปิดเสียงเอฟเฟกต์ (Web Audio)' : 'ปิดเสียงเอฟเฟกต์'}
-              aria-label={muted ? 'เปิดเสียงเอฟเฟกต์' : 'ปิดเสียงเอฟเฟกต์'}
-              aria-pressed={!muted}
-              className={`min-h-[44px] px-2.5 sm:px-3 flex items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                muted
-                  ? 'bg-[#16202A] hover:bg-[#1E2B38] border-slate-800 text-slate-400'
-                  : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/45 text-emerald-200'
-              }`}
-            >
-              {muted ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0 text-emerald-400" />}
-              <span className="hidden sm:inline">{muted ? 'ปิดเสียง' : 'เสียง'}</span>
-            </button>
+            <AudioControlButton />
             <button
               onClick={handleExportSave}
               title="ส่งออกเซฟ (JSON)"
@@ -2137,6 +2212,14 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             <span className="text-slate-500" aria-hidden="true">·</span>
                             <span className="text-rose-400 font-bold">
                               พักฟื้นอีก {player.injuryWeeks} สัปดาห์
+                            </span>
+                          </>
+                        )}
+                        {player.nextMatchPressure && (
+                          <>
+                            <span className="text-slate-500" aria-hidden="true">·</span>
+                            <span className="text-amber-300 font-bold">
+                              แรงกดดันสื่อ (คำท้าทายก่อนเกม)
                             </span>
                           </>
                         )}
@@ -4557,6 +4640,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                     sfx.playWhistle();
                     onUpdateSave(nextSave);
                     emitMatchFeedback(save, nextSave);
+                    if (nextSave.lastMatch) {
+                      setVisibleEventCount(getKeyMatchEvents(nextSave.lastMatch.events, nextSave.lastMatch.rating).length);
+                      setShowMatchReport(true);
+                    }
                     return;
                   }
                   const euPlan = prepareEuropeanLiveMatch(save);
@@ -5559,7 +5646,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           match={save.lastMatch}
           eventMeta={EVENT_META}
           visibleCount={isSimulating ? visibleEventCount : undefined}
-          onClose={() => setShowMatchReport(false)}
+          playerName={player.name}
+          onAnswerPressQuestion={handleAnswerBigMatchPress}
+          onClose={handleCloseMatchReport}
         />
       )}
       {/* Weekly Off-Pitch Events Modal */}

@@ -4,6 +4,8 @@ import stadiumBackdropUrl from '../assets/images/stadium_title_backdrop_17963823
 import { CareerSave } from '../types/game';
 import { getClubById, getLeagueById } from '../data/worldData';
 import { loadHallOfFame } from '../utils/engine';
+import { sfx } from '../utils/audio';
+import { AudioControlButton } from './AudioControlButton';
 import { StadiumHeroBackdrop } from './CareerMatchdayWidgets';
 import { HallOfFameModal } from './HallOfFameModal';
 
@@ -74,6 +76,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div className="absolute inset-0 bg-gradient-to-t from-[#0B1117] via-transparent to-[#0B1117]/40" />
       </div>
 
+      {/* Top-right Audio Controller */}
+      <div className="absolute top-4 right-4 sm:top-6 sm:right-8 z-30">
+        <AudioControlButton />
+      </div>
+
       {/* Main Hero Content aligned over calm left negative space */}
       <main className="relative z-10 flex-1 flex items-center px-4 sm:px-12 lg:px-20 py-8 sm:py-12">
         <div className="max-w-xl w-full space-y-6 sm:space-y-8">
@@ -137,7 +144,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 </div>
               </div>
               <button
-                onClick={onContinue}
+                onClick={() => {
+                  sfx.playTap();
+                  onContinue();
+                }}
                 className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-semibold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Play className="w-4 h-4 fill-current" />
@@ -149,7 +159,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           {/* Primary Actions */}
           <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
             <button
-              onClick={onStartNew}
+              onClick={() => {
+                sfx.playTap();
+                onStartNew();
+              }}
               className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-semibold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               <PlusCircle className="w-4 h-4" />
@@ -157,7 +170,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </button>
 
             <button
-              onClick={() => setShowHallOfFame(true)}
+              onClick={() => {
+                sfx.playTap();
+                setShowHallOfFame(true);
+              }}
               className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#1A160B] hover:bg-[#26200F] active:scale-[0.99] border border-amber-400/50 text-amber-300 font-semibold text-sm transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Crown className="w-4 h-4" />

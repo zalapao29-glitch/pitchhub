@@ -12,6 +12,10 @@ import {
   ActivePersonalAgent,
   AmbientMatchEvent,
   BallonDorNominee,
+  BigMatchPressOption,
+  BigMatchPressQuestion,
+  BigMatchPressStyle,
+  BigMatchPressTrigger,
   CareerLogEntry,
   CareerMilestoneDef,
   CareerPhase,
@@ -81,10 +85,12 @@ import {
   PostMatchInterview,
   PostMatchInterviewOption,
   PostMatchInterviewOutcome,
+  PostMatchSocialPost,
   SeasonAwardsCeremony,
   SeasonSummaryRecord,
   ShopPurchaseResult,
   SmartTrainingRecommendation,
+  SocialPostSentiment,
   SquadRole,
   SquadTeammate,
   TacticalStyle,
@@ -2280,9 +2286,10 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
       fatigue: clamp(player.fatigue - 28, 0, 100),
       morale: clamp(player.morale + 2, 0, 100),
       trainedThisWeek: false,
+      nextMatchPressure: false,
     };
 
-    const injuryMatch: MatchResult = {
+    const injuryMatchBase: MatchResult = {
       week,
       season,
       clubId: club.id,
@@ -2316,6 +2323,15 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
       ovrAfter: player.ovr,
       fatigueAfter: nextPlayer.fatigue,
       moraleAfter: nextPlayer.morale,
+      competitionLabel: league.name,
+    };
+
+    const injuryMatch: MatchResult = {
+      ...injuryMatchBase,
+      socialFeed: generatePostMatchSocialFeed(save, injuryMatchBase, {
+        competitionLabel: league.name,
+      }),
+      pressQuestion: null,
     };
 
     const pendingInterview = generatePostMatchInterview(save, injuryMatch);
@@ -2595,6 +2611,7 @@ function finalizePlayedMatch(
     playerAssists: number;
     rating: number;
     events: MatchEvent[];
+    hasRedCard?: boolean;
   }
 ): CareerSave {
   const { player, contract, season, week } = save;
@@ -2739,6 +2756,8 @@ function finalizePlayedMatch(
     }
   }
 
+  const hadNextMatchPressure = Boolean(player.nextMatchPressure);
+
   const updatedPlayer: PlayerProfile = {
     ...player,
     stats: nextStats,
@@ -2766,6 +2785,7 @@ function finalizePlayedMatch(
     seasonRatings: [...player.seasonRatings, rating],
     trainedThisWeek: false,
     equippedGear: nextEquippedGear,
+    nextMatchPressure: false,
   };
 
   if (postMatchInjuryWeeks > 0 && player.injuryWeeks === 0) {
@@ -2789,7 +2809,16 @@ function finalizePlayedMatch(
     }
   );
 
-  const matchResult: MatchResult = {
+  const isDerby = spotlight?.kind === 'derby';
+  const hasRedCard =
+    Boolean(params.hasRedCard) ||
+    events.some(
+      (ev) =>
+        ev.text.includes('ใบแดง') &&
+        (ev.isPlayerHighlight || ev.text.includes(club.shortCode))
+    );
+
+  const baseMatchResult: MatchResult = {
     week,
     season,
     clubId: club.id,
@@ -2813,6 +2842,27 @@ function finalizePlayedMatch(
     spotlightMetExpectation: spotlight ? spotlightMet : undefined,
     spotlightBonusEarned: spotlightBonusEarned > 0 ? spotlightBonusEarned : undefined,
     spotlightDoubleBonus: spotlightMet && doubleBigMatchBonus ? true : undefined,
+    competitionLabel: league.name,
+    isDerby,
+    hasRedCard,
+    hadNextMatchPressure,
+  };
+
+  const socialFeed = generatePostMatchSocialFeed(save, baseMatchResult, {
+    isDerby,
+    competitionLabel: league.name,
+    hasRedCard,
+  });
+  const pressQuestion = generateBigMatchPressQuestion(save, baseMatchResult, {
+    isDerby,
+    isBigMatch: Boolean(spotlight),
+    competitionLabel: league.name,
+  });
+
+  const matchResult: MatchResult = {
+    ...baseMatchResult,
+    socialFeed,
+    pressQuestion,
   };
 
   const logEntries: CareerLogEntry[] = [
@@ -2824,6 +2874,20 @@ function finalizePlayedMatch(
       text: `${spotlight ? `[${spotlight.title}] ` : ''}นัดที่ ${week}: ${club.name} ${teamScore}-${opponentScore} ${opponent.name} | ยิง ${playerGoals} จ่าย ${playerAssists} (เรตติ้ง ${rating})`,
     },
   ];
+  if (hadNextMatchPressure) {
+    logEntries.unshift({
+      id: `press_res_${season}_${week}_${Date.now()}`,
+      season,
+      week,
+      type: 'MATCH',
+      text:
+        rating >= 7.5
+          ? `สยบแรงกดดันสื่อ! โชว์ฟอร์มเรตติ้ง ${rating.toFixed(1)} ตอบโต้คำท้าทายก่อนเกมได้อย่างยอดเยี่ยม`
+          : rating < 6.4
+          ? `แรงกดดันจากสื่อส่งผลต่อจังหวะเล่นในนัดนี้ (เรตติ้ง ${rating.toFixed(1)})`
+          : `ผ่านเกมที่เต็มไปด้วยแรงกดดันจากสื่อมาได้ด้วยเรตติ้ง ${rating.toFixed(1)}`,
+    });
+  }
   if (spotlightMet && spotlight) {
     logEntries.unshift({
       id: `spot_${season}_${week}_${Date.now()}`,
@@ -2852,7 +2916,7 @@ function finalizePlayedMatch(
     spotlightMet ? 1 : 0
   );
 
-  const pendingInterview = generatePostMatchInterview(save, matchResult);
+  const pendingInterview = pressQuestion ? null : generatePostMatchInterview(save, matchResult);
   const nextRival = advanceCareerRivalMatchWeek(save);
 
   let postMatchSave = evaluateObjectiveProgress(
@@ -3269,8 +3333,9 @@ export function prepareLiveMatch(
       fatigue: clamp(save.player.fatigue - 10, 0, 100),
       morale: clamp(save.player.morale - 4, 10, 100),
       trainedThisWeek: false,
+      nextMatchPressure: false,
     };
-    const benchedMatch: MatchResult = {
+    const benchedBase: MatchResult = {
       week: save.week,
       season: save.season,
       clubId: club.id,
@@ -3302,6 +3367,14 @@ export function prepareLiveMatch(
       ovrAfter: save.player.ovr,
       fatigueAfter: nextPlayer.fatigue,
       moraleAfter: nextPlayer.morale,
+      competitionLabel: league.name,
+    };
+    const benchedMatch: MatchResult = {
+      ...benchedBase,
+      socialFeed: generatePostMatchSocialFeed(save, benchedBase, {
+        competitionLabel: league.name,
+      }),
+      pressQuestion: null,
     };
 
     const pendingInterview = generatePostMatchInterview(save, benchedMatch);
@@ -3461,6 +3534,7 @@ export function evaluateDecisionOptionProb(
   }
 
   const chemistryBonus = (plan.chemistryBonusPct ?? 0) / 100;
+  const pressurePenalty = player.nextMatchPressure ? -0.04 : 0;
   const baseProb = Math.max(
     0.24,
     Math.min(
@@ -3472,7 +3546,8 @@ export function evaluateDecisionOptionProb(
         ovrEdge +
         riskOffset +
         tacticBonus +
-        chemistryBonus
+        chemistryBonus +
+        pressurePenalty
     )
   );
 
@@ -3883,6 +3958,7 @@ export function commitInteractiveMatch(
     playerAssists,
     rating: finalRating,
     events: normalizedEvents,
+    hasRedCard: summary.hasRedCard,
   });
 }
 
@@ -7836,6 +7912,548 @@ export function resolvePostMatchInterview(
   return { nextSave, outcome };
 }
 
+function hashSocialSeed(input: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function generatePostMatchSocialFeed(
+  save: CareerSave,
+  match: MatchResult,
+  ctx?: {
+    isDerby?: boolean;
+    isEuropeanCup?: boolean;
+    isInternational?: boolean;
+    competitionLabel?: string;
+    hasRedCard?: boolean;
+  }
+): PostMatchSocialPost[] {
+  const { player } = save;
+  const club = getClubById(match.clubId);
+  const opp = getClubById(match.opponentId);
+  const country = getCountryByCode(player.nationalityCode);
+  const won = match.teamScore > match.opponentScore;
+  const draw = match.teamScore === match.opponentScore;
+  const lost = match.teamScore < match.opponentScore;
+  const goalDiff = match.teamScore - match.opponentScore;
+  const isInternational = Boolean(ctx?.isInternational ?? match.isInternational);
+  const isEuropeanCup = Boolean(ctx?.isEuropeanCup ?? match.isEuropeanCup);
+  const isDerby = Boolean(ctx?.isDerby ?? match.isDerby);
+  const hasRedCard =
+    Boolean(ctx?.hasRedCard ?? match.hasRedCard) ||
+    match.events.some(
+      (ev) =>
+        ev.text.includes('ใบแดง') &&
+        (ev.isPlayerHighlight || ev.text.includes(club.shortCode))
+    );
+
+  // Determine if the player scored a decisive/winning goal
+  const playerGoalEvents = match.events.filter(
+    (e) => e.type === 'GOAL' && e.isPlayerHighlight
+  );
+  const oppGoalEvents = match.events.filter(
+    (e) => (e.type === 'CHANCE' || e.type === 'GOAL') && !e.isPlayerHighlight && e.text.includes(opp.name)
+  );
+  const lastPlayerGoalMin =
+    playerGoalEvents.length > 0 ? playerGoalEvents[playerGoalEvents.length - 1].minute : -1;
+  const lastOppGoalMin =
+    oppGoalEvents.length > 0 ? oppGoalEvents[oppGoalEvents.length - 1].minute : -1;
+  const isWinningGoal =
+    won &&
+    match.playerGoals > 0 &&
+    (goalDiff === 1 || match.playerGoals >= match.teamScore || lastPlayerGoalMin >= lastOppGoalMin);
+
+  const isHatTrick = match.playerGoals >= 3;
+  const isSuperstarRating = match.rating >= 8.5;
+  const isPoorForm =
+    match.rating > 0 && (match.rating < 6.4 || (lost && goalDiff <= -2 && match.rating < 6.8));
+  const didNotPlay = match.rating === 0;
+  const isGk = player.primaryPos === 'GK';
+  const cleanSheet = match.opponentScore === 0;
+
+  const seed = hashSocialSeed(
+    `${player.name}_${match.season}_${match.week}_${match.opponentId}_${match.teamScore}_${match.opponentScore}_${match.rating}`
+  );
+  const repScale = Math.max(1, Math.round((player.reputation ?? 40) / 18));
+  const stageMult = isInternational ? 4.2 : isEuropeanCup ? 3.5 : isDerby ? 2.4 : 1;
+  const baseLikes = Math.round((140 + (seed % 260)) * repScale * stageMult);
+  const makeStats = (boost: number) => ({
+    likes: Math.round(baseLikes * boost),
+    reposts: Math.max(12, Math.round(baseLikes * boost * 0.24)),
+  });
+
+  const stageTag = isInternational
+    ? `ทีมชาติ${country.nameTh}`
+    : isEuropeanCup
+    ? ctx?.competitionLabel ?? 'ฟุตบอลถ้วยยุโรป'
+    : isDerby
+    ? 'ศึกดาร์บี้แมตช์'
+    : club.name;
+
+  const fanNames = [
+    { name: 'ต้นกล้า สายบอลนอก', handle: '@tonkla_footy' },
+    { name: 'บอส เชียร์สุดเสียง', handle: '@boss_ultras' },
+    { name: 'มิ้นท์ อัฒจันทร์ฝั่งเหนือ', handle: '@mint_northstand' },
+    { name: 'เจมส์ วิเคราะห์บอล', handle: '@james_tactics' },
+    { name: 'เอก เด็กหลังโกล', handle: '@ek_behindgoal' },
+    { name: 'ปอนด์ แฟนพันธุ์แท้', handle: '@pond_matchday' },
+  ];
+  const pickFan = (offset: number) => fanNames[(seed + offset) % fanNames.length];
+  const scoreText = `${club.shortCode} ${match.teamScore}-${match.opponentScore} ${opp.shortCode}`;
+
+  const posts: PostMatchSocialPost[] = [];
+
+  if (hasRedCard) {
+    const f1 = pickFan(0);
+    const f2 = pickFan(2);
+    posts.push({
+      id: `soc_red_1_${match.week}`,
+      authorName: 'PitchZone Media',
+      handle: '@PitchZoneTH',
+      roleBadge: 'สื่อกีฬา',
+      isMedia: true,
+      verified: true,
+      sentiment: 'critical',
+      text: `ใบแดงจุดเปลี่ยนสำคัญ! เกม ${scoreText} มีจังหวะเข้าสกัดรุนแรงจนโดนไล่ออก กระทบโมเมนตัมของ ${club.name} เต็มๆ — วินัยในสนามคือโจทย์ใหญ่ก่อนนัดหน้า`,
+      ...makeStats(1.4),
+      timeAgo: '8 นาทีที่แล้ว',
+    });
+    posts.push({
+      id: `soc_red_2_${match.week}`,
+      authorName: f1.name,
+      handle: f1.handle,
+      roleBadge: 'แฟนบอล',
+      sentiment: 'critical',
+      text: `เสียดายแทนทีมเลย พอเหลือ 10 คนเกม ${stageTag} เปลี่ยนทันที ${
+        match.rating > 0 && match.rating < 6.6
+          ? `วันนี้ ${player.name} ก็หลุดฟอร์มไปด้วย (เรต ${match.rating.toFixed(1)})`
+          : `หวังว่าเกมหน้าทีมจะกลับมาคุมสติให้ดีกว่านี้`
+      }`,
+      ...makeStats(1.05),
+      timeAgo: '14 นาทีที่แล้ว',
+    });
+    posts.push({
+      id: `soc_red_3_${match.week}`,
+      authorName: f2.name,
+      handle: f2.handle,
+      roleBadge: 'กูรูฟุตบอล',
+      sentiment: won ? 'neutral' : 'critical',
+      text: won
+        ? `รอดตัวไปได้ 3 แต้มในเกมที่กดดันสุดๆ แต่ถ้าไม่รีบแก้เรื่องการเข้าบอลหนัก เกมใหญ่ระดับต่อไปลำบากแน่`
+        : `แฟนบอลวิจารณ์สนั่นหลังจบเกม ความผิดพลาดเล็กน้อยในเกมใหญ่ราคาแพงเสมอ ต้องรีบกู้ศรัทธากลับมา`,
+      ...makeStats(0.9),
+      timeAgo: '19 นาทีที่แล้ว',
+    });
+    return posts;
+  }
+
+  if (didNotPlay) {
+    const f1 = pickFan(1);
+    posts.push({
+      id: `soc_dnp_1_${match.week}`,
+      authorName: 'Inside Matchday TH',
+      handle: '@InsideMatchTH',
+      roleBadge: 'สื่อกีฬา',
+      isMedia: true,
+      verified: true,
+      sentiment: 'neutral',
+      text: `อัปเดตหลังเกม ${scoreText}: ${player.name} ไม่มีชื่อลงสนามในนัดนี้ แฟนบอลจับตาความพร้อมและสถานการณ์ในทีมก่อนโปรแกรมสัปดาห์หน้า`,
+      ...makeStats(0.85),
+      timeAgo: '10 นาทีที่แล้ว',
+    });
+    posts.push({
+      id: `soc_dnp_2_${match.week}`,
+      authorName: f1.name,
+      handle: f1.handle,
+      roleBadge: 'แฟนบอล',
+      sentiment: player.injuryWeeks > 0 ? 'praise' : 'neutral',
+      text:
+        player.injuryWeeks > 0
+          ? `หายเจ็บกลับมาไวๆ นะ ${player.name}! ทีมกำลังต้องการนายในแดนหน้า/กลางอยู่เลย สู้ๆ ✌️`
+          : `งงใจโค้ชเหมือนกัน ทำไมไม่ส่ง ${player.name} ลงสนามเกมนี้ คิดถึงจังหวะเล่นของเจ้าตัวมาก`,
+      ...makeStats(0.95),
+      timeAgo: '18 นาทีที่แล้ว',
+    });
+    return posts;
+  }
+
+  if (isSuperstarRating || isWinningGoal || isHatTrick) {
+    const f1 = pickFan(0);
+    const f2 = pickFan(3);
+    const headlinePerf = isHatTrick
+      ? `ซัดแฮตทริก ${match.playerGoals} ประตู`
+      : isWinningGoal
+      ? `ซัดประตูชัยสุดเฉียบขาด`
+      : `โชว์ฟอร์มระดับมาสเตอร์คลาส เรตติ้ง ${match.rating.toFixed(1)}`;
+
+    posts.push({
+      id: `soc_star_1_${match.week}`,
+      authorName: f1.name,
+      handle: f1.handle,
+      roleBadge: 'แฟนคลับทีมชาติ',
+      sentiment: 'hype',
+      text: isInternational
+        ? `เดอะแบกทีมชาติ${country.nameTh}ตัวจริง! ${player.name} ${headlinePerf} พาทีมคว้าชัย ${scoreText} แฟนบอลทั้งประเทศตะโกนเรียกชื่อลั่นสนาม! 🇹🇭🔥`
+        : `โค้ชทีมชาติ${country.nameTh}ดูเกมนี้อยู่หรือเปล่า?! ${player.name} ${headlinePerf} ในเกมกับ ${opp.name} ฟอร์มโหดขนาดนี้ต้องเรียกติดทีมชาติชุดใหญ่เป็นตัวหลักได้แล้ว!`,
+      ...makeStats(2.1),
+      timeAgo: '4 นาทีที่แล้ว',
+    });
+
+    posts.push({
+      id: `soc_star_2_${match.week}`,
+      authorName: 'PitchZone Breaking',
+      handle: '@PitchZoneTH',
+      roleBadge: 'สื่อกีฬา',
+      isMedia: true,
+      verified: true,
+      sentiment: 'praise',
+      text: `FULL-TIME STATS 📊 | ${player.name} (${scoreText}): ${match.playerGoals} ประตู · ${match.playerAssists} แอสซิสต์ · เรตติ้ง ${match.rating.toFixed(1)}${
+        match.motm ? ' (Man of the Match)' : ''
+      } กลายเป็นคีย์แมนที่แนวรับคู่แข่งเอาไม่อยู่ใน${stageTag}`,
+      ...makeStats(1.75),
+      timeAgo: '9 นาทีที่แล้ว',
+    });
+
+    posts.push({
+      id: `soc_star_3_${match.week}`,
+      authorName: f2.name,
+      handle: f2.handle,
+      roleBadge: 'แฟนบอล',
+      sentiment: 'praise',
+      text: isDerby
+        ? `ชนะดาร์บี้แมตช์แถม ${player.name} แบกทั้งเกม แบบนี้คืนนี้แฟน ${club.shortCode} นอนหลับฝันดีทั้งเมือง!`
+        : isEuropeanCup
+        ? `เวทียุโรปก็ยังเอาอยู่! เล่นนิ่งเกินอายุมาก จังหวะตัดสินเกมทำเอาแฟนบอลลุกเฮทั้งสเตเดียม`
+        : `ฟอร์ม ${match.rating.toFixed(1)} วันนี้สมราคาซุปเปอร์สตาร์ของ ${club.name} จริงๆ ค่าตัวเตรียมพุ่งทะลุเพดานแน่นอน`,
+      ...makeStats(1.35),
+      timeAgo: '15 นาทีที่แล้ว',
+    });
+    return posts;
+  }
+
+  if (isPoorForm) {
+    const f1 = pickFan(1);
+    const f2 = pickFan(4);
+    posts.push({
+      id: `soc_poor_1_${match.week}`,
+      authorName: f1.name,
+      handle: f1.handle,
+      roleBadge: 'แฟนบอล',
+      sentiment: 'critical',
+      text: `วันนี้ ${player.name} ฟอร์มตกลงไปอย่างเห็นได้ชัด (เรต ${match.rating.toFixed(1)}) จังหวะสำคัญยังขาดความเฉียบคม ถ้าอยากยึดตัวจริงยาวๆ นัดหน้าต้องรีบเค้นฟอร์มเก่งกลับมาด่วน`,
+      ...makeStats(1.25),
+      timeAgo: '6 นาทีที่แล้ว',
+    });
+    posts.push({
+      id: `soc_poor_2_${match.week}`,
+      authorName: 'Tactical Desk 90',
+      handle: '@TacticalDesk90',
+      roleBadge: 'สื่อกีฬา',
+      isMedia: true,
+      verified: true,
+      sentiment: 'critical',
+      text: `วิเคราะห์หลังเกม ${scoreText}: ${opp.name} วางแผนประกบติดจน ${player.name} แทบไม่มีพื้นที่เล่น เป็นบทเรียนสำคัญทั้งเรื่องสภาพความฟิตและการตัดสินใจหน้าประตู`,
+      ...makeStats(1.1),
+      timeAgo: '12 นาทีที่แล้ว',
+    });
+    posts.push({
+      id: `soc_poor_3_${match.week}`,
+      authorName: f2.name,
+      handle: f2.handle,
+      roleBadge: 'แฟนบอล',
+      sentiment: 'neutral',
+      text: lost
+        ? `แพ้เกมนี้เจ็บใจจริง แต่ฟุตบอลมีขึ้นมีลง เชื่อว่าถ้าได้พักฟื้นเต็มที่ ${player.name} จะกลับมาแก้ตัวได้ในสัปดาห์หน้า`
+        : `รอดพ้นความพ่ายแพ้มาได้แบบหืดจับ เกมหน้าต้องปรับจูนทีมเวิร์กให้ดีกว่านี้`,
+      ...makeStats(0.8),
+      timeAgo: '21 นาทีที่แล้ว',
+    });
+    return posts;
+  }
+
+  // Balanced / solid / win / draw / narrow loss
+  const f1 = pickFan(0);
+  const f2 = pickFan(2);
+  const contribText =
+    match.playerGoals > 0 && match.playerAssists > 0
+      ? `ยิง ${match.playerGoals} จ่าย ${match.playerAssists}`
+      : match.playerGoals > 0
+      ? `ยิง ${match.playerGoals} ประตู`
+      : match.playerAssists > 0
+      ? `จัด ${match.playerAssists} แอสซิสต์`
+      : isGk && cleanSheet
+      ? `เก็บคลีนชีตสุดเหนียวแน่น`
+      : `วิ่งช่วยเกมตลอด 90 นาที`;
+
+  posts.push({
+    id: `soc_mid_1_${match.week}`,
+    authorName: 'FootyPulse Daily',
+    handle: '@FootyPulseTH',
+    roleBadge: 'สื่อกีฬา',
+    isMedia: true,
+    verified: true,
+    sentiment: won ? 'praise' : draw ? 'neutral' : 'critical',
+    text: won
+      ? `${club.name} เก็บชัยเหนือ ${opp.name} (${scoreText}) | ${player.name} ${contribText} ทำเรตติ้ง ${match.rating.toFixed(1)} ช่วยขับเคลื่อนเกมได้อย่างลงตัว`
+      : draw
+      ? `แบ่งแต้มสุดมันส์ ${scoreText} ระหว่าง ${club.name} กับ ${opp.name} โดย ${player.name} ${contribText} (เรต ${match.rating.toFixed(1)})`
+      : `${club.name} พลาดท่าพ่าย ${opp.name} (${scoreText}) แม้ ${player.name} จะพยายาม${contribText} (เรต ${match.rating.toFixed(1)}) แต่ภาพรวมทีมยังเจาะเกมรับคู่แข่งไม่พอ`,
+    ...makeStats(1.15),
+    timeAgo: '7 นาทีที่แล้ว',
+  });
+
+  posts.push({
+    id: `soc_mid_2_${match.week}`,
+    authorName: f1.name,
+    handle: f1.handle,
+    roleBadge: match.rating >= 7.8 ? 'แฟนคลับทีมชาติ' : 'แฟนบอล',
+    sentiment: won || match.rating >= 7.4 ? 'praise' : 'neutral',
+    text:
+      match.rating >= 7.8 && !isInternational
+        ? `ฟอร์มสม่ำเสมอแบบนี้ทุกสัปดาห์ อีกไม่นานโค้ชทีมชาติ${country.nameTh}ต้องจับตามอง ${player.name} มากกว่าเดิมแน่ๆ เล่นฉลาดมากวันนี้`
+        : isGk && cleanSheet
+        ? `เซฟแต่ละลูกช่วยชีวิตทีมไว้ได้หมด คลีนชีตวันนี้ขอยกเครดิตให้ ${player.name} กับแผงหลังเลย!`
+        : won
+        ? `เล่นมีวินัยดีมาก ${player.name} ${contribText} เกมต่อไปรักษาโมเมนตัมแบบนี้ไว้ให้ได้`
+        : draw
+        ? `1 คะแนนเกมนี้ถือว่าพอรับได้ แต่นัดหน้าขอเฉียบคมหน้าปากประตูมากกว่านี้อีกนิด`
+        : `น่าเสียดายจังหวะจบสกอร์ของทีมวันนี้ ฟื้นฟูร่างกายแล้วกลับมาลุยใหม่นัดหน้า`,
+    ...makeStats(1.0),
+    timeAgo: '13 นาทีที่แล้ว',
+  });
+
+  posts.push({
+    id: `soc_mid_3_${match.week}`,
+    authorName: f2.name,
+    handle: f2.handle,
+    roleBadge: 'กูรูฟุตบอล',
+    sentiment: won ? 'praise' : 'neutral',
+    text: isEuropeanCup
+      ? `ประสบการณ์ในเกมยุโรปวันนี้จะช่วยยกระดับความนิ่งของ ${player.name} ได้อีกเยอะเลย`
+      : isInternational
+      ? `สวมเสื้อทีมชาติทีไรเล่นเกินร้อยตลอด นี่แหละสปิริตนักสู้ของแท้`
+      : `ดูการเคลื่อนที่นอกบอลวันนี้ถือว่าเข้าใจแท็กติกโค้ชมากขึ้นเรื่อยๆ รอดูพัฒนาการในนัดถัดไป`,
+    ...makeStats(0.85),
+    timeAgo: '20 นาทีที่แล้ว',
+  });
+
+  return posts;
+}
+
+export function generateBigMatchPressQuestion(
+  save: CareerSave,
+  match: MatchResult,
+  ctx?: {
+    isDerby?: boolean;
+    isBigMatch?: boolean;
+    isEuropeanCup?: boolean;
+    isInternational?: boolean;
+    competitionLabel?: string;
+  }
+): BigMatchPressQuestion | null {
+  if (match.rating === 0) return null;
+
+  const isHatTrick = match.playerGoals >= 3;
+  const isInternational = Boolean(ctx?.isInternational ?? match.isInternational);
+  const isEuropeanCup = Boolean(ctx?.isEuropeanCup ?? match.isEuropeanCup);
+  const isDerby = Boolean(ctx?.isDerby ?? match.isDerby);
+  const isBigMatch = Boolean(ctx?.isBigMatch);
+
+  if (!isHatTrick && !isInternational && !isEuropeanCup && !isDerby && !isBigMatch) {
+    return null;
+  }
+
+  let triggerReason: BigMatchPressTrigger = 'BIG_MATCH';
+  let triggerBadgeLabel = 'บิ๊กแมตช์สำคัญ';
+  if (isHatTrick) {
+    triggerReason = 'HAT_TRICK';
+    triggerBadgeLabel = 'แฮตทริกฮีโร่ (3+ ประตู)';
+  } else if (isInternational) {
+    triggerReason = 'NATIONAL';
+    triggerBadgeLabel = 'ศึกทีมชาติ';
+  } else if (isEuropeanCup) {
+    triggerReason = 'EUROPEAN';
+    triggerBadgeLabel = 'ฟุตบอลถ้วยยุโรป';
+  } else if (isDerby) {
+    triggerReason = 'DERBY';
+    triggerBadgeLabel = 'ศึกดาร์บี้แมตช์';
+  }
+
+  const club = getClubById(match.clubId);
+  const opp = getClubById(match.opponentId);
+  const won = match.teamScore > match.opponentScore;
+  const stageName = ctx?.competitionLabel ?? match.spotlightTitle ?? club.name;
+
+  let reporterName = 'คุณณัฐพล สายสนาม';
+  let outletName = 'PitchZone Live Press';
+  let question = '';
+
+  if (triggerReason === 'HAT_TRICK') {
+    reporterName = 'คุณวิชญ์ กีฬาโลก';
+    outletName = 'World Football Desk';
+    question = `${save.player.name}! คุณเพิ่งระเบิดฟอร์มกดแฮตทริก (${match.playerGoals} ประตู) ในเกมพบ ${opp.name} (${match.teamScore}-${match.opponentScore}) คุณอยากส่งข้อความอะไรถึงเพื่อนร่วมทีมและคู่แข่งต่อจากนี้?`;
+  } else if (triggerReason === 'NATIONAL') {
+    reporterName = 'คุณธนกร ข่าวทีมชาติ';
+    outletName = 'National Matchday Live';
+    question = `หลังจบเกมระดับทีมชาติในรายการ ${stageName} (${club.name} ${match.teamScore}-${match.opponentScore} ${opp.name}) คุณประเมินผลงานและสภาพจิตใจของตัวเองก่อนเกมสำคัญนัดต่อไปอย่างไร?`;
+  } else if (triggerReason === 'EUROPEAN') {
+    reporterName = 'Marco Rossi';
+    outletName = 'EuroCup Broadcast Zone';
+    question = `ค่ำคืนฟุตบอลยุโรป (${stageName}) เต็มไปด้วยความกดดันและสายตาจากแฟนบอลทั่วทวีป หลังเกมกับ ${opp.name} (${match.teamScore}-${match.opponentScore}) คุณมองก้าวต่อไปของตัวเองและทีมอย่างไร?`;
+  } else if (triggerReason === 'DERBY') {
+    reporterName = 'คุณปิยะพงษ์ ไมค์สนาม';
+    outletName = 'Derby Mixed Zone';
+    question = `ศึกดาร์บี้แมตช์ที่ดุเดือดกับ ${opp.name} เพิ่งจบลงด้วยสกอร์ ${match.teamScore}-${match.opponentScore} ท่ามกลางบรรยากาศสุดเดือด คุณอยากพูดอะไรหลังเกมแห่งศักดิ์ศรีนี้?`;
+  } else {
+    reporterName = 'คุณกฤตภาส สตูดิโอสด';
+    outletName = 'Prime Matchday Press';
+    question = `เกมใหญ่ที่มีเดิมพันสูงกับ ${opp.name} จบลงด้วยสกอร์ ${match.teamScore}-${match.opponentScore} คุณมองความพร้อมและเป้าหมายของทีมในแมตช์ถัดไปอย่างไรบ้าง?`;
+  }
+
+  const options: [BigMatchPressOption, BigMatchPressOption, BigMatchPressOption] = [
+    {
+      id: 'humble',
+      styleLabel: 'ตอบแบบถ่อมตัวและยกเครดิตให้ทีม',
+      quote: won
+        ? `ผลงานวันนี้เกิดขึ้นได้เพราะเพื่อนร่วมทีมทุกคนช่วยกันวิ่งและสู้จนวินาทีสุดท้าย ผมเป็นแค่ฟันเฟืองหนึ่งของทีมครับ`
+        : `เกมระดับนี้ทุกคนทุ่มเทเต็มร้อยแล้ว ผมขอขอบคุณเพื่อนร่วมทีมที่สู้เคียงบ่าเคียงไหล่กัน เราจะเดินหน้าไปด้วยกันต่อ`,
+      effectHint: 'เพื่อนร่วมทีม +5',
+      teammateDelta: 5,
+      reputationDelta: 0,
+      moraleDelta: 0,
+      addsNextMatchPressure: false,
+      responseText: 'เพื่อนร่วมทีมในห้องแต่งตัวซาบซึ้งที่คุุณยกเครดิตให้ทุกคน ความสามัคคีในทีมแน่นแฟ้นขึ้น (+5 ความสัมพันธ์เพื่อนร่วมทีม)',
+    },
+    {
+      id: 'confident',
+      styleLabel: 'ตอบแบบมั่นใจและท้าทายคู่แข่ง',
+      quote:
+        triggerReason === 'HAT_TRICK'
+          ? `แฮตทริกวันนี้เป็นแค่การอุ่นเครื่อง ใครที่ต้องเจอกับผมในนัดหน้า เตรียมรับมือไว้ให้ดีได้เลย!`
+          : `ผมไม่เคยกลัวเกมใหญ่และพร้อมดวลกับคู่แข่งที่เก่งที่สุดเสมอ นัดหน้าผมจะพิสูจน์ให้ทุกคนเห็นอีกครั้งว่าใครเหนือกว่า!`,
+      effectHint: 'ชื่อเสียง +3 · ความกดดันนัดถัดไป +',
+      teammateDelta: 0,
+      reputationDelta: 3,
+      moraleDelta: 0,
+      addsNextMatchPressure: true,
+      responseText: 'พาดหัวข่าวทุกสำนักเล่นคำท้าทายของคุณทันที ชื่อเสียงพุ่งขึ้น (+3 ชื่อเสียง) แต่สื่อและคู่แข่งจะจับจ้องคุณหนักขึ้นในนัดถัดไป!',
+    },
+    {
+      id: 'professional',
+      styleLabel: 'ตอบแบบมืออาชีพและมุ่งมั่น',
+      quote: `แมตช์นี้จบลงแล้ว สิ่งสำคัญที่สุดคือการรีบฟื้นฟูร่างกาย วิเคราะห์รายละเอียด และรักษามาตรฐานให้ดีขึ้นกว่าเดิมในเกมหน้า`,
+      effectHint: 'ขวัญกำลังใจ +5%',
+      teammateDelta: 0,
+      reputationDelta: 0,
+      moraleDelta: 5,
+      addsNextMatchPressure: false,
+      responseText: 'ทัศนคติระดับมืออาชีพช่วยให้จิตใจของคุณนิ่งและเปี่ยมด้วยแรงผลักดันพร้อมลุยต่อ (+5% ขวัญกำลังใจ)',
+    },
+  ];
+
+  return {
+    id: `bmp_${match.season}_${match.week}_${triggerReason}`,
+    triggerReason,
+    triggerBadgeLabel,
+    reporterName,
+    outletName,
+    question,
+    options,
+  };
+}
+
+export function resolveBigMatchPressAnswer(
+  save: CareerSave,
+  optionId: BigMatchPressStyle
+): {
+  nextSave: CareerSave;
+  option: BigMatchPressOption;
+  appliedTeammate: number;
+  appliedReputation: number;
+  appliedMorale: number;
+  addedPressure: boolean;
+} {
+  const press = save.lastMatch?.pressQuestion;
+  const fallbackOption: BigMatchPressOption = {
+    id: optionId,
+    styleLabel: 'ให้สัมภาษณ์หลังเกม',
+    quote: '-',
+    effectHint: '-',
+    teammateDelta: 0,
+    reputationDelta: 0,
+    moraleDelta: 0,
+    responseText: 'บันทึกบทสัมภาษณ์เรียบร้อย',
+  };
+
+  if (!press || press.answeredOptionId || !save.lastMatch) {
+    return {
+      nextSave: save,
+      option: press?.options.find((o) => o.id === (press.answeredOptionId ?? optionId)) ?? fallbackOption,
+      appliedTeammate: 0,
+      appliedReputation: 0,
+      appliedMorale: 0,
+      addedPressure: false,
+    };
+  }
+
+  const chosen = press.options.find((o) => o.id === optionId) ?? press.options[0];
+  const { player } = save;
+  const prevTeammate = player.teammateRelation ?? 75;
+  const prevRep = player.reputation ?? 40;
+  const prevMorale = player.morale;
+
+  const nextTeammate = clamp(prevTeammate + chosen.teammateDelta, 0, 100);
+  const nextReputation = clamp(prevRep + chosen.reputationDelta, 0, 100);
+  const nextMorale = clamp(prevMorale + chosen.moraleDelta, 10, 100);
+  const addedPressure = Boolean(chosen.addsNextMatchPressure);
+
+  const updatedPress: BigMatchPressQuestion = {
+    ...press,
+    answeredOptionId: chosen.id,
+    answerSummaryText: chosen.responseText,
+  };
+
+  const logEntry: CareerLogEntry = {
+    id: `bmp_log_${save.season}_${save.week}_${Date.now()}`,
+    season: save.season,
+    week: save.week,
+    type: 'MATCH',
+    text: `สัมภาษณ์แมตช์สำคัญ (${press.triggerBadgeLabel} · ${chosen.styleLabel}): "${chosen.quote}"`,
+  };
+
+  let nextSave: CareerSave = {
+    ...save,
+    player: {
+      ...player,
+      teammateRelation: nextTeammate,
+      reputation: nextReputation,
+      morale: nextMorale,
+      nextMatchPressure: addedPressure ? true : player.nextMatchPressure,
+    },
+    lastMatch: {
+      ...save.lastMatch,
+      pressQuestion: updatedPress,
+    },
+    careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
+  };
+
+  nextSave = evaluateObjectiveProgress(nextSave, { kind: 'OFF_PITCH' });
+  nextSave = evaluatePlayerTraits(nextSave);
+
+  return {
+    nextSave,
+    option: chosen,
+    appliedTeammate: nextTeammate - prevTeammate,
+    appliedReputation: nextReputation - prevRep,
+    appliedMorale: nextMorale - prevMorale,
+    addedPressure,
+  };
+}
+
 const DERBY_PAIR_LIST: [string, string][] = [
   ['eng_t1_mci', 'eng_t1_mun'],
   ['eng_t1_liv', 'eng_t1_mun'],
@@ -9490,7 +10108,17 @@ export function commitNationalTeamMatch(
     finalSummaryText: campFinished ? finalSummaryText : undefined,
   };
 
-  const intlMatchResult: MatchResult = {
+  const hasRedCard =
+    Boolean(summary.hasRedCard) ||
+    summary.events.some(
+      (ev) =>
+        ev.text.includes('ใบแดง') &&
+        (ev.isPlayerHighlight || ev.text.includes(plan.club.shortCode))
+    );
+  const hadNextMatchPressure = Boolean(player.nextMatchPressure);
+  const competitionLabel = `${camp.tournamentNameTh} · ${currentFx.roundLabel}`;
+
+  const intlBaseResult: MatchResult = {
     week: save.week,
     season: save.season,
     clubId: plan.club.id,
@@ -9509,9 +10137,39 @@ export function commitNationalTeamMatch(
     ovrAfter: player.ovr,
     fatigueAfter: nextFatigue,
     moraleAfter: nextMorale,
-    spotlightTitle: `${camp.tournamentNameTh} · ${currentFx.roundLabel}`,
+    spotlightTitle: competitionLabel,
     spotlightMetExpectation: wonMatch,
+    competitionLabel,
+    isInternational: true,
+    hasRedCard,
+    hadNextMatchPressure,
   };
+
+  const intlMatchResult: MatchResult = {
+    ...intlBaseResult,
+    socialFeed: generatePostMatchSocialFeed(save, intlBaseResult, {
+      isInternational: true,
+      competitionLabel,
+      hasRedCard,
+    }),
+    pressQuestion: generateBigMatchPressQuestion(save, intlBaseResult, {
+      isInternational: true,
+      competitionLabel,
+    }),
+  };
+
+  if (hadNextMatchPressure) {
+    logs.unshift({
+      id: `nt_press_${Date.now()}`,
+      season: save.season,
+      week: save.week,
+      type: 'NATIONAL',
+      text:
+        finalRating >= 7.5
+          ? `พิสูจน์ตัวเองท่ามกลางแรงกดดันสื่อในเกมทีมชาติได้สำเร็จ! (เรตติ้ง ${finalRating})`
+          : `ลงสนามเกมทีมชาติภายใต้แรงกดดันจากสื่อหลังคำท้าทายก่อนหน้า (เรตติ้ง ${finalRating})`,
+    });
+  }
 
   let nextSave: CareerSave = {
     ...save,
@@ -9524,6 +10182,7 @@ export function commitNationalTeamMatch(
       careerMotm: (player.careerMotm ?? 0) + (intlMatchResult.motm ? 1 : 0),
       equippedGear: nextEquippedGear,
       intlCareer: nextIntl,
+      nextMatchPressure: false,
     },
     lastMatch: intlMatchResult,
     activeIntlCallup: campFinished ? null : completedCampSnapshot,
@@ -10405,7 +11064,8 @@ export function resolveInjuredEuropeanMatch(save: CareerSave): CareerSave {
       ? { ...save.europeanCompetitions, championsCup: updatedComp }
       : { ...save.europeanCompetitions, europaCup: updatedComp };
 
-  const injuredMatch: MatchResult = {
+  const competitionLabel = `${pending.competitionNameTh} · ${pending.roundLabel}`;
+  const injuredBaseMatch: MatchResult = {
     week: save.week,
     season: save.season,
     clubId: club.id,
@@ -10437,8 +11097,18 @@ export function resolveInjuredEuropeanMatch(save: CareerSave): CareerSave {
     ovrAfter: save.player.ovr,
     fatigueAfter: save.player.fatigue,
     moraleAfter: save.player.morale,
-    spotlightTitle: `${pending.competitionNameTh} · ${pending.roundLabel}`,
+    spotlightTitle: competitionLabel,
     spotlightMetExpectation: won,
+    competitionLabel,
+    isEuropeanCup: true,
+  };
+  const injuredMatch: MatchResult = {
+    ...injuredBaseMatch,
+    socialFeed: generatePostMatchSocialFeed(save, injuredBaseMatch, {
+      isEuropeanCup: true,
+      competitionLabel,
+    }),
+    pressQuestion: null,
   };
 
   const log: CareerLogEntry = {
@@ -10451,6 +11121,10 @@ export function resolveInjuredEuropeanMatch(save: CareerSave): CareerSave {
 
   return {
     ...save,
+    player: {
+      ...save.player,
+      nextMatchPressure: false,
+    },
     europeanCompetitions: nextEuro,
     pendingEuropeanMatch: null,
     lastMatch: injuredMatch,
@@ -10624,7 +11298,17 @@ export function commitEuropeanMatch(
   );
   const nextReputation = clamp((player.reputation ?? 40) + repGain, 0, 100);
 
-  const matchResult: MatchResult = {
+  const hasRedCard =
+    Boolean(summary.hasRedCard) ||
+    summary.events.some(
+      (ev) =>
+        ev.text.includes('ใบแดง') &&
+        (ev.isPlayerHighlight || ev.text.includes(club.shortCode))
+    );
+  const hadNextMatchPressure = Boolean(player.nextMatchPressure);
+  const competitionLabel = `${pending.competitionNameTh} · ${pending.roundLabel}`;
+
+  const baseEuroResult: MatchResult = {
     week: save.week,
     season: save.season,
     clubId: club.id,
@@ -10644,9 +11328,26 @@ export function commitEuropeanMatch(
     fatigueAfter: nextFatigue,
     moraleAfter: nextMorale,
     bonusEarned: totalEuroMoney,
-    spotlightTitle: `${pending.competitionNameTh} · ${pending.roundLabel}`,
+    spotlightTitle: competitionLabel,
     spotlightMetExpectation: wonMatch,
     spotlightBonusEarned: pending.bonusMoney + winPrizeBonus,
+    competitionLabel,
+    isEuropeanCup: true,
+    hasRedCard,
+    hadNextMatchPressure,
+  };
+
+  const matchResult: MatchResult = {
+    ...baseEuroResult,
+    socialFeed: generatePostMatchSocialFeed(save, baseEuroResult, {
+      isEuropeanCup: true,
+      competitionLabel,
+      hasRedCard,
+    }),
+    pressQuestion: generateBigMatchPressQuestion(save, baseEuroResult, {
+      isEuropeanCup: true,
+      competitionLabel,
+    }),
   };
 
   const logs: CareerLogEntry[] = [
@@ -10661,6 +11362,18 @@ export function commitEuropeanMatch(
     },
     ...save.careerLogs,
   ];
+  if (hadNextMatchPressure) {
+    logs.unshift({
+      id: `eu_press_${save.season}_${Date.now()}`,
+      season: save.season,
+      week: save.week,
+      type: 'EURO',
+      text:
+        finalRating >= 7.5
+          ? `ฟอร์มเฉียบคมท่ามกลางแรงกดดันสื่อบนเวทียุโรป! (เรตติ้ง ${finalRating})`
+          : `ลงเล่นฟุตบอลยุโรปภายใต้ความคาดหวังสูงจากสื่อ (เรตติ้ง ${finalRating})`,
+    });
+  }
   if (wonEuropeanTitle) {
     logs.unshift({
       id: `eu_champ_${save.season}_${Date.now()}`,
@@ -10691,6 +11404,7 @@ export function commitEuropeanMatch(
       careerBigMatchWins: (player.careerBigMatchWins ?? 0) + (wonMatch ? 1 : 0),
       equippedGear: nextEquippedGear,
       europeanCareer: nextEuroCareer,
+      nextMatchPressure: false,
     },
     contract: {
       ...contract,

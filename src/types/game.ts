@@ -147,6 +147,8 @@ export interface PlayerProfile {
   individualAwards?: IndividualAwardRecord[];
   /** Highest OVR achieved across career */
   peakOvr?: number;
+  /** True when player made a bold/confident press challenge adding pressure to the next match */
+  nextMatchPressure?: boolean;
 }
 
 export interface Club {
@@ -927,6 +929,49 @@ export interface MatchSpotlight {
   accentTone: 'gold' | 'rose' | 'amber';
 }
 
+export type SocialPostSentiment = 'hype' | 'praise' | 'neutral' | 'critical';
+
+export interface PostMatchSocialPost {
+  id: string;
+  authorName: string;
+  handle: string;
+  roleBadge: 'สื่อกีฬา' | 'แฟนบอล' | 'กูรูฟุตบอล' | 'แฟนคลับทีมชาติ';
+  isMedia?: boolean;
+  verified?: boolean;
+  sentiment: SocialPostSentiment;
+  text: string;
+  likes: number;
+  reposts: number;
+  timeAgo: string;
+}
+
+export type BigMatchPressTrigger = 'DERBY' | 'EUROPEAN' | 'NATIONAL' | 'HAT_TRICK' | 'BIG_MATCH';
+export type BigMatchPressStyle = 'humble' | 'confident' | 'professional';
+
+export interface BigMatchPressOption {
+  id: BigMatchPressStyle;
+  styleLabel: string;
+  quote: string;
+  effectHint: string;
+  teammateDelta: number;
+  reputationDelta: number;
+  moraleDelta: number;
+  addsNextMatchPressure?: boolean;
+  responseText: string;
+}
+
+export interface BigMatchPressQuestion {
+  id: string;
+  triggerReason: BigMatchPressTrigger;
+  triggerBadgeLabel: string;
+  reporterName: string;
+  outletName: string;
+  question: string;
+  options: [BigMatchPressOption, BigMatchPressOption, BigMatchPressOption];
+  answeredOptionId?: BigMatchPressStyle;
+  answerSummaryText?: string;
+}
+
 export interface MatchResult {
   week: number;
   season: number;
@@ -951,6 +996,14 @@ export interface MatchResult {
   spotlightMetExpectation?: boolean;
   spotlightBonusEarned?: number;
   spotlightDoubleBonus?: boolean;
+  competitionLabel?: string;
+  isDerby?: boolean;
+  isEuropeanCup?: boolean;
+  isInternational?: boolean;
+  hasRedCard?: boolean;
+  hadNextMatchPressure?: boolean;
+  socialFeed?: PostMatchSocialPost[];
+  pressQuestion?: BigMatchPressQuestion | null;
 }
 
 export type MatchDecisionCategory =
@@ -1053,6 +1106,7 @@ export interface InteractiveMatchSummary {
   playerAssists: number;
   rating: number;
   events: MatchEvent[];
+  hasRedCard?: boolean;
 }
 
 export interface CareerLogEntry {

@@ -8,6 +8,7 @@ import { CareerHub } from './components/CareerHub';
 import { PlayerCreator } from './components/PlayerCreator';
 import { TitleScreen } from './components/TitleScreen';
 import { CareerSave, GameScreen } from './types/game';
+import { sfx } from './utils/audio';
 import {
   clearActiveCareerSave,
   createNewCareer,
@@ -19,6 +20,12 @@ import {
 export default function App() {
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
   const [careerSave, setCareerSave] = useState<CareerSave | null>(() => loadFromLocalStorage());
+
+  useEffect(() => {
+    if (screen === 'TITLE_MENU' || screen === 'CREATOR' || !careerSave) {
+      sfx.setBgmMode('ambient');
+    }
+  }, [screen, careerSave]);
 
   useEffect(() => {
     if (careerSave) {
