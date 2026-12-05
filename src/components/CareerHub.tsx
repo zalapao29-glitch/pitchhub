@@ -98,10 +98,12 @@ import {
   createDirectClubOffer,
   declineNationalTeamCallup,
   detectMatchSpotlight,
+  dismissClubRecordAlerts,
   dismissPersonalAgent,
   dismissTransferRumor,
   ensureSquadBonds,
   estimateNegotiationAcceptanceChance,
+  evaluateClubStatusTier,
   evaluateClubTransferEligibility,
   evaluateWorkPermit,
   finalizeCareerRetirement,
@@ -110,6 +112,7 @@ import {
   generateClubSquad,
   generateTransferOffers,
   getAgeCurveProfile,
+  getCaptaincyCriteriaStatus,
   getClubReputationLabel,
   getEffectivePlayerStats,
   getNationalTeamColors,
@@ -118,6 +121,7 @@ import {
   getPersonalAgentDef,
   getPersonalStaffSummary,
   getScheduledMatchForClub,
+  getSponsorPortfolioSummary,
   getTeamChemistrySummary,
   getTrainingProjection,
   getWeeklyAssetReputationBonus,
@@ -133,14 +137,18 @@ import {
   processTransferRequest,
   purchaseLifestyleItem,
   resolveBigMatchPressAnswer,
+  resolveCaptaincyAppointment,
   resolveInjuredEuropeanMatch,
   resolveInjuryEvent,
   resolvePlayerSlotInFormation,
   resolvePostMatchInterview,
+  signSponsorContract,
   solveStartingXI,
+  terminateSponsorContract,
 } from '../utils/engine';
 import { ActionFeedbackOverlay } from './ActionFeedbackOverlay';
 import { AwardsCeremonyModal } from './AwardsCeremonyModal';
+import { CaptaincyAppointmentModal } from './CaptaincyAppointmentModal';
 import {
   LastMatchCompactBar,
   MatchReportModal,
@@ -151,6 +159,7 @@ import {
 } from './CareerMatchdayWidgets';
 import { CareerMilestonesBook } from './CareerMilestonesBook';
 import { ClubBadge } from './ClubBadge';
+import { ClubRecordsAndLegendPanel, NewClubRecordBanner } from './ClubRecordsAndLegendPanel';
 import { EuropeanCupView } from './EuropeanCupView';
 import { InjuryChoiceModal } from './InjuryChoiceModal';
 import { InternationalTournamentView } from './InternationalTournamentView';
@@ -159,6 +168,7 @@ import { LiveMatchModal } from './LiveMatchModal';
 import { NationalTeamModal } from './NationalTeamModal';
 import { OffPitchEventModal } from './OffPitchEventModal';
 import {
+  CaptainArmbandBadge,
   HeroLobbyPlayerCard,
   OffPitchSceneArt,
   PlayerCard,
@@ -167,6 +177,7 @@ import {
 import { PostMatchInterviewModal } from './PostMatchInterviewModal';
 import { RetirementLegacyModal } from './RetirementLegacyModal';
 import { EuropeanNightBanner, PreMatchAtmosphereBanner } from './SceneArtBanners';
+import { SponsorsPanel } from './SponsorsPanel';
 import { SquadFormationPitch } from './TacticalMiniPitch';
 import { PlayerTraitsPanel, TraitUnlockModal } from './TraitsPanel';
 
@@ -225,6 +236,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<HubTab>('matchday');
   const [profileSubTab, setProfileSubTab] = useState<'overview' | 'honors'>('overview');
+  const [contractSubTab, setContractSubTab] = useState<'club_market' | 'sponsors'>('club_market');
   const [worldSubTab, setWorldSubTab] = useState<'leagues' | 'europe' | 'intl'>('leagues');
 
   // Training local UI state
@@ -245,6 +257,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const [showInjuryModal, setShowInjuryModal] = useState(false);
   const [showIntlModal, setShowIntlModal] = useState(false);
   const [showAwardsModal, setShowAwardsModal] = useState(false);
+  const [showCaptaincyModal, setShowCaptaincyModal] = useState(false);
   const [reviewAwardsCeremony, setReviewAwardsCeremony] = useState<SeasonAwardsCeremony | null>(null);
   const [newlyUnlockedTraitsPopup, setNewlyUnlockedTraitsPopup] = useState<PlayerTraitDef[]>([]);
   const [feedbackQueue, setFeedbackQueue] = useState<ActionFeedbackItem[]>([]);
@@ -252,6 +265,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const simTimerRef = useRef<number | null>(null);
   const feedbackTimersRef = useRef<number[]>([]);
   const shownCeremonyIdRef = useRef<string | null>(null);
+  const shownCaptaincyIdRef = useRef<string | null>(null);
   const pendingIntlCampSummaryOpenRef = useRef(false);
 
   // Transfer request modal state
@@ -321,6 +335,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       ),
     [save.clubSquad, currentClub.id, player, currentStartingChance]
   );
+
+  const clubStatus = useMemo(() => evaluateClubStatusTier(save), [save]);
+  const shownRecordAlertKeyRef = useRef<string>('');
 
   const startingXI = useMemo(
     () =>
@@ -410,10 +427,64 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   ]);
 
   useEffect(() => {
+    const capEvent = save.pendingCaptaincyEvent;
+    if (
+      capEvent &&
+      !save.player.isClubCaptain &&
+      shownCaptaincyIdRef.current !== capEvent.id &&
+      !activeLiveMatch &&
+      !isSimulating &&
+      !showMatchReport &&
+      !showInterviewModal &&
+      !showInjuryModal &&
+      !showIntlModal &&
+      !showAwardsModal &&
+      !showOffPitchModal &&
+      !showTrainingModal
+    ) {
+      shownCaptaincyIdRef.current = capEvent.id;
+      sfx.playFanfare();
+      setShowCaptaincyModal(true);
+    }
+  }, [
+    save.pendingCaptaincyEvent,
+    save.player.isClubCaptain,
+    activeLiveMatch,
+    isSimulating,
+    showMatchReport,
+    showInterviewModal,
+    showInjuryModal,
+    showIntlModal,
+    showAwardsModal,
+    showOffPitchModal,
+    showTrainingModal,
+  ]);
+
+  useEffect(() => {
     if (!activeLiveMatch) {
       sfx.setBgmMode(isSimulating ? 'matchday' : 'ambient');
     }
   }, [activeLiveMatch, isSimulating]);
+
+  useEffect(() => {
+    const alerts = save.pendingClubRecordAlerts ?? [];
+    const key = alerts.map((a) => a.id).join('|');
+    if (alerts.length > 0 && shownRecordAlertKeyRef.current !== key) {
+      shownRecordAlertKeyRef.current = key;
+      sfx.playFanfare();
+      const lead = alerts[0];
+      pushFeedback({
+        kind: 'record',
+        title: `ทำลายสถิติสโมสร! · ${lead.titleTh}`,
+        chips: [
+          { label: `${lead.newValue.toLocaleString()} ${lead.unitTh}`, tone: 'gold' },
+          { label: `แซงหน้า ${lead.previousHolderName}`, tone: 'emerald' },
+        ],
+      });
+    } else if (alerts.length === 0) {
+      shownRecordAlertKeyRef.current = '';
+    }
+  }, [save.pendingClubRecordAlerts]);
 
   useEffect(() => {
     return () => {
@@ -421,6 +492,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       feedbackTimersRef.current.forEach((t) => window.clearTimeout(t));
     };
   }, []);
+
+  const handleDismissClubRecordBanner = () => {
+    sfx.playTap();
+    onUpdateSave(dismissClubRecordAlerts(save));
+  };
 
   const pushFeedback = (item: Omit<ActionFeedbackItem, 'id'>) => {
     const id = `fb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -653,6 +729,69 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       title: feedbackTitle,
       chips,
     });
+
+    const sr = match.sponsorReport;
+    if (
+      sr &&
+      (sr.goalBonusPaid > 0 ||
+        sr.motmBonusPaid > 0 ||
+        sr.titleBonusPaid > 0 ||
+        sr.warningsIssued.length > 0 ||
+        sr.terminatedBrands.length > 0)
+    ) {
+      const sponsorChips: ActionFeedbackChip[] = [];
+      if (sr.weeklyRetainerPaid > 0) {
+        sponsorChips.push({
+          label: `รายสัปดาห์ +€${sr.weeklyRetainerPaid.toLocaleString()}`,
+          tone: 'emerald',
+        });
+      }
+      if (sr.goalBonusPaid > 0) {
+        sponsorChips.push({
+          label: `โบนัสยิงประตู +€${sr.goalBonusPaid.toLocaleString()}`,
+          tone: 'gold',
+        });
+      }
+      if (sr.motmBonusPaid > 0) {
+        sponsorChips.push({
+          label: `โบนัส MOTM +€${sr.motmBonusPaid.toLocaleString()}`,
+          tone: 'gold',
+        });
+      }
+      if (sr.titleBonusPaid > 0) {
+        sponsorChips.push({
+          label: `โบนัสแชมป์ +€${sr.titleBonusPaid.toLocaleString()}`,
+          tone: 'gold',
+        });
+      }
+      for (const w of sr.warningsIssued) {
+        sponsorChips.push({
+          label: `${w.brandName} เตือน (${w.warningsCount}/${w.maxWarnings})`,
+          tone: 'amber',
+        });
+      }
+      for (const t of sr.terminatedBrands) {
+        sponsorChips.push({
+          label: `${t.brandName} ยกเลิกสัญญา`,
+          tone: 'rose',
+        });
+      }
+      if (sr.terminatedBrands.length > 0 || sr.warningsIssued.length > 0) {
+        sfx.playFoul();
+      } else if (sr.titleBonusPaid > 0 || sr.motmBonusPaid > 0) {
+        sfx.playObjectiveComplete();
+      }
+      pushFeedback({
+        kind: 'sponsor',
+        title:
+          sr.terminatedBrands.length > 0
+            ? 'แบรนด์สปอนเซอร์ยกเลิกสัญญา!'
+            : sr.warningsIssued.length > 0
+            ? 'คำเตือนจากแบรนด์สปอนเซอร์'
+            : 'โบนัสแบรนด์สปอนเซอร์เข้าบัญชี!',
+        chips: sponsorChips,
+      });
+    }
   };
 
   const autoTrainingEnabled = Boolean(save.autoTrainingEnabled);
@@ -1350,6 +1489,23 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     maybeCelebrateMilestonesAndMarket(save, res.nextSave);
   };
 
+  const handleAcceptCaptaincy = (style: 'proud' | 'humble') => {
+    const nextSave = resolveCaptaincyAppointment(save, style);
+    sfx.playFanfare();
+    setShowCaptaincyModal(false);
+    onUpdateSave(nextSave);
+    pushFeedback({
+      kind: 'captain',
+      title: `แต่งตั้งเป็นกัปตันทีม ${currentClub.name}!`,
+      chips: [
+        { label: 'ปลอกแขนตัว C สีทอง', tone: 'gold' },
+        { label: 'เคมีทีม +5%', tone: 'emerald' },
+        { label: 'เพื่อนร่วมทีม +10%', tone: 'sky' },
+      ],
+    });
+    maybeCelebrateMilestonesAndMarket(save, nextSave, { showTraitPopup: true });
+  };
+
   const handleSubmitTransferRequest = () => {
     sfx.playTap();
     const { nextSave } = processTransferRequest(save, requestMode, selectedReason);
@@ -1497,6 +1653,59 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const handleDismissRumor = (rumorId: string) => {
     sfx.playTap();
     onUpdateSave(dismissTransferRumor(save, rumorId));
+  };
+
+  const handleSignSponsor = (
+    brandId: string,
+    replaceExisting: boolean
+  ): { ok: true; message: string } | { ok: false; error: string } => {
+    const res = signSponsorContract(save, brandId, { replaceExisting });
+    if (!res.ok) {
+      sfx.playTap();
+      return { ok: false, error: res.error };
+    }
+    sfx.playSign();
+    onUpdateSave(res.nextSave);
+    pushFeedback({
+      kind: 'sponsor',
+      title: res.replacedBrand
+        ? `เปลี่ยนสปอนเซอร์เป็น ${res.brand.name}`
+        : `เซ็นสัญญาสปอนเซอร์ ${res.brand.name}!`,
+      chips: [
+        { label: `+€${res.brand.weeklyRetainer.toLocaleString()}/สัปดาห์`, tone: 'gold' },
+        ...(res.brand.weeklyRepGain > 0
+          ? [{ label: `+${res.brand.weeklyRepGain} ชื่อเสียง/W`, tone: 'amber' as const }]
+          : []),
+        { label: res.brand.categoryLabelTh, tone: 'emerald' },
+      ],
+    });
+    return {
+      ok: true,
+      message: res.replacedBrand
+        ? `เปลี่ยนจาก ${res.replacedBrand.name} มาเซ็นสัญญากับ ${res.brand.name} เรียบร้อยแล้ว`
+        : `เซ็นสัญญาสปอนเซอร์กับ ${res.brand.name} เรียบร้อยแล้ว!`,
+    };
+  };
+
+  const handleTerminateSponsor = (
+    brandId: string
+  ): { ok: true; message: string } | { ok: false; error: string } => {
+    const res = terminateSponsorContract(save, brandId);
+    if (!res.ok) {
+      sfx.playTap();
+      return { ok: false, error: res.error };
+    }
+    sfx.playTap();
+    onUpdateSave(res.nextSave);
+    pushFeedback({
+      kind: 'sponsor',
+      title: `ยกเลิกสัญญากับ ${res.brand.name}`,
+      chips: [{ label: res.brand.categoryLabelTh, tone: 'amber' }],
+    });
+    return {
+      ok: true,
+      message: `ยกเลิกสัญญาสปอนเซอร์กับ ${res.brand.name} เรียบร้อยแล้ว`,
+    };
   };
 
   const handleApplyToClub = (club: Club) => {
@@ -1654,6 +1863,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
               /
             </span>
             <div className="truncate text-xs sm:text-sm text-slate-300 min-w-0 flex items-center gap-1.5">
+              {player.isClubCaptain && (
+                <CaptainArmbandBadge size={16} className="shrink-0" />
+              )}
               <span className="font-semibold text-white truncate">{player.name}</span>
               <span className="text-slate-400 hidden sm:inline-flex items-center gap-1.5">
                 <span>·</span>
@@ -2693,6 +2905,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                     rivalName={directRival?.name}
                     primaryColor={currentClub.primaryColor}
                     club={currentClub}
+                    userIsCaptain={Boolean(player.isClubCaptain)}
                   />
                 </div>
 
@@ -2744,6 +2957,60 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                       : `${Math.round(teamChemistry.decisionSuccessBonus * 100)}%`}
                   </span>
                 </div>
+
+                {teamChemistry.isUserCaptain ? (
+                  <div className="rounded-xl bg-amber-950/30 border border-amber-400/50 p-3 flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CaptainArmbandBadge size={22} className="shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-amber-200">
+                          กัปตันทีม {currentClub.name}
+                        </div>
+                        <div className="text-[11px] text-slate-300 truncate">
+                          เคมีทีม +5% · เพื่อนร่วมทีม +10% (มีผล {teamChemistry.effectiveTeammateRelation ?? player.teammateRelation}/100)
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (() => {
+                  const capStatus = getCaptaincyCriteriaStatus(save);
+                  return (
+                    <div className="rounded-xl bg-[#0E151D] border border-slate-800 p-2.5 space-y-1.5 text-[11px]">
+                      <div className="flex items-center justify-between text-amber-300 font-bold">
+                        <span>เส้นทางสู่ปลอกแขนกัปตันทีม (C)</span>
+                        <span className="font-mono-num text-slate-400">
+                          {
+                            [
+                              capStatus.seasonsMet,
+                              capStatus.teammateMet,
+                              capStatus.reputationMet,
+                              capStatus.coreOvrMet,
+                              capStatus.managerMet,
+                            ].filter(Boolean).length
+                          }
+                          /5
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] font-mono-num">
+                        <span className={capStatus.seasonsMet ? 'text-emerald-400' : 'text-slate-400'}>
+                          สโมสร {capStatus.seasonsAtClub}/1 ฤดูกาล
+                        </span>
+                        <span className={capStatus.teammateMet ? 'text-emerald-400' : 'text-slate-400'}>
+                          เพื่อน {capStatus.teammateRelation}/80
+                        </span>
+                        <span className={capStatus.reputationMet ? 'text-emerald-400' : 'text-slate-400'}>
+                          ชื่อเสียง {capStatus.reputation}/50
+                        </span>
+                        <span className={capStatus.coreOvrMet ? 'text-emerald-400' : 'text-slate-400'}>
+                          OVR {capStatus.ovr}/{capStatus.coreOvrRequired}
+                        </span>
+                        <span className={capStatus.managerMet ? 'text-emerald-400' : 'text-slate-400'}>
+                          ผจก. {capStatus.managerRelation}/65
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="text-[11px] text-slate-400 flex items-center justify-between border-b border-slate-800 pb-2">
                   <span>สานสัมพันธ์แบบตัวต่อตัว (1 ครั้ง/สัปดาห์)</span>
@@ -2948,9 +3215,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                                   {nat.flag}
                                 </span>
                                 <span className="truncate">{row.name}</span>
+                                {row.isUser && player.isClubCaptain && (
+                                  <CaptainArmbandBadge size={16} className="shrink-0" />
+                                )}
                                 {row.isUser && (
                                   <span className="text-[10px] text-emerald-400 font-bold shrink-0">
-                                    (คุณ)
+                                    {player.isClubCaptain ? '(คุณ · กัปตัน)' : '(คุณ)'}
                                   </span>
                                 )}
                                 {!row.isUser && row.bondRole === 'captain' && (
@@ -3017,6 +3287,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 </table>
               </div>
             </section>
+
+            {/* Club Records & Legend Status Board */}
+            <div className="lg:col-span-12">
+              <ClubRecordsAndLegendPanel save={save} />
+            </div>
           </div>
         )}
 
@@ -3079,6 +3354,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                   <span className="text-slate-400">OVR สูงสุดในอาชีพ</span>
                   <span className="font-mono-num font-semibold text-amber-300">
                     {Math.max(player.peakOvr ?? player.ovr, player.ovr)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">สถานะในสโมสร</span>
+                  <span className="font-semibold text-amber-300">
+                    {clubStatus.titleTh}
                   </span>
                 </div>
               </div>
@@ -3326,6 +3607,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             <div className="font-mono-num text-2xl font-bold text-amber-400 mt-1">{player.careerTrophies}</div>
                           </div>
                         </section>
+
+                        {/* Club Records & Club Legend Progression */}
+                        <ClubRecordsAndLegendPanel save={save} compact />
 
                         {/* Career Rival Head-to-Head Comparison */}
                         {save.careerRival && (() => {
@@ -3822,9 +4106,76 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           </div>
         )}
 
-        {/* TAB 3: CONTRACTS & TRANSFER REQUESTS */}
+        {/* TAB 3: CONTRACTS, TRANSFER REQUESTS & PERSONAL SPONSORS */}
         {activeTab === 'contract' && (
-          <div className="space-y-7">
+          <div className="space-y-6">
+            {(() => {
+              const sponsorSummary = getSponsorPortfolioSummary(save);
+              return (
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sfx.playTap();
+                      setContractSubTab('club_market');
+                    }}
+                    className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2 ${
+                      contractSubTab === 'club_market'
+                        ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                        : 'bg-[#131C24] border-slate-800 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    <Briefcase className="w-4 h-4 shrink-0" />
+                    <span>สัญญา &amp; ตลาดย้ายทีม</span>
+                    {(uniquePendingOffers.length > 0 || activeRumors.length > 0) && (
+                      <span className="font-mono-num">
+                        ({uniquePendingOffers.length > 0 ? uniquePendingOffers.length : activeRumors.length})
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sfx.playTap();
+                      setContractSubTab('sponsors');
+                    }}
+                    className={`min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-2 ${
+                      contractSubTab === 'sponsors'
+                        ? 'bg-amber-400 border-amber-300 text-slate-950'
+                        : 'bg-[#131C24] border-slate-800 text-slate-300 hover:border-slate-600'
+                    }`}
+                  >
+                    <Crown className="w-4 h-4 shrink-0" />
+                    <span>แบรนด์สปอนเซอร์ส่วนตัว</span>
+                    <span className="font-mono-num">
+                      ({sponsorSummary.activeCount}/{sponsorSummary.maxSlots})
+                    </span>
+                    {sponsorSummary.activeWithWarnings > 0 && (
+                      <span
+                        className={`font-mono-num text-[11px] font-extrabold ${
+                          contractSubTab === 'sponsors' ? 'text-rose-800' : 'text-amber-300'
+                        }`}
+                      >
+                        · เตือน {sponsorSummary.activeWithWarnings}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              );
+            })()}
+
+            {contractSubTab === 'sponsors' ? (
+              <SponsorsPanel
+                save={save}
+                onSignSponsor={handleSignSponsor}
+                onTerminateSponsor={handleTerminateSponsor}
+                onOpenShop={() => {
+                  sfx.playTap();
+                  setShowShopModal(true);
+                }}
+              />
+            ) : (
+              <div className="space-y-7">
             {/* Current Contract Details */}
             <section className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-6 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
@@ -4553,6 +4904,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 </div>
               )}
             </section>
+              </div>
+            )}
           </div>
         )}
 
@@ -5764,6 +6117,13 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         <LifestyleShopModal
           player={player}
           bankBalance={save.bankBalance}
+          activeSponsorCount={(save.activeSponsors || []).length}
+          onOpenSponsors={() => {
+            sfx.playTap();
+            setShowShopModal(false);
+            setActiveTab('contract');
+            setContractSubTab('sponsors');
+          }}
           onPurchase={handlePurchaseShopItem}
           onClose={() => {
             sfx.playTap();
@@ -5886,6 +6246,20 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           }}
         />
       )}
+      {/* Club Captain Appointment Ceremony Modal */}
+      {showCaptaincyModal && save.pendingCaptaincyEvent && (
+        <CaptaincyAppointmentModal
+          event={save.pendingCaptaincyEvent}
+          club={currentClub}
+          playerName={player.name}
+          onAccept={handleAcceptCaptaincy}
+        />
+      )}
+      {/* Club Record Break Celebration Banner */}
+      <NewClubRecordBanner
+        alerts={save.pendingClubRecordAlerts ?? []}
+        onDismiss={handleDismissClubRecordBanner}
+      />
       {/* Animated Floating Action Feedback */}
       <ActionFeedbackOverlay items={feedbackQueue} />
     </div>

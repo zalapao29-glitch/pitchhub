@@ -546,18 +546,19 @@ export function solveStartingXI(
 }
 
 export function ensureSquadBonds(
-  player: Pick<PlayerProfile, 'primaryPos' | 'secondaryPos' | 'ovr' | 'teammateRelation'>,
+  player: Pick<PlayerProfile, 'primaryPos' | 'secondaryPos' | 'ovr' | 'teammateRelation' | 'isClubCaptain'>,
   teammates: SquadTeammate[]
 ): SquadTeammate[] {
   if (!teammates || teammates.length === 0) return teammates;
   const rival = findDirectPositionRival(player, teammates);
   const compat = POS_COMPATIBILITY[player.primaryPos] || [player.primaryPos];
   const baseRel = player.teammateRelation ?? 75;
+  const userIsCaptain = Boolean(player.isClubCaptain);
 
-  // Identify captain if none flagged yet
-  const hasCaptain = teammates.some((t) => t.bondRole === 'captain');
+  // Identify AI captain only if user is not appointed Club Captain
+  const hasCaptain = !userIsCaptain && teammates.some((t) => t.bondRole === 'captain');
   let captainId: string | null = null;
-  if (!hasCaptain) {
+  if (!userIsCaptain && !hasCaptain) {
     const cap = [...teammates]
       .filter((t) => t.isStarter && t.id !== rival?.id)
       .sort((a, b) => b.age * 1.4 + b.ovr - (a.age * 1.4 + a.ovr))[0];
@@ -565,8 +566,17 @@ export function ensureSquadBonds(
   }
 
   return teammates.map((t, idx) => {
+    const rawRole: TeammateBondRole | undefined =
+      userIsCaptain && t.bondRole === 'captain'
+        ? rival && t.id === rival.id
+          ? 'rival'
+          : compat.includes(t.position)
+          ? 'zone_partner'
+          : 'squad'
+        : t.bondRole;
+
     const resolvedRole: TeammateBondRole =
-      t.bondRole ??
+      rawRole ??
       (rival && t.id === rival.id
         ? 'rival'
         : captainId && t.id === captainId
@@ -593,7 +603,10 @@ export function ensureSquadBonds(
 }
 
 export function getTeamChemistrySummary(
-  player: Pick<PlayerProfile, 'primaryPos' | 'secondaryPos' | 'ovr' | 'teammateRelation' | 'unlockedTraitIds'>,
+  player: Pick<
+    PlayerProfile,
+    'primaryPos' | 'secondaryPos' | 'ovr' | 'teammateRelation' | 'unlockedTraitIds' | 'isClubCaptain'
+  >,
   teammates: SquadTeammate[]
 ): TeamChemistrySummary {
   const bonded = ensureSquadBonds(player, teammates);
@@ -601,31 +614,47 @@ export function getTeamChemistrySummary(
     (t) => t.isStarter || t.bondRole === 'captain' || t.bondRole === 'zone_partner' || t.bondRole === 'rival'
   );
   const sample = startersAndKey.length > 0 ? startersAndKey : bonded;
-  const squadAvg =
+  const baseRel = player.teammateRelation ?? 75;
+  const isUserCaptain = Boolean(player.isClubCaptain);
+  const effectiveTeammateRelation = isUserCaptain
+    ? clampVal(Math.round(baseRel * 1.1), 0, 100)
+    : baseRel;
+
+  const rawSquadAvg =
     sample.length > 0
       ? sample.reduce((sum, t) => sum + (t.bond ?? 70), 0) / sample.length
-      : player.teammateRelation ?? 75;
+      : effectiveTeammateRelation;
 
-  const averageBond = Math.round(squadAvg * 0.65 + (player.teammateRelation ?? 75) * 0.35);
+  const rawAverageBond = rawSquadAvg * 0.65 + effectiveTeammateRelation * 0.35;
+  const averageBond = clampVal(
+    Math.round(isUserCaptain ? rawAverageBond * 1.1 : rawAverageBond),
+    0,
+    100
+  );
   const hasTeamLeader =
-    Boolean(player.unlockedTraitIds?.includes('team_leader')) || (player.teammateRelation ?? 75) >= 95;
+    Boolean(player.unlockedTraitIds?.includes('team_leader')) || baseRel >= 95;
 
-  const chemistryLabel =
-    hasTeamLeader
-      ? 'ผู้นำห้องแต่งตัว · เคมีเต็มเปี่ยม'
-      : averageBond >= 84
-      ? 'รู้ใจยอดเยี่ยม'
-      : averageBond >= 72
-      ? 'กลมเกลียวดี'
-      : averageBond >= 56
-      ? 'ปกติ'
-      : 'ห้องแต่งตัวตึงเครียด';
+  const chemistryLabel = isUserCaptain
+    ? 'กัปตันทีมนำทัพ · เคมีแน่นแฟ้น'
+    : hasTeamLeader
+    ? 'ผู้นำห้องแต่งตัว · เคมีเต็มเปี่ยม'
+    : averageBond >= 84
+    ? 'รู้ใจยอดเยี่ยม'
+    : averageBond >= 72
+    ? 'กลมเกลียวดี'
+    : averageBond >= 56
+    ? 'ปกติ'
+    : 'ห้องแต่งตัวตึงเครียด';
 
   const baseDecisionBonus =
     averageBond >= 84 ? 0.035 : averageBond >= 72 ? 0.018 : averageBond >= 56 ? 0 : -0.025;
-  const decisionSuccessBonus = baseDecisionBonus + (hasTeamLeader ? 0.05 : 0);
+  const captainChemistryBonus = isUserCaptain ? 0.05 : 0;
+  const decisionSuccessBonus =
+    baseDecisionBonus + (hasTeamLeader ? 0.05 : 0) + captainChemistryBonus;
   const moraleMatchBonus =
-    (averageBond >= 82 ? 2 : averageBond >= 70 ? 1 : averageBond < 48 ? -2 : 0) + (hasTeamLeader ? 1 : 0);
+    (averageBond >= 82 ? 2 : averageBond >= 70 ? 1 : averageBond < 48 ? -2 : 0) +
+    (hasTeamLeader ? 1 : 0) +
+    (isUserCaptain ? 1 : 0);
 
   const captain = bonded.find((t) => t.bondRole === 'captain');
   const zoneBuddy = bonded
@@ -655,6 +684,10 @@ export function getTeamChemistrySummary(
     decisionSuccessBonus,
     moraleMatchBonus,
     keyAllies,
+    isUserCaptain,
+    captainChemistryBonusPct: isUserCaptain ? 5 : 0,
+    captainTeammateBonusPct: isUserCaptain ? 10 : 0,
+    effectiveTeammateRelation,
   };
 }
 

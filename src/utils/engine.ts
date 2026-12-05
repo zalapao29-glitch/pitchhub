@@ -21,6 +21,13 @@ import {
   CareerRival,
   CareerSave,
   Club,
+  ClubCareerStats,
+  ClubRecordBook,
+  ClubRecordBreakEvent,
+  ClubRecordHolder,
+  ClubRecordId,
+  ClubStatusEvaluation,
+  ClubStatusTierId,
   Contract,
   EquippedGearBuff,
   EuropeanCareerRecord,
@@ -71,6 +78,7 @@ import {
   OffPitchOption,
   OffPitchOutcome,
   OwnedLifestyleAsset,
+  PendingCaptaincyEvent,
   PendingEuropeanMatch,
   PendingInjuryEvent,
   PersonalAgentDef,
@@ -121,13 +129,34 @@ import {
   buildVariedPostMatchInterview,
 } from './socialPressEngine';
 
+import {
+  SPONSOR_BRANDS,
+  applySponsorTitleBonus,
+  applySponsorWeeklyTick,
+  evaluateSponsorEligibility,
+  evaluateSponsorPostMatch,
+  getSponsorBrandById,
+  getSponsorPortfolioSummary,
+  hasLuxurySponsorHalo,
+  sanitizeActiveSponsors,
+  signSponsorContract,
+  terminateSponsorContract,
+} from './sponsors';
+
 export {
+  SPONSOR_BRANDS,
   ensureSquadBonds,
+  evaluateSponsorEligibility,
   findDirectPositionRival,
   generateClubSquad,
   generateRandomNameByNationality,
+  getSponsorBrandById,
+  getSponsorPortfolioSummary,
   getTeamChemistrySummary,
+  hasLuxurySponsorHalo,
+  signSponsorContract,
   solveStartingXI,
+  terminateSponsorContract,
 };
 
 export const SAVE_STORAGE_KEY = 'pitchpro_career_save_v1';
@@ -984,6 +1013,7 @@ export function createNewCareer(
     marketValueBoostPct: 0,
     individualAwards: [],
     peakOvr: ovr,
+    isClubCaptain: false,
   };
 
   const contract: Contract = {
@@ -999,6 +1029,7 @@ export function createNewCareer(
     transferRequested: false,
     managerRelation: 76,
     boardRelation: 76,
+    seasonsAtCurrentClub: 0,
   };
 
   const starterChance = calculateStartingChance(ovr, club.prestige, contract.role, 76);
@@ -1048,6 +1079,15 @@ export function createNewCareer(
     pendingAwardsCeremony: null,
     awardCeremonyHistory: [],
     personalAgent: null,
+    activeSponsors: [],
+    pendingCaptaincyEvent: null,
+    clubStatsByClub: {
+      [club.id]: createEmptyClubCareerStats(club.id, 1),
+    },
+    clubRecordsByClub: {
+      [club.id]: generateClubRecordBook(club.id, player.name),
+    },
+    pendingClubRecordAlerts: [],
     careerRival: generateCareerRival(player, contract, 1),
   };
 
@@ -1279,6 +1319,15 @@ export function migrateSave(raw: CareerSave): CareerSave {
     }
   }
 
+  let inferredSeasonsAtClub = 0;
+  for (const rec of raw.seasonHistory || []) {
+    if (rec && rec.clubId && resolveClubId(rec.clubId) === resolvedContractClub.id) {
+      inferredSeasonsAtClub += 1;
+    } else {
+      break;
+    }
+  }
+
   const migratedContract: Contract = {
     ...raw.contract,
     clubId: resolvedContractClub.id,
@@ -1288,6 +1337,10 @@ export function migrateSave(raw: CareerSave): CareerSave {
     goalBonus: raw.contract.goalBonus ?? Math.round((raw.contract.wageWeekly * 0.18) / 50) * 50,
     managerRelation: raw.contract.managerRelation ?? 75,
     boardRelation: raw.contract.boardRelation ?? 75,
+    seasonsAtCurrentClub:
+      typeof raw.contract.seasonsAtCurrentClub === 'number'
+        ? raw.contract.seasonsAtCurrentClub
+        : inferredSeasonsAtClub,
   };
 
   const seenOfferClubs = new Set<string>();
@@ -1409,6 +1462,8 @@ export function migrateSave(raw: CareerSave): CareerSave {
         }))
       : [],
     peakOvr: Math.max(raw.player.peakOvr ?? 0, raw.player.ovr || 50),
+    isClubCaptain: Boolean(raw.player.isClubCaptain),
+    captaincyAppointedSeason: raw.player.captaincyAppointedSeason,
   };
 
   const seenRumorClubs = new Set<string>();
@@ -1523,6 +1578,8 @@ export function migrateSave(raw: CareerSave): CareerSave {
       ? raw.awardCeremonyHistory
       : [],
     personalAgent: raw.personalAgent ?? null,
+    activeSponsors: sanitizeActiveSponsors(raw.activeSponsors),
+    pendingCaptaincyEvent: raw.pendingCaptaincyEvent ?? null,
     careerRival:
       raw.careerRival && raw.careerRival.clubId
         ? {
@@ -1553,9 +1610,13 @@ export function migrateSave(raw: CareerSave): CareerSave {
     hydratedSave = syncEuropeanCompetitionsToWeek(hydratedSave, migratedWeek, true);
   }
 
-  return evaluatePlayerTraits(evaluateCareerMilestones(hydratedSave, { silent: true }), {
-    silent: true,
-  });
+  hydratedSave = hydrateClubRecordsAndStats(hydratedSave);
+
+  return evaluateCaptaincyAppointment(
+    evaluatePlayerTraits(evaluateCareerMilestones(hydratedSave, { silent: true }), {
+      silent: true,
+    })
+  );
 }
 
 const STAT_LABELS_TH: Record<keyof PlayerStats, string> = {
@@ -2965,6 +3026,34 @@ function finalizePlayedMatch(
     { kind: 'MATCH', match: matchResult }
   );
 
+  const sponsorBase = postMatchSave.lastMatch?.sponsorReport;
+  const sponsorEval = evaluateSponsorPostMatch(postMatchSave, {
+    playerGoals,
+    motm,
+    rating,
+    hasRedCard,
+    weeklyRetainerPaid: sponsorBase?.weeklyRetainerPaid ?? 0,
+    weeklyRepGain: sponsorBase?.weeklyRepGain ?? 0,
+    titleBonusPaid: sponsorBase?.titleBonusPaid ?? 0,
+  });
+  postMatchSave = {
+    ...sponsorEval.nextSave,
+    lastMatch: sponsorEval.nextSave.lastMatch
+      ? {
+          ...sponsorEval.nextSave.lastMatch,
+          sponsorReport: sponsorEval.report,
+        }
+      : null,
+  };
+
+  postMatchSave = recordClubMatchPerformance(postMatchSave, club.id, {
+    apps: 1,
+    goals: playerGoals,
+    assists: playerAssists,
+    motm: motm ? 1 : 0,
+    bigMatchPoint: spotlightMet ? 1 : 0,
+  });
+
   postMatchSave = evaluateCareerMilestones(postMatchSave);
   postMatchSave = evaluatePlayerTraits(postMatchSave);
   postMatchSave = evaluateTransferMarketActivity(postMatchSave, {
@@ -2975,7 +3064,7 @@ function finalizePlayedMatch(
     lateSeason: save.week >= Math.round(save.totalWeeksInSeason * 0.72),
   });
 
-  return postMatchSave;
+  return evaluateCaptaincyAppointment(postMatchSave);
 }
 
 function buildDecisionPrompt(
@@ -3314,6 +3403,7 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
     initialRating: 6.4,
     spotlight,
     chemistryBonusPct: Math.round(chemistry.decisionSuccessBonus * 100),
+    isClubCaptain: Boolean(player.isClubCaptain),
   };
 }
 
@@ -3521,10 +3611,12 @@ export function evaluateDecisionOptionProb(
   save: CareerSave,
   plan: LiveMatchPlan,
   prompt: MatchDecisionPrompt,
-  option: MatchDecisionOption
+  option: MatchDecisionOption,
+  matchContext?: { captainShoutActive?: boolean }
 ): {
   baseProbPct: number;
   traitBonusPct: number;
+  captainShoutBonusPct: number;
   finalProbPct: number;
   triggeredTraits: PlayerTraitDef[];
 } {
@@ -3575,13 +3667,15 @@ export function evaluateDecisionOptionProb(
 
   const triggeredTraits = getMatchingTraitsForOption(save, prompt, option);
   const traitBonusPct = triggeredTraits.reduce((sum, t) => sum + t.bonusPct, 0);
+  const captainShoutBonusPct =
+    plan.isClubCaptain && matchContext?.captainShoutActive ? 9 : 0;
   const baseProbPct = Math.round(baseProb * 100);
-  const finalProbPct =
-    traitBonusPct > 0 ? Math.min(95, baseProbPct + traitBonusPct) : baseProbPct;
+  const finalProbPct = Math.min(96, baseProbPct + traitBonusPct + captainShoutBonusPct);
 
   return {
     baseProbPct,
     traitBonusPct,
+    captainShoutBonusPct,
     finalProbPct,
     triggeredTraits,
   };
@@ -3591,16 +3685,20 @@ export function resolveMatchDecision(
   save: CareerSave,
   plan: LiveMatchPlan,
   prompt: MatchDecisionPrompt,
-  chosenOptionId: string
+  chosenOptionId: string,
+  matchContext?: { captainShoutActive?: boolean }
 ): MatchDecisionOutcome {
   const { player } = save;
   const option = prompt.options.find((o) => o.id === chosenOptionId) || prompt.options[0];
-  const probEval = evaluateDecisionOptionProb(save, plan, prompt, option);
+  const probEval = evaluateDecisionOptionProb(save, plan, prompt, option, matchContext);
   const success = Math.random() < probEval.finalProbPct / 100;
-  const traitTag =
+  const traitPart =
     success && probEval.triggeredTraits.length > 0
       ? ` [สกิล: ${probEval.triggeredTraits.map((t) => t.nameTh).join(', ')}]`
       : '';
+  const shoutPart =
+    success && probEval.captainShoutBonusPct > 0 ? ' [กัปตันปลุกใจ]' : '';
+  const traitTag = `${traitPart}${shoutPart}`;
   const hasSpeedster = probEval.triggeredTraits.some((t) => t.id === 'speedster');
 
   const makeOutcome = (
@@ -4022,7 +4120,9 @@ function tickWeeklyStaffAndAssets(
   };
 }
 
-function advanceCalendar(save: CareerSave): CareerSave {
+function advanceCalendar(rawSave: CareerSave): CareerSave {
+  const sponsorTick = applySponsorWeeklyTick(rawSave);
+  const save = sponsorTick.nextSave;
   const { nextPlayer: rawTickedPlayer, logs: weeklyLogs } = tickWeeklyStaffAndAssets(
     save.player,
     save.season,
@@ -4245,6 +4345,7 @@ function advanceCalendar(save: CareerSave): CareerSave {
       contract: {
         ...save.contract,
         yearsLeft: nextYearsLeft === 0 ? 1 : nextYearsLeft,
+        seasonsAtCurrentClub: (save.contract.seasonsAtCurrentClub ?? 0) + 1,
       },
       standingsByLeague: createInitialStandings(),
       careerLogs: logs.slice(0, 60),
@@ -4258,25 +4359,79 @@ function advanceCalendar(save: CareerSave): CareerSave {
       retireAtSeasonEnd: false,
       pendingRetirement,
     };
-    const transferOffers = generateTransferOffers(updatedSave, save.contract.requestReason);
-    if (nextYearsLeft <= 1) {
-      const renewalOffer = buildCurrentClubRenewalOffer(updatedSave);
-      updatedSave.pendingOffers = [renewalOffer, ...transferOffers];
-    } else {
-      updatedSave.pendingOffers = transferOffers;
+    let seasonEndSave: CareerSave = updatedSave;
+    const prevClubStats = getClubCareerStats(seasonEndSave, resolvedClubId);
+    const nextSeasonNumForClub = retiringNow ? save.season : save.season + 1;
+    const nextClubStatsMap: Record<string, ClubCareerStats> = {
+      ...(seasonEndSave.clubStatsByClub ?? {}),
+      [resolvedClubId]: {
+        ...prevClubStats,
+        titlesWon: prevClubStats.titlesWon + (wonTitle ? 1 : 0),
+        currentSeasonNumber: nextSeasonNumForClub,
+        currentSeasonApps: retiringNow ? prevClubStats.currentSeasonApps : 0,
+        currentSeasonGoals: retiringNow ? prevClubStats.currentSeasonGoals : 0,
+        currentSeasonAssists: retiringNow ? prevClubStats.currentSeasonAssists : 0,
+      },
+    };
+    seasonEndSave = {
+      ...seasonEndSave,
+      clubStatsByClub: nextClubStatsMap,
+    };
+    let seasonTitleSponsorBonus = 0;
+    if (wonTitle) {
+      const titleRes = applySponsorTitleBonus(
+        seasonEndSave,
+        getLeagueById(save.contract.leagueId).name
+      );
+      seasonEndSave = titleRes.nextSave;
+      seasonTitleSponsorBonus = titleRes.titleBonusPaid;
     }
-    updatedSave.weeklyEvents = generateWeeklyOffPitchEvents(updatedSave);
+
+    if (
+      seasonEndSave.lastMatch &&
+      (sponsorTick.weeklyRetainerPaid > 0 ||
+        sponsorTick.weeklyRepGain > 0 ||
+        seasonTitleSponsorBonus > 0)
+    ) {
+      seasonEndSave = {
+        ...seasonEndSave,
+        lastMatch: {
+          ...seasonEndSave.lastMatch,
+          sponsorReport: {
+            weeklyRetainerPaid: sponsorTick.weeklyRetainerPaid,
+            weeklyRepGain: sponsorTick.weeklyRepGain,
+            goalBonusPaid: 0,
+            motmBonusPaid: 0,
+            titleBonusPaid: seasonTitleSponsorBonus,
+            totalCashEarned: sponsorTick.weeklyRetainerPaid + seasonTitleSponsorBonus,
+            warningsIssued: [],
+            terminatedBrands: [],
+          },
+        },
+      };
+    }
+
+    const transferOffers = generateTransferOffers(seasonEndSave, save.contract.requestReason);
+    if (nextYearsLeft <= 1) {
+      const renewalOffer = buildCurrentClubRenewalOffer(seasonEndSave);
+      seasonEndSave.pendingOffers = [renewalOffer, ...transferOffers];
+    } else {
+      seasonEndSave.pendingOffers = transferOffers;
+    }
+    seasonEndSave.weeklyEvents = generateWeeklyOffPitchEvents(seasonEndSave);
     if (retiringNow) {
-      return evaluateCareerMilestones(updatedSave);
+      return evaluateCareerMilestones(seasonEndSave);
     }
     const withIntl = evaluateNationalTeamCallup(
-      updatedSave,
+      seasonEndSave,
       'season_end',
       seasonAvgRating
     );
-    return evaluateTransferMarketActivity(
-      evaluateCareerMilestones(withIntl),
-      { lateSeason: true, endOfSeason: true }
+    return evaluateCaptaincyAppointment(
+      evaluateTransferMarketActivity(
+        evaluateCareerMilestones(withIntl),
+        { lateSeason: true, endOfSeason: true }
+      )
     );
   }
 
@@ -4311,6 +4466,23 @@ function advanceCalendar(save: CareerSave): CareerSave {
 
   let withEvents: CareerSave = {
     ...nextSaveBase,
+    lastMatch:
+      nextSaveBase.lastMatch &&
+      (sponsorTick.weeklyRetainerPaid > 0 || sponsorTick.weeklyRepGain > 0)
+        ? {
+            ...nextSaveBase.lastMatch,
+            sponsorReport: {
+              weeklyRetainerPaid: sponsorTick.weeklyRetainerPaid,
+              weeklyRepGain: sponsorTick.weeklyRepGain,
+              goalBonusPaid: 0,
+              motmBonusPaid: 0,
+              titleBonusPaid: 0,
+              totalCashEarned: sponsorTick.weeklyRetainerPaid,
+              warningsIssued: [],
+              terminatedBrands: [],
+            },
+          }
+        : nextSaveBase.lastMatch,
     weeklyEvents: generateWeeklyOffPitchEvents(nextSaveBase),
   };
 
@@ -4326,6 +4498,7 @@ function advanceCalendar(save: CareerSave): CareerSave {
 interface OffPitchTemplateContext {
   clubName: string;
   ovr: number;
+  isUserCaptain?: boolean;
   attackerMate?: SquadTeammate;
   youthMate?: SquadTeammate;
   captainMate?: SquadTeammate;
@@ -4616,13 +4789,21 @@ const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
   {
     key: 'video_analysis',
     category: 'COACH',
-    title: 'กัปตันทีมชวนดูวิดีโอวิเคราะห์คู่แข่ง',
-    buildDescription: ({ captainMate }) =>
-      captainMate
+    title: 'วิเคราะห์วิดีโอแท็กติกคู่แข่ง',
+    buildDescription: ({ captainMate, isUserCaptain }) =>
+      isUserCaptain
+        ? captainMate
+          ? `ในฐานะกัปตันทีม คุณชวนรองกัปตัน "${captainMate.name}" (${captainMate.position} · OVR ${captainMate.ovr}) และแกนหลักมานั่งวิเคราะห์จุดอ่อนแนวรับและลูกตั้งเตะของคู่แข่งนัดถัดไป`
+          : 'ในฐานะกัปตันทีม คุณนัดแกนหลักและทีมงานโค้ชมานั่งวิเคราะห์จุดอ่อนแนวรับและลูกตั้งเตะของคู่แข่งนัดถัดไป'
+        : captainMate
         ? `กัปตันทีม "${captainMate.name}" (${captainMate.position} · OVR ${captainMate.ovr}) ชวนคุณและแกนหลักมานั่งดูจุดอ่อนแนวรับและลูกตั้งเตะของคู่แข่งนัดถัดไป`
         : 'กัปตันทีมชวนคุณและแกนหลักมานั่งดูจุดอ่อนแนวรับและลูกตั้งเตะของคู่แข่งนัดถัดไป',
-    buildOptions: ({ captainMate }) => {
-      const capLabel = captainMate ? captainMate.name : 'กัปตันทีม';
+    buildOptions: ({ captainMate, isUserCaptain }) => {
+      const capLabel = captainMate
+        ? captainMate.name
+        : isUserCaptain
+        ? 'แกนหลักในห้องแต่งตัว'
+        : 'กัปตันทีม';
       return [
         {
           id: 'join_analysis',
@@ -5000,6 +5181,7 @@ export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEv
   const ctx: OffPitchTemplateContext = {
     clubName: club.name,
     ovr: save.player.ovr,
+    isUserCaptain: Boolean(save.player.isClubCaptain),
     attackerMate,
     youthMate,
     captainMate,
@@ -5158,7 +5340,7 @@ export function resolveWeeklyOffPitchEvent(
     { kind: 'OFF_PITCH' }
   );
 
-  return { nextSave: evaluatePlayerTraits(nextSave), outcome };
+  return { nextSave: evaluateCaptaincyAppointment(evaluatePlayerTraits(nextSave)), outcome };
 }
 
 export function processTransferRequest(
@@ -6062,6 +6244,8 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     ...save.player,
     morale: clamp(save.player.morale + 14, 0, 100),
     careerClubsPlayed: nextClubsPlayed,
+    isClubCaptain: false,
+    captaincyAppointedSeason: undefined,
     avatar: {
       ...save.player.avatar,
       kitPrimary: club.primaryColor,
@@ -6113,11 +6297,13 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
       transferRequested: false,
       managerRelation: 80,
       boardRelation: 80,
+      seasonsAtCurrentClub: 0,
     },
     pendingOffers: [],
     transferRumors: [],
     pendingInterview: null,
     pendingEuropeanMatch: null,
+    pendingCaptaincyEvent: null,
     europeanQualificationNote: euroNote,
     bankBalance: save.bankBalance + offer.signingBonus,
     careerLogs: transferLogs,
@@ -6125,8 +6311,25 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     weeklyBondUsed: false,
   };
 
+  const existingDestStats = save.clubStatsByClub?.[club.id];
+  const nextClubStatsByClub: Record<string, ClubCareerStats> = {
+    ...(save.clubStatsByClub ?? {}),
+    [club.id]: existingDestStats
+      ? {
+          ...existingDestStats,
+          currentSeasonNumber: save.season,
+        }
+      : createEmptyClubCareerStats(club.id, save.season),
+  };
+  const nextClubRecordsByClub: Record<string, ClubRecordBook> = {
+    ...(save.clubRecordsByClub ?? {}),
+    [club.id]: save.clubRecordsByClub?.[club.id] ?? generateClubRecordBook(club.id, nextPlayer.name),
+  };
+
   let readySave: CareerSave = {
     ...transferredSave,
+    clubStatsByClub: nextClubStatsByClub,
+    clubRecordsByClub: nextClubRecordsByClub,
     weeklyEvents: generateWeeklyOffPitchEvents(transferredSave),
   };
 
@@ -8283,21 +8486,23 @@ export function interactWithTeammate(
     text: `${config.label}กับ ${target.name} (${target.position}): ความสนิท +${bondDelta} (ปัจจุบัน ${nextBond}/100)`,
   };
 
-  const nextSave = evaluatePlayerTraits(
-    evaluateObjectiveProgress(
-      {
-        ...save,
-        player: {
-          ...save.player,
-          morale: nextMorale,
-          fatigue: nextFatigue,
-          teammateRelation: nextTeammateRel,
+  const nextSave = evaluateCaptaincyAppointment(
+    evaluatePlayerTraits(
+      evaluateObjectiveProgress(
+        {
+          ...save,
+          player: {
+            ...save.player,
+            morale: nextMorale,
+            fatigue: nextFatigue,
+            teammateRelation: nextTeammateRel,
+          },
+          clubSquad: nextSquad,
+          weeklyBondUsed: true,
+          careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
         },
-        clubSquad: nextSquad,
-        weeklyBondUsed: true,
-        careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
-      },
-      { kind: 'OFF_PITCH' }
+        { kind: 'OFF_PITCH' }
+      )
     )
   );
 
@@ -8985,6 +9190,7 @@ export function prepareNationalTeamLiveMatch(save: CareerSave): LiveMatchPlan | 
       accentTone: 'gold',
     },
     isInternational: true,
+    isClubCaptain: false,
     intlTournamentName: camp.tournamentNameTh,
     intlRoundLabel: fixture.roundLabel,
     intlTier: camp.tier,
@@ -9580,6 +9786,30 @@ export function commitNationalTeamMatch(
     lastIntlCampResult: campFinished ? completedCampSnapshot : save.lastIntlCampResult,
     lastIntlTournamentSnapshot: completedCampSnapshot,
     careerLogs: logs.slice(0, 60),
+  };
+
+  let intlTitleBonus = 0;
+  if (wonTournament) {
+    const spTitle = applySponsorTitleBonus(nextSave, camp.tournamentNameTh);
+    nextSave = spTitle.nextSave;
+    intlTitleBonus = spTitle.titleBonusPaid;
+  }
+
+  const spIntlPost = evaluateSponsorPostMatch(nextSave, {
+    playerGoals,
+    motm: intlMatchResult.motm,
+    rating: finalRating,
+    hasRedCard,
+    titleBonusPaid: intlTitleBonus,
+  });
+  nextSave = {
+    ...spIntlPost.nextSave,
+    lastMatch: spIntlPost.nextSave.lastMatch
+      ? {
+          ...spIntlPost.nextSave.lastMatch,
+          sponsorReport: spIntlPost.report,
+        }
+      : null,
   };
 
   nextSave = evaluateCareerMilestones(nextSave);
@@ -10420,6 +10650,7 @@ export function prepareEuropeanLiveMatch(save: CareerSave): LiveMatchPlan | null
       accentTone: 'gold',
     },
     isEuropeanCup: true,
+    isClubCaptain: Boolean(save.player.isClubCaptain),
     euroCompetitionId: pending.competitionId,
     euroCompetitionName: pending.competitionNameTh,
     euroRoundLabel: pending.roundLabel,
@@ -10816,6 +11047,39 @@ export function commitEuropeanMatch(
     pendingEuropeanMatch: null,
     careerLogs: logs.slice(0, 60),
   };
+
+  let euroTitleBonus = 0;
+  if (wonEuropeanTitle) {
+    const spTitle = applySponsorTitleBonus(nextSave, pending.competitionNameTh);
+    nextSave = spTitle.nextSave;
+    euroTitleBonus = spTitle.titleBonusPaid;
+  }
+
+  const spEuroPost = evaluateSponsorPostMatch(nextSave, {
+    playerGoals,
+    motm,
+    rating: finalRating,
+    hasRedCard,
+    titleBonusPaid: euroTitleBonus,
+  });
+  nextSave = {
+    ...spEuroPost.nextSave,
+    lastMatch: spEuroPost.nextSave.lastMatch
+      ? {
+          ...spEuroPost.nextSave.lastMatch,
+          sponsorReport: spEuroPost.report,
+        }
+      : null,
+  };
+
+  nextSave = recordClubMatchPerformance(nextSave, club.id, {
+    apps: 1,
+    goals: playerGoals,
+    assists: playerAssists,
+    motm: motm ? 1 : 0,
+    bigMatchPoint: wonMatch ? 1 : 0,
+    titlesWon: wonEuropeanTitle ? 1 : 0,
+  });
 
   nextSave = evaluateCareerMilestones(nextSave);
   nextSave = evaluatePlayerTraits(nextSave);
@@ -12199,6 +12463,764 @@ export function finalizeCareerRetirement(save: CareerSave): CareerSave {
     retireAtSeasonEnd: false,
     pendingRetirement: null,
     retirementSummary: entry,
+  };
+}
+
+// ============================================================
+// CLUB CAPTAINCY & LOCKER ROOM LEADERSHIP
+// ============================================================
+
+export interface CaptaincyCriteriaStatus {
+  seasonsAtClub: number;
+  seasonsRequired: number;
+  seasonsMet: boolean;
+  teammateRelation: number;
+  teammateRequired: number;
+  teammateMet: boolean;
+  reputation: number;
+  reputationRequired: number;
+  reputationMet: boolean;
+  ovr: number;
+  coreOvrRequired: number;
+  coreOvrMet: boolean;
+  managerRelation: number;
+  managerRequired: number;
+  managerMet: boolean;
+  allMet: boolean;
+}
+
+export function getCaptaincyCriteriaStatus(save: CareerSave): CaptaincyCriteriaStatus {
+  const club = getClubById(save.contract.clubId);
+  const seasonsAtClub = save.contract.seasonsAtCurrentClub ?? 0;
+  const teammateRelation = save.player.teammateRelation ?? 75;
+  const reputation = save.player.reputation ?? 40;
+  const managerRelation = save.contract.managerRelation ?? 75;
+  const ovr = save.player.ovr;
+  const coreOvrRequired = Math.max(66, club.prestige - 2);
+
+  const seasonsMet = seasonsAtClub >= 1;
+  const teammateMet = teammateRelation >= 80;
+  const reputationMet = reputation >= 50;
+  const coreOvrMet = ovr >= coreOvrRequired || save.contract.role === 'Key Player';
+  const managerMet = managerRelation >= 65;
+
+  return {
+    seasonsAtClub,
+    seasonsRequired: 1,
+    seasonsMet,
+    teammateRelation,
+    teammateRequired: 80,
+    teammateMet,
+    reputation,
+    reputationRequired: 50,
+    reputationMet,
+    ovr,
+    coreOvrRequired,
+    coreOvrMet,
+    managerRelation,
+    managerRequired: 65,
+    managerMet,
+    allMet: seasonsMet && teammateMet && reputationMet && coreOvrMet && managerMet,
+  };
+}
+
+export function evaluateCaptaincyAppointment(save: CareerSave): CareerSave {
+  if (
+    save.player.isClubCaptain ||
+    save.pendingCaptaincyEvent ||
+    save.pendingRetirement ||
+    save.retirementSummary
+  ) {
+    return save;
+  }
+
+  const status = getCaptaincyCriteriaStatus(save);
+  if (!status.allMet) return save;
+
+  const club = getClubById(save.contract.clubId);
+  const event: PendingCaptaincyEvent = {
+    id: `cap_${club.id}_${save.season}_${save.week}`,
+    clubId: club.id,
+    season: save.season,
+    week: save.week,
+    seasonsAtClub: status.seasonsAtClub,
+    teammateRelationAtAppointment: status.teammateRelation,
+    reputationAtAppointment: status.reputation,
+    ovrAtAppointment: status.ovr,
+    managerMessage: `"${save.player.name} ตลอด ${status.seasonsAtClub} ฤดูกาลที่ผ่านมา คุณพิสูจน์ทั้งฝีเท้าระดับแกนหลักและหัวใจที่ทุกคนในห้องแต่งตัวเคารพ ผมและบอร์ดบริหารมีมติแต่งตั้งคุณเป็น 'กัปตันทีม' คนใหม่ของ ${club.name} อย่างเป็นทางการ จงนำทีมลงสนามด้วยความภาคภูมิใจ!"`,
+  };
+
+  return {
+    ...save,
+    pendingCaptaincyEvent: event,
+  };
+}
+
+export function resolveCaptaincyAppointment(
+  save: CareerSave,
+  responseStyle: 'proud' | 'humble'
+): CareerSave {
+  const club = getClubById(save.contract.clubId);
+  const moraleBoost = responseStyle === 'proud' ? 8 : 6;
+  const repBoost = responseStyle === 'proud' ? 5 : 3;
+  const teammateBoost = responseStyle === 'humble' ? 6 : 4;
+  const managerBoost = 5;
+  const boardBoost = 4;
+
+  const nextPlayer: PlayerProfile = {
+    ...save.player,
+    isClubCaptain: true,
+    captaincyAppointedSeason: save.season,
+    morale: clamp(save.player.morale + moraleBoost, 10, 100),
+    reputation: clamp((save.player.reputation ?? 40) + repBoost, 0, 100),
+    teammateRelation: clamp((save.player.teammateRelation ?? 75) + teammateBoost, 0, 100),
+  };
+
+  const nextSquad = ensureSquadBonds(nextPlayer, save.clubSquad ?? []).map((tm) => ({
+    ...tm,
+    bond: tm.isStarter ? clamp((tm.bond ?? 70) + 4, 5, 100) : tm.bond,
+  }));
+
+  const speechNote =
+    responseStyle === 'proud'
+      ? `คุณตอบรับปลอกแขนกัปตันทีม ${club.name} อย่างภาคภูมิใจ พร้อมประกาศเป้าหมายพาทีมล่าความสำเร็จ`
+      : `คุณน้อมรับปลอกแขนกัปตันทีม ${club.name} และให้คำมั่นว่าจะเสียสละเพื่อเพื่อนร่วมทีมทุกคน`;
+
+  const logEntry: CareerLogEntry = {
+    id: `captain_${club.id}_${save.season}_${Date.now()}`,
+    season: save.season,
+    week: save.week,
+    type: 'TROPHY',
+    text: `ได้รับการแต่งตั้งเป็น "กัปตันทีม (Club Captain)" ของ ${club.name} อย่างเป็นทางการ! — ${speechNote}`,
+  };
+
+  const updated: CareerSave = {
+    ...save,
+    player: nextPlayer,
+    contract: {
+      ...save.contract,
+      managerRelation: clamp((save.contract.managerRelation ?? 75) + managerBoost, 0, 100),
+      boardRelation: clamp((save.contract.boardRelation ?? 75) + boardBoost, 0, 100),
+    },
+    clubSquad: nextSquad,
+    pendingCaptaincyEvent: null,
+    careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
+  };
+
+  return evaluatePlayerTraits(evaluateCareerMilestones(updated));
+}
+
+// =====================================================================
+// CLUB RECORDS & CLUB LEGEND STATUS SYSTEM
+// =====================================================================
+
+const RECORD_ERA_LABELS = [
+  'ฤดูกาล 2011/12',
+  'ฤดูกาล 2014/15',
+  'ฤดูกาล 2017/18',
+  'ฤดูกาล 2019/20',
+  'ยุค 1998–2009',
+  'ยุค 2004–2016',
+  'ยุค 2007–2019',
+  'ยุค 2010–2022',
+];
+
+export function createEmptyClubCareerStats(clubId: string, seasonNumber = 1): ClubCareerStats {
+  const resolved = resolveClubId(clubId);
+  return {
+    clubId: resolved,
+    apps: 0,
+    goals: 0,
+    assists: 0,
+    motm: 0,
+    bigMatchGoalsAndWins: 0,
+    titlesWon: 0,
+    currentSeasonNumber: seasonNumber,
+    currentSeasonApps: 0,
+    currentSeasonGoals: 0,
+    currentSeasonAssists: 0,
+    bestSeasonGoals: 0,
+    bestSeasonAssists: 0,
+  };
+}
+
+function generateClubRecordBook(clubId: string, avoidName?: string): ClubRecordBook {
+  const resolvedId = resolveClubId(clubId);
+  const club = getClubById(resolvedId);
+  const league = getLeagueById(club.leagueId);
+  const leagueMatches = getLeagueTotalMatches(club.leagueId);
+  const seasonScale = clamp(leagueMatches / 34, 0.88, 1.14);
+  const rng = hashAwardSeed(`club_records_v1_${club.id}`);
+
+  const usedNames = new Set<string>();
+  if (avoidName) {
+    usedNames.add(avoidName.trim().toLowerCase());
+  }
+
+  const pickLegend = (slotKey: string): { name: string; nationalityCode: string } => {
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const picked = pickLocalizedPlayerName(
+        league.countryCode,
+        league.continent,
+        `club_rec_${club.id}_${slotKey}_${attempt}`
+      );
+      if (!usedNames.has(picked.name.toLowerCase())) {
+        usedNames.add(picked.name.toLowerCase());
+        return picked;
+      }
+    }
+    const fallback = pickLocalizedPlayerName(
+      league.countryCode,
+      league.continent,
+      `club_rec_${club.id}_${slotKey}_fb`
+    );
+    return fallback;
+  };
+
+  const randRange = (min: number, max: number): number =>
+    Math.round(min + rng() * (max - min));
+
+  const baseSeasonGoals =
+    club.prestige >= 80
+      ? randRange(29, 34)
+      : club.prestige >= 65
+      ? randRange(25, 30)
+      : randRange(21, 26);
+  const seasonGoalsTarget = Math.max(18, Math.round(baseSeasonGoals * seasonScale));
+
+  const baseSeasonAssists =
+    club.prestige >= 80
+      ? randRange(16, 20)
+      : club.prestige >= 65
+      ? randRange(14, 17)
+      : randRange(11, 15);
+  const seasonAssistsTarget = Math.max(10, Math.round(baseSeasonAssists * seasonScale));
+
+  const rawAllTimeGoals =
+    club.prestige >= 80
+      ? randRange(118, 162)
+      : club.prestige >= 65
+      ? randRange(82, 114)
+      : randRange(56, 78);
+  const allTimeGoalsTarget = Math.max(seasonGoalsTarget * 2 + 12, rawAllTimeGoals);
+
+  const allTimeAppsTarget =
+    club.prestige >= 80
+      ? randRange(165, 212)
+      : club.prestige >= 65
+      ? randRange(126, 162)
+      : randRange(92, 124);
+
+  const sgHolder = pickLegend('season_goals');
+  const saHolder = pickLegend('season_assists');
+  const agHolder = pickLegend('all_time_goals');
+  const aaHolder = pickLegend('all_time_apps');
+
+  const pickSeasonEra = (idxOffset: number, allTime = false): string => {
+    const sliceStart = allTime ? 4 : 0;
+    const pool = RECORD_ERA_LABELS.slice(sliceStart, sliceStart + 4);
+    const idx = Math.floor((rng() * 10 + idxOffset) % pool.length);
+    return pool[idx];
+  };
+
+  return {
+    clubId: club.id,
+    records: {
+      season_goals: {
+        id: 'season_goals',
+        titleTh: 'ยิงประตูสูงสุดใน 1 ฤดูกาล',
+        subtitleTh: 'Club Single-Season Goal Record',
+        unitTh: 'ประตู',
+        value: seasonGoalsTarget,
+        holderName: sgHolder.name,
+        holderIsUser: false,
+        holderNationalityCode: sgHolder.nationalityCode,
+        recordedSeasonLabel: pickSeasonEra(0, false),
+      },
+      season_assists: {
+        id: 'season_assists',
+        titleTh: 'แอสซิสต์สูงสุดใน 1 ฤดูกาล',
+        subtitleTh: 'Club Single-Season Assist Record',
+        unitTh: 'แอสซิสต์',
+        value: seasonAssistsTarget,
+        holderName: saHolder.name,
+        holderIsUser: false,
+        holderNationalityCode: saHolder.nationalityCode,
+        recordedSeasonLabel: pickSeasonEra(1, false),
+      },
+      all_time_goals: {
+        id: 'all_time_goals',
+        titleTh: 'ดาวซัลโวสูงสุดตลอดกาลของสโมสร',
+        subtitleTh: 'Club All-Time Top Scorer',
+        unitTh: 'ประตู',
+        value: allTimeGoalsTarget,
+        holderName: agHolder.name,
+        holderIsUser: false,
+        holderNationalityCode: agHolder.nationalityCode,
+        recordedSeasonLabel: pickSeasonEra(2, true),
+      },
+      all_time_apps: {
+        id: 'all_time_apps',
+        titleTh: 'ลงสนามสูงสุดตลอดกาลของสโมสร',
+        subtitleTh: 'Club All-Time Appearances',
+        unitTh: 'นัด',
+        value: allTimeAppsTarget,
+        holderName: aaHolder.name,
+        holderIsUser: false,
+        holderNationalityCode: aaHolder.nationalityCode,
+        recordedSeasonLabel: pickSeasonEra(3, true),
+      },
+    },
+  };
+}
+
+export function getClubRecordBook(save: CareerSave, clubId?: string): ClubRecordBook {
+  const targetClubId = resolveClubId(clubId ?? save.contract.clubId);
+  const existing = save.clubRecordsByClub?.[targetClubId];
+  if (existing && existing.records?.season_goals && existing.records?.all_time_apps) {
+    return existing;
+  }
+  return generateClubRecordBook(targetClubId, save.player.name);
+}
+
+export function getClubCareerStats(save: CareerSave, clubId?: string): ClubCareerStats {
+  const targetClubId = resolveClubId(clubId ?? save.contract.clubId);
+  const existing = save.clubStatsByClub?.[targetClubId];
+  if (existing) {
+    return existing;
+  }
+  return createEmptyClubCareerStats(targetClubId, save.season);
+}
+
+function syncClubRecordsWithStats(
+  save: CareerSave,
+  clubId: string,
+  stats: ClubCareerStats,
+  options?: { silent?: boolean; season?: number; week?: number }
+): {
+  book: ClubRecordBook;
+  alerts: ClubRecordBreakEvent[];
+  logs: CareerLogEntry[];
+} {
+  const resolvedId = resolveClubId(clubId);
+  const club = getClubById(resolvedId);
+  const baseBook = getClubRecordBook(save, resolvedId);
+  const currentSeason = options?.season ?? save.season;
+  const currentWeek = options?.week ?? save.week;
+
+  const candidateValues: Record<ClubRecordId, number> = {
+    season_goals: Math.max(stats.currentSeasonGoals, stats.bestSeasonGoals),
+    season_assists: Math.max(stats.currentSeasonAssists, stats.bestSeasonAssists),
+    all_time_goals: stats.goals,
+    all_time_apps: stats.apps,
+  };
+
+  const nextRecords: Record<ClubRecordId, ClubRecordHolder> = {
+    season_goals: { ...baseBook.records.season_goals },
+    season_assists: { ...baseBook.records.season_assists },
+    all_time_goals: { ...baseBook.records.all_time_goals },
+    all_time_apps: { ...baseBook.records.all_time_apps },
+  };
+
+  const alerts: ClubRecordBreakEvent[] = [];
+  const logs: CareerLogEntry[] = [];
+
+  (Object.keys(candidateValues) as ClubRecordId[]).forEach((recId) => {
+    const rec = nextRecords[recId];
+    const candidate = candidateValues[recId];
+    const isSeasonRecord = recId === 'season_goals' || recId === 'season_assists';
+
+    if (candidate > rec.value) {
+      const isBreakingOwnPastSeasonRecord =
+        rec.holderIsUser && isSeasonRecord && rec.brokenSeason !== currentSeason;
+      const shouldCelebrate = !options?.silent && (!rec.holderIsUser || isBreakingOwnPastSeasonRecord);
+
+      const prevHolder = rec.holderIsUser
+        ? rec.previousHolderName ?? rec.holderName
+        : rec.holderName;
+      const prevVal = rec.holderIsUser ? rec.previousValue ?? rec.value : rec.value;
+
+      if (shouldCelebrate) {
+        alerts.push({
+          id: `clubrec_${resolvedId}_${recId}_${currentSeason}_${currentWeek}_${candidate}`,
+          clubId: resolvedId,
+          recordId: recId,
+          titleTh: rec.titleTh,
+          unitTh: rec.unitTh,
+          newValue: candidate,
+          previousValue: rec.value,
+          previousHolderName: rec.holderName,
+          holderName: save.player.name,
+          season: currentSeason,
+          week: currentWeek,
+        });
+        logs.push({
+          id: `rec_log_${resolvedId}_${recId}_${currentSeason}_${currentWeek}_${Date.now()}`,
+          season: currentSeason,
+          week: currentWeek,
+          type: 'TROPHY',
+          text: `ทำลายสถิติสโมสร ${club.name}! "${rec.titleTh}" ทำได้ ${candidate} ${rec.unitTh} (แซงหน้า ${rec.holderName} เจ้าของสถิติเดิม ${rec.value} ${rec.unitTh})`,
+        });
+      }
+
+      nextRecords[recId] = {
+        ...rec,
+        value: candidate,
+        holderName: save.player.name,
+        holderIsUser: true,
+        holderNationalityCode: save.player.nationalityCode,
+        recordedSeasonLabel: `ฤดูกาลที่ ${currentSeason}`,
+        brokenSeason: currentSeason,
+        previousHolderName: shouldCelebrate ? rec.holderName : prevHolder,
+        previousValue: shouldCelebrate ? rec.value : prevVal,
+      };
+    } else if (rec.holderIsUser && rec.holderName !== save.player.name) {
+      nextRecords[recId] = {
+        ...rec,
+        holderName: save.player.name,
+      };
+    }
+  });
+
+  return {
+    book: {
+      clubId: resolvedId,
+      records: nextRecords,
+    },
+    alerts,
+    logs,
+  };
+}
+
+function recordClubMatchPerformance(
+  save: CareerSave,
+  clubId: string,
+  delta: {
+    apps?: number;
+    goals?: number;
+    assists?: number;
+    motm?: number;
+    bigMatchPoint?: number;
+    titlesWon?: number;
+  },
+  options?: { silent?: boolean }
+): CareerSave {
+  const resolvedId = resolveClubId(clubId);
+  const existing = getClubCareerStats(save, resolvedId);
+  const sameSeason = existing.currentSeasonNumber === save.season;
+
+  const nextSeasonApps = (sameSeason ? existing.currentSeasonApps : 0) + (delta.apps ?? 0);
+  const nextSeasonGoals = (sameSeason ? existing.currentSeasonGoals : 0) + (delta.goals ?? 0);
+  const nextSeasonAssists = (sameSeason ? existing.currentSeasonAssists : 0) + (delta.assists ?? 0);
+
+  const nextBestSeasonGoals =
+    nextSeasonGoals > existing.bestSeasonGoals ? nextSeasonGoals : existing.bestSeasonGoals;
+  const nextBestSeasonGoalsYear =
+    nextSeasonGoals > existing.bestSeasonGoals ? save.season : existing.bestSeasonGoalsYear;
+
+  const nextBestSeasonAssists =
+    nextSeasonAssists > existing.bestSeasonAssists ? nextSeasonAssists : existing.bestSeasonAssists;
+  const nextBestSeasonAssistsYear =
+    nextSeasonAssists > existing.bestSeasonAssists ? save.season : existing.bestSeasonAssistsYear;
+
+  const updatedStats: ClubCareerStats = {
+    ...existing,
+    clubId: resolvedId,
+    apps: existing.apps + (delta.apps ?? 0),
+    goals: existing.goals + (delta.goals ?? 0),
+    assists: existing.assists + (delta.assists ?? 0),
+    motm: existing.motm + (delta.motm ?? 0),
+    bigMatchGoalsAndWins: existing.bigMatchGoalsAndWins + (delta.bigMatchPoint ?? 0),
+    titlesWon: existing.titlesWon + (delta.titlesWon ?? 0),
+    currentSeasonNumber: save.season,
+    currentSeasonApps: nextSeasonApps,
+    currentSeasonGoals: nextSeasonGoals,
+    currentSeasonAssists: nextSeasonAssists,
+    bestSeasonGoals: nextBestSeasonGoals,
+    bestSeasonGoalsYear: nextBestSeasonGoalsYear,
+    bestSeasonAssists: nextBestSeasonAssists,
+    bestSeasonAssistsYear: nextBestSeasonAssistsYear,
+  };
+
+  const syncRes = syncClubRecordsWithStats(save, resolvedId, updatedStats, options);
+  const prevAlerts = save.pendingClubRecordAlerts ?? [];
+  const mergedAlerts = [...prevAlerts];
+  for (const al of syncRes.alerts) {
+    const existingIdx = mergedAlerts.findIndex(
+      (item) => item.clubId === al.clubId && item.recordId === al.recordId
+    );
+    if (existingIdx >= 0) {
+      mergedAlerts[existingIdx] = al;
+    } else {
+      mergedAlerts.push(al);
+    }
+  }
+
+  return {
+    ...save,
+    clubStatsByClub: {
+      ...(save.clubStatsByClub ?? {}),
+      [resolvedId]: updatedStats,
+    },
+    clubRecordsByClub: {
+      ...(save.clubRecordsByClub ?? {}),
+      [resolvedId]: syncRes.book,
+    },
+    pendingClubRecordAlerts: mergedAlerts,
+    careerLogs:
+      syncRes.logs.length > 0
+        ? [...syncRes.logs, ...save.careerLogs].slice(0, 60)
+        : save.careerLogs,
+  };
+}
+
+function hydrateClubRecordsAndStats(save: CareerSave): CareerSave {
+  const currentClubId = resolveClubId(save.contract.clubId);
+  const statsMap: Record<string, ClubCareerStats> = {};
+
+  if (save.clubStatsByClub && Object.keys(save.clubStatsByClub).length > 0) {
+    for (const [cid, st] of Object.entries(save.clubStatsByClub)) {
+      const resolved = resolveClubId(cid);
+      statsMap[resolved] = {
+        ...createEmptyClubCareerStats(resolved, save.season),
+        ...st,
+        clubId: resolved,
+      };
+    }
+  } else {
+    for (const hist of save.seasonHistory ?? []) {
+      const cid = resolveClubId(hist.clubId);
+      const prev = statsMap[cid] ?? createEmptyClubCareerStats(cid, save.season);
+      const nextBestG = Math.max(prev.bestSeasonGoals, hist.goals ?? 0);
+      const nextBestA = Math.max(prev.bestSeasonAssists, hist.assists ?? 0);
+      statsMap[cid] = {
+        ...prev,
+        apps: prev.apps + (hist.apps ?? 0),
+        goals: prev.goals + (hist.goals ?? 0),
+        assists: prev.assists + (hist.assists ?? 0),
+        motm: prev.motm + (hist.motm ?? 0),
+        titlesWon: prev.titlesWon + (hist.wonTitle ? 1 : 0),
+        bestSeasonGoals: nextBestG,
+        bestSeasonGoalsYear:
+          (hist.goals ?? 0) >= prev.bestSeasonGoals ? hist.season : prev.bestSeasonGoalsYear,
+        bestSeasonAssists: nextBestA,
+        bestSeasonAssistsYear:
+          (hist.assists ?? 0) >= prev.bestSeasonAssists ? hist.season : prev.bestSeasonAssistsYear,
+      };
+    }
+
+    const curPrev = statsMap[currentClubId] ?? createEmptyClubCareerStats(currentClubId, save.season);
+    const curBestG = Math.max(curPrev.bestSeasonGoals, save.player.seasonGoals ?? 0);
+    const curBestA = Math.max(curPrev.bestSeasonAssists, save.player.seasonAssists ?? 0);
+    statsMap[currentClubId] = {
+      ...curPrev,
+      apps: curPrev.apps + (save.player.seasonApps ?? 0),
+      goals: curPrev.goals + (save.player.seasonGoals ?? 0),
+      assists: curPrev.assists + (save.player.seasonAssists ?? 0),
+      motm: curPrev.motm + (save.player.seasonMotm ?? 0),
+      currentSeasonNumber: save.season,
+      currentSeasonApps: save.player.seasonApps ?? 0,
+      currentSeasonGoals: save.player.seasonGoals ?? 0,
+      currentSeasonAssists: save.player.seasonAssists ?? 0,
+      bestSeasonGoals: curBestG,
+      bestSeasonGoalsYear:
+        (save.player.seasonGoals ?? 0) >= curPrev.bestSeasonGoals
+          ? save.season
+          : curPrev.bestSeasonGoalsYear,
+      bestSeasonAssists: curBestA,
+      bestSeasonAssistsYear:
+        (save.player.seasonAssists ?? 0) >= curPrev.bestSeasonAssists
+          ? save.season
+          : curPrev.bestSeasonAssistsYear,
+    };
+
+    const clubKeys = Object.keys(statsMap);
+    if (clubKeys.length === 1 && clubKeys[0] === currentClubId) {
+      const nonIntlTrophies = Math.max(
+        0,
+        (save.player.careerTrophies ?? 0) - (save.player.intlCareer?.intlTrophies ?? 0)
+      );
+      statsMap[currentClubId] = {
+        ...statsMap[currentClubId],
+        apps: Math.max(statsMap[currentClubId].apps, save.player.careerApps ?? 0),
+        goals: Math.max(statsMap[currentClubId].goals, save.player.careerGoals ?? 0),
+        assists: Math.max(statsMap[currentClubId].assists, save.player.careerAssists ?? 0),
+        motm: Math.max(statsMap[currentClubId].motm, save.player.careerMotm ?? 0),
+        bigMatchGoalsAndWins: Math.max(
+          statsMap[currentClubId].bigMatchGoalsAndWins,
+          save.player.careerBigMatchWins ?? 0
+        ),
+        titlesWon: Math.max(statsMap[currentClubId].titlesWon, nonIntlTrophies),
+      };
+    }
+  }
+
+  if (!statsMap[currentClubId]) {
+    statsMap[currentClubId] = createEmptyClubCareerStats(currentClubId, save.season);
+  }
+
+  const recordsMap: Record<string, ClubRecordBook> = {};
+  if (save.clubRecordsByClub) {
+    for (const [cid, bk] of Object.entries(save.clubRecordsByClub)) {
+      const resolved = resolveClubId(cid);
+      recordsMap[resolved] = { ...bk, clubId: resolved };
+    }
+  }
+
+  const clubsToEnsure = new Set<string>([...Object.keys(statsMap), currentClubId]);
+  let workingSave: CareerSave = {
+    ...save,
+    clubStatsByClub: statsMap,
+    clubRecordsByClub: recordsMap,
+  };
+
+  for (const cid of clubsToEnsure) {
+    const st = statsMap[cid] ?? createEmptyClubCareerStats(cid, save.season);
+    const syncRes = syncClubRecordsWithStats(workingSave, cid, st, { silent: true });
+    recordsMap[cid] = syncRes.book;
+    workingSave = {
+      ...workingSave,
+      clubRecordsByClub: recordsMap,
+    };
+  }
+
+  return {
+    ...workingSave,
+    clubStatsByClub: statsMap,
+    clubRecordsByClub: recordsMap,
+    pendingClubRecordAlerts: Array.isArray(save.pendingClubRecordAlerts)
+      ? save.pendingClubRecordAlerts
+      : [],
+  };
+}
+
+export const CLUB_STATUS_TIERS: Array<{
+  tierIndex: 1 | 2 | 3 | 4 | 5;
+  tierId: ClubStatusTierId;
+  minScore: number;
+  titleTh: string;
+  titleEn: string;
+  descriptionTh: string;
+}> = [
+  {
+    tierIndex: 1,
+    tierId: 'newcomer',
+    minScore: 0,
+    titleTh: 'นักเตะใหม่',
+    titleEn: 'Newcomer',
+    descriptionTh: 'เพิ่งเริ่มต้นเส้นทางกับสโมสร กำลังสร้างความประทับใจให้โค้ชและแฟนบอล',
+  },
+  {
+    tierIndex: 2,
+    tierId: 'regular',
+    minScore: 100,
+    titleTh: 'กำลังหลักสโมสร',
+    titleEn: 'First-Team Regular',
+    descriptionTh: 'ลงสนามสม่ำเสมอและเป็นส่วนสำคัญในแผนการเล่นของทีมชุดใหญ่',
+  },
+  {
+    tierIndex: 3,
+    tierId: 'favoured_personnel',
+    minScore: 260,
+    titleTh: 'ขวัญใจแฟนบอล',
+    titleEn: 'Favoured Personnel',
+    descriptionTh: 'กองเชียร์ต่างร้องเรียกชื่อคุณบนอัฒจันทร์จากผลงานและประตูสำคัญ',
+  },
+  {
+    tierIndex: 4,
+    tierId: 'club_icon',
+    minScore: 500,
+    titleTh: 'ผู้เล่นทรงคุณค่า',
+    titleEn: 'Club Icon',
+    descriptionTh: 'หนึ่งในนักเตะที่ทรงอิทธิพลที่สุดของยุคนี้ในประวัติศาสตร์สโมสร',
+  },
+  {
+    tierIndex: 5,
+    tierId: 'club_legend',
+    minScore: 850,
+    titleTh: 'ตำนานสโมสร',
+    titleEn: 'Club Legend',
+    descriptionTh: 'จารึกชื่อบนทำเนียบเกียรติยศตลอดกาลของสโมสรอย่างสมภาคภูมิ',
+  },
+];
+
+export function evaluateClubStatusTier(save: CareerSave, clubId?: string): ClubStatusEvaluation {
+  const targetClubId = resolveClubId(clubId ?? save.contract.clubId);
+  const currentClubId = resolveClubId(save.contract.clubId);
+  const stats = getClubCareerStats(save, targetClubId);
+  const book = getClubRecordBook(save, targetClubId);
+
+  const isCurrentClub = targetClubId === currentClubId;
+  const isCaptain = isCurrentClub && Boolean(save.player.isClubCaptain);
+  const seasonsAtClub = isCurrentClub
+    ? save.contract.seasonsAtCurrentClub ?? 0
+    : (save.seasonHistory ?? []).filter((h) => resolveClubId(h.clubId) === targetClubId).length;
+
+  const recordsHeldCount = (Object.values(book.records) as ClubRecordHolder[]).filter(
+    (r) => r.holderIsUser
+  ).length;
+
+  const score = Math.round(
+    stats.apps * 3 +
+      stats.goals * 4 +
+      stats.assists * 3 +
+      stats.motm * 10 +
+      stats.bigMatchGoalsAndWins * 12 +
+      seasonsAtClub * 55 +
+      stats.titlesWon * 90 +
+      recordsHeldCount * 75 +
+      (isCaptain ? 140 : 0)
+  );
+
+  let tierIdx = 0;
+  for (let i = CLUB_STATUS_TIERS.length - 1; i >= 0; i--) {
+    if (score >= CLUB_STATUS_TIERS[i].minScore) {
+      tierIdx = i;
+      break;
+    }
+  }
+
+  const currentTier = CLUB_STATUS_TIERS[tierIdx];
+  const nextTier =
+    tierIdx < CLUB_STATUS_TIERS.length - 1 ? CLUB_STATUS_TIERS[tierIdx + 1] : null;
+  const progressPct = nextTier
+    ? clamp(
+        Math.round(
+          ((score - currentTier.minScore) / (nextTier.minScore - currentTier.minScore)) * 100
+        ),
+        0,
+        100
+      )
+    : 100;
+
+  return {
+    clubId: targetClubId,
+    tierIndex: currentTier.tierIndex,
+    tierId: currentTier.tierId,
+    titleTh: currentTier.titleTh,
+    titleEn: currentTier.titleEn,
+    descriptionTh: currentTier.descriptionTh,
+    score,
+    nextTierMinScore: nextTier ? nextTier.minScore : null,
+    nextTierTitleTh: nextTier ? nextTier.titleTh : null,
+    progressPct,
+    apps: stats.apps,
+    goals: stats.goals,
+    assists: stats.assists,
+    seasonsAtClub,
+    titlesWon: stats.titlesWon,
+    recordsHeldCount,
+    isCaptain,
+  };
+}
+
+export function dismissClubRecordAlerts(save: CareerSave): CareerSave {
+  if (!save.pendingClubRecordAlerts || save.pendingClubRecordAlerts.length === 0) {
+    return save;
+  }
+  return {
+    ...save,
+    pendingClubRecordAlerts: [],
   };
 }
 

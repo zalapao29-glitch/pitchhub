@@ -149,6 +149,10 @@ export interface PlayerProfile {
   peakOvr?: number;
   /** True when player made a bold/confident press challenge adding pressure to the next match */
   nextMatchPressure?: boolean;
+  /** True when appointed official Club Captain at current club */
+  isClubCaptain?: boolean;
+  /** Season number when appointed Club Captain at current club */
+  captaincyAppointedSeason?: number;
 }
 
 export interface Club {
@@ -210,6 +214,8 @@ export interface Contract {
   /** 0 to 100 */
   boardRelation: number;
   lastRequestVerdict?: string;
+  /** Number of completed seasons played at current club */
+  seasonsAtCurrentClub?: number;
 }
 
 export type TransferReason =
@@ -442,7 +448,10 @@ export interface ActionFeedbackItem {
     | 'trait'
     | 'intl'
     | 'euro'
-    | 'award';
+    | 'award'
+    | 'sponsor'
+    | 'captain'
+    | 'record';
   title: string;
   chips: ActionFeedbackChip[];
 }
@@ -1034,6 +1043,7 @@ export interface MatchResult {
   hadNextMatchPressure?: boolean;
   socialFeed?: PostMatchSocialPost[];
   pressQuestion?: BigMatchPressQuestion | null;
+  sponsorReport?: SponsorMatchReport;
 }
 
 export type MatchDecisionCategory =
@@ -1126,6 +1136,7 @@ export interface LiveMatchPlan {
   euroRoundLabel?: string;
   euroBonusMoney?: number;
   euroReputationBonus?: number;
+  isClubCaptain?: boolean;
 }
 
 export interface InteractiveMatchSummary {
@@ -1143,7 +1154,16 @@ export interface CareerLogEntry {
   id: string;
   season: number;
   week: number;
-  type: 'MATCH' | 'TRANSFER' | 'TROPHY' | 'INJURY' | 'TRAINING' | 'OBJECTIVE' | 'NATIONAL' | 'EURO';
+  type:
+    | 'MATCH'
+    | 'TRANSFER'
+    | 'TROPHY'
+    | 'INJURY'
+    | 'TRAINING'
+    | 'OBJECTIVE'
+    | 'NATIONAL'
+    | 'EURO'
+    | 'SPONSOR';
   text: string;
 }
 
@@ -1223,6 +1243,23 @@ export interface TeamChemistrySummary {
   decisionSuccessBonus: number;
   moraleMatchBonus: number;
   keyAllies: SquadTeammate[];
+  isUserCaptain?: boolean;
+  captainChemistryBonusPct?: number;
+  captainTeammateBonusPct?: number;
+  effectiveTeammateRelation?: number;
+}
+
+export interface PendingCaptaincyEvent {
+  id: string;
+  clubId: string;
+  season: number;
+  week: number;
+  seasonsAtClub: number;
+  teammateRelationAtAppointment: number;
+  reputationAtAppointment: number;
+  ovrAtAppointment: number;
+  managerMessage: string;
+  accepted?: boolean;
 }
 
 export type InjuryTreatmentId = 'play_through' | 'standard_rest' | 'intensive_rehab';
@@ -1330,10 +1367,100 @@ export interface CareerSave {
   pendingAwardsCeremony?: SeasonAwardsCeremony | null;
   awardCeremonyHistory?: SeasonAwardsCeremony[];
   personalAgent?: ActivePersonalAgent | null;
+  activeSponsors?: ActiveSponsorContract[];
+  pendingCaptaincyEvent?: PendingCaptaincyEvent | null;
+  clubStatsByClub?: Record<string, ClubCareerStats>;
+  clubRecordsByClub?: Record<string, ClubRecordBook>;
+  pendingClubRecordAlerts?: ClubRecordBreakEvent[];
   careerRival?: CareerRival | null;
   retireAtSeasonEnd?: boolean;
   pendingRetirement?: PendingRetirement | null;
   retirementSummary?: HallOfFameEntry | null;
+}
+
+export type ClubRecordId =
+  | 'season_goals'
+  | 'season_assists'
+  | 'all_time_goals'
+  | 'all_time_apps';
+
+export interface ClubRecordHolder {
+  id: ClubRecordId;
+  titleTh: string;
+  subtitleTh: string;
+  unitTh: string;
+  value: number;
+  holderName: string;
+  holderIsUser: boolean;
+  holderNationalityCode?: string;
+  recordedSeasonLabel: string;
+  brokenSeason?: number;
+  previousHolderName?: string;
+  previousValue?: number;
+}
+
+export interface ClubRecordBook {
+  clubId: string;
+  records: Record<ClubRecordId, ClubRecordHolder>;
+}
+
+export interface ClubCareerStats {
+  clubId: string;
+  apps: number;
+  goals: number;
+  assists: number;
+  motm: number;
+  bigMatchGoalsAndWins: number;
+  titlesWon: number;
+  currentSeasonNumber: number;
+  currentSeasonApps: number;
+  currentSeasonGoals: number;
+  currentSeasonAssists: number;
+  bestSeasonGoals: number;
+  bestSeasonGoalsYear?: number;
+  bestSeasonAssists: number;
+  bestSeasonAssistsYear?: number;
+}
+
+export interface ClubRecordBreakEvent {
+  id: string;
+  clubId: string;
+  recordId: ClubRecordId;
+  titleTh: string;
+  unitTh: string;
+  newValue: number;
+  previousValue: number;
+  previousHolderName: string;
+  holderName: string;
+  season: number;
+  week: number;
+}
+
+export type ClubStatusTierId =
+  | 'newcomer'
+  | 'regular'
+  | 'favoured_personnel'
+  | 'club_icon'
+  | 'club_legend';
+
+export interface ClubStatusEvaluation {
+  clubId: string;
+  tierIndex: 1 | 2 | 3 | 4 | 5;
+  tierId: ClubStatusTierId;
+  titleTh: string;
+  titleEn: string;
+  descriptionTh: string;
+  score: number;
+  nextTierMinScore: number | null;
+  nextTierTitleTh: string | null;
+  progressPct: number;
+  apps: number;
+  goals: number;
+  assists: number;
+  seasonsAtClub: number;
+  titlesWon: number;
+  recordsHeldCount: number;
+  isCaptain: boolean;
 }
 
 export type CareerPhase = 'prospect' | 'prime' | 'veteran';
@@ -1383,3 +1510,74 @@ export interface HallOfFameEntry {
   legacyQuote: string;
   forcedByMaxAge: boolean;
 }
+
+// ============================================================
+// PERSONAL BRAND & SPONSOR ENDORSEMENTS
+// ============================================================
+
+export type SponsorCategory = 'sportswear' | 'lifestyle';
+
+export type SponsorTier = 'local' | 'pro' | 'global_elite';
+
+export interface SponsorBrandDef {
+  id: string;
+  name: string;
+  shortName: string;
+  category: SponsorCategory;
+  categoryLabelTh: string;
+  tier: SponsorTier;
+  tierLabelTh: string;
+  taglineTh: string;
+  minReputation: number;
+  minOvr?: number;
+  minAvgRating?: number;
+  weeklyRetainer: number;
+  weeklyRepGain: number;
+  goalBonus: number;
+  motmBonus: number;
+  titleBonus: number;
+  /** Minimum match rating before counting toward a poor-form streak */
+  minMatchRatingWarning: number;
+  /** Maximum formal warnings allowed before sponsor terminates contract */
+  maxWarnings: number;
+  accentPrimary: string;
+  accentSecondary: string;
+}
+
+export interface ActiveSponsorContract {
+  brandId: string;
+  category: SponsorCategory;
+  signedSeason: number;
+  signedWeek: number;
+  warningsCount: number;
+  poorFormStreak: number;
+  redCardStrikes: number;
+  lastWarningText?: string;
+  totalEarned: number;
+}
+
+export interface SponsorMatchWarningItem {
+  brandId: string;
+  brandName: string;
+  reason: string;
+  warningsCount: number;
+  maxWarnings: number;
+}
+
+export interface SponsorTerminatedItem {
+  brandId: string;
+  brandName: string;
+  reason: string;
+}
+
+export interface SponsorMatchReport {
+  weeklyRetainerPaid: number;
+  weeklyRepGain: number;
+  goalBonusPaid: number;
+  motmBonusPaid: number;
+  titleBonusPaid: number;
+  totalCashEarned: number;
+  warningsIssued: SponsorMatchWarningItem[];
+  terminatedBrands: SponsorTerminatedItem[];
+}
+

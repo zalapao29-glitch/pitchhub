@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { FastForward, Pause, Play, ShieldAlert, Sparkles, Trophy } from 'lucide-react';
+import { FastForward, Megaphone, Pause, Play, ShieldAlert, Sparkles, Trophy } from 'lucide-react';
 import {
   CareerSave,
   FormationType,
@@ -27,6 +27,7 @@ import {
 } from '../utils/engine';
 import { AudioControlButton } from './AudioControlButton';
 import { ClubBadge } from './ClubBadge';
+import { CaptainArmbandBadge } from './PlayerCard';
 import { EuropeanNightBanner, PreMatchAtmosphereBanner } from './SceneArtBanners';
 
 interface LiveMatchModalProps {
@@ -996,7 +997,8 @@ function updateTeamShapeTargets(
   simClock: number,
   swapped: boolean,
   upcomingHint?: { side: 'user' | 'opp'; zoneX: number; zoneY: number } | null,
-  activePassTargetIdx: number | null = null
+  activePassTargetIdx: number | null = null,
+  captainShoutActive = false
 ) {
   const userTacticMeta = TACTICS_META[userTactic];
   const oppTacticMeta = TACTICS_META[oppTactic];
@@ -1019,7 +1021,15 @@ function updateTeamShapeTargets(
   // Compute dynamic attacking & defending team block lines in each team's canonical X (0 = own goal, 1 = opp goal)
   const computeLines = (side: 'user' | 'opp') => {
     const dir = getSideDirectionForHalf(side, swapped);
-    const meta = side === 'user' ? userTacticMeta : oppTacticMeta;
+    const rawMeta = side === 'user' ? userTacticMeta : oppTacticMeta;
+    const meta =
+      side === 'user' && captainShoutActive
+        ? {
+            ...rawMeta,
+            lineHeight: rawMeta.lineHeight + 0.05,
+            pressIntensity: Math.min(1, rawMeta.pressIntensity + 0.28),
+          }
+        : rawMeta;
     const hasBall = side === possession;
     const ballTeamX = toTeamX(dir, ballX);
 
@@ -1334,7 +1344,7 @@ function steerPlayersSmoothly(
   players: PitchPlayer[],
   dt: number,
   speedScale: number,
-  options?: { allowTightWall?: boolean }
+  options?: { allowTightWall?: boolean; captainShoutSide?: 'user' | null }
 ) {
   // 5:3 pitch aspect ratio normalization so circular spacing looks equal vertically and horizontally
   const aspect = 1.65;
@@ -1402,11 +1412,12 @@ function steerPlayersSmoothly(
         (p.intent === 'compact' && distToTarget > 0.14));
     const isSupport = !isSprint && !p.sentOff && (p.intent === 'support' || distToTarget > 0.1);
 
-    const smoothRate = isSprint ? 10.5 : isSupport ? 8.2 : 6.2;
+    const shoutMult = options?.captainShoutSide && p.side === options.captainShoutSide && !p.sentOff ? 1.12 : 1.0;
+    const smoothRate = (isSprint ? 10.5 : isSupport ? 8.2 : 6.2) * shoutMult;
     const targetSmooth = 1 - Math.exp(-smoothRate * dt * speedScale);
-    const stiffness = (isSprint ? 15.5 : isSupport ? 12.2 : 9.0) * speedScale;
+    const stiffness = (isSprint ? 15.5 : isSupport ? 12.2 : 9.0) * speedScale * shoutMult;
     const damping = 2.08 * Math.sqrt(stiffness);
-    const maxSpeed = (isSprint ? 0.62 : isSupport ? 0.46 : 0.34) * speedScale;
+    const maxSpeed = (isSprint ? 0.62 : isSupport ? 0.46 : 0.34) * speedScale * shoutMult;
 
     p.smoothTx += (p.tx - p.smoothTx) * targetSmooth;
     p.smoothTy += (p.ty - p.smoothTy) * targetSmooth;
@@ -1444,6 +1455,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
   const [secondHalfSwapped, setSecondHalfSwapped] = useState(false);
   const [stoppageDisplay, setStoppageDisplay] = useState<StoppageBoardState | null>(null);
   const [stoppageElapsed, setStoppageElapsed] = useState(0);
+  const [captainShoutUsed, setCaptainShoutUsed] = useState(false);
+  const [captainShoutRemainingMin, setCaptainShoutRemainingMin] = useState(0);
   const [matchStats, setMatchStats] = useState<MatchStatsState>({
     userPossTicks: 1,
     oppPossTicks: 1,
@@ -1606,6 +1619,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     halfTimeWhistlePlayed: false,
     animTimer: 0,
     outcomeTimer: 0,
+    captainShoutUntilMin: null as number | null,
+    captainShoutActive: false,
   });
 
   const liveMetricsRef = useRef({ teamScore: 0, opponentScore: 0, rating: plan.initialRating });
@@ -1860,6 +1875,63 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     st.phase = 'playing';
   }, [plan.club.shortCode, plan.opponent.shortCode, resetBallToCenterKickoff]);
 
+  const handleTriggerCaptainShout = useCallback(() => {
+    if (!plan.isClubCaptain || captainShoutUsed || paused) return;
+    if (phase !== 'playing' && phase !== 'decision') return;
+    const st = stateRef.current;
+    const startMin = st.minuteFloat;
+    const untilMin = Math.min(96, startMin + 15);
+    st.captainShoutUntilMin = untilMin;
+    st.captainShoutActive = true;
+    setCaptainShoutUsed(true);
+    setCaptainShoutRemainingMin(Math.max(1, Math.ceil(untilMin - startMin)));
+    sfx.playObjectiveComplete();
+
+    const userP = st.players.find((p) => p.isUser) ?? st.players.find((p) => p.side === 'user');
+    const originX = userP ? userP.x : 0.5;
+    const originY = userP ? userP.y : 0.5;
+    st.rings.push({
+      x: originX,
+      y: originY,
+      maxRadius: 0.28,
+      color: '#FBBF24',
+      secondaryColor: '#FEF08A',
+      ttl: 0.9,
+      maxTtl: 0.9,
+      kind: 'goal',
+      badgeText: "CAPTAIN'S SHOUT!",
+    });
+    st.players.forEach((p) => {
+      if (p.side === 'user' && !p.sentOff) {
+        spawnSparks(p.x, p.y, 4, ['#FBBF24', '#FEF08A', '#FFFFFF'], [0.04, 0.14], 0.55);
+      }
+    });
+    st.flash = {
+      text: "CAPTAIN'S SHOUT!",
+      subText: 'ปลุกใจทั้งทีม 15 นาที (ดุดัน & โอกาส +9%)',
+      color: '#FDE047',
+      bgColor: 'rgba(120, 53, 15, 0.92)',
+      ttl: 1.85,
+      maxTtl: 1.85,
+    };
+    showLiveBanner(
+      'spotlight',
+      "CAPTAIN'S SHOUT · ปลุกใจเพื่อนร่วมทีม!",
+      `${player.name} ตะโกนปลุกใจทั้งทีม นาน 15 นาที (+9% โอกาสสำเร็จ & เพรสซิ่งหนัก)`,
+      '#FBBF24',
+      2200
+    );
+    setEvents((prev) => [
+      ...prev,
+      {
+        minute: Math.min(90, Math.floor(startMin)),
+        type: 'KEY_PASS',
+        text: `กัปตันทีม ${player.name} ใช้สกิล "ปลุกใจเพื่อนร่วมทีม (Captain's Shout)" เพิ่มความดุดันและพลังใจทั้งทีม 15 นาที!`,
+        isPlayerHighlight: true,
+      },
+    ]);
+  }, [captainShoutUsed, paused, phase, plan.isClubCaptain, player.name, showLiveBanner, spawnSparks]);
+
   const resumeFromOutcome = useCallback(() => {
     if (stateRef.current.phase !== 'outcome') return;
     const st = stateRef.current;
@@ -1881,12 +1953,17 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
   const handleChooseOption = (optionId: string) => {
     if (!activeDecision || phase !== 'decision') return;
-    const outcome = resolveMatchDecision(save, plan, activeDecision, optionId);
+    const st = stateRef.current;
+    const shoutActive = Boolean(
+      plan.isClubCaptain && st.captainShoutUntilMin !== null && st.minuteFloat <= st.captainShoutUntilMin
+    );
+    const outcome = resolveMatchDecision(save, plan, activeDecision, optionId, {
+      captainShoutActive: shoutActive,
+    });
     const chosenOpt = activeDecision.options.find((o) => o.id === optionId) || activeDecision.options[0];
     const isSecondOpt = chosenOpt.id === activeDecision.options[1].id;
 
     setHoveredOptionId(null);
-    const st = stateRef.current;
     const swapped = st.secondHalfSwapped;
     const wx = (cx: number) => toWorldX(cx, swapped);
     const wy = (cy: number) => toWorldY(cy, swapped);
@@ -2197,7 +2274,12 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     for (let i = st.nextDecisionIdx; i < plan.decisions.length; i++) {
       const dec = plan.decisions[i];
       const autoOption = dec.options[Math.random() < 0.5 ? 0 : 1];
-      const outcome = resolveMatchDecision(save, plan, dec, autoOption.id);
+      const shoutWasActive = Boolean(
+        plan.isClubCaptain && st.captainShoutUntilMin !== null && dec.minute <= st.captainShoutUntilMin
+      );
+      const outcome = resolveMatchDecision(save, plan, dec, autoOption.id, {
+        captainShoutActive: shoutWasActive,
+      });
       extraTeamGoals += outcome.teamGoalDelta;
       extraOppGoals += outcome.opponentGoalDelta;
       extraPlayerGoals += outcome.playerGoalDelta;
@@ -2206,6 +2288,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       extraEvents.push(outcome.event);
     }
     st.nextDecisionIdx = plan.decisions.length;
+    st.captainShoutUntilMin = null;
+    st.captainShoutActive = false;
+    setCaptainShoutRemainingMin(0);
 
     const finalTeam = teamScore + extraTeamGoals;
     const finalOpp = opponentScore + extraOppGoals;
@@ -2773,6 +2858,15 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         ctx.ellipse(px, py + tokenRadius * 0.72, tokenRadius * 0.85, tokenRadius * 0.38, 0, 0, Math.PI * 2);
         ctx.fill();
 
+        if (st.captainShoutActive && p.side === 'user' && !p.sentOff) {
+          const shoutAlpha = (0.34 + 0.16 * Math.sin(nowMs * 0.01)).toFixed(2);
+          ctx.strokeStyle = `rgba(251, 191, 36, ${shoutAlpha})`;
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.arc(px, py, tokenRadius + (p.isUser ? 7 : 4.5), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
         if (p.isUser && !p.sentOff) {
           ctx.strokeStyle = '#FBBF24';
           ctx.lineWidth = 2.6;
@@ -2795,6 +2889,26 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(String(p.jersey), px, py + 0.5);
+
+        // Gold Captain Armband ('C') emblem on user's dot when appointed Club Captain
+        if (p.isUser && plan.isClubCaptain && !p.sentOff) {
+          const cx = px - tokenRadius * 0.78;
+          const cy = py - tokenRadius * 0.78;
+          const badgeR = Math.max(5.2, tokenRadius * 0.48);
+          ctx.fillStyle = '#FBBF24';
+          ctx.strokeStyle = '#0F172A';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(cx, cy, badgeR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#0F172A';
+          ctx.font = `900 ${Math.max(7, Math.round(badgeR * 1.45))}px ui-sans-serif, system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('C', cx, cy + 0.5);
+        }
 
         // Persistent mini yellow card indicator on shoulder if player is on a booking
         if (!p.sentOff && p.yellowCards > 0) {
@@ -3498,7 +3612,27 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         const curMin = Math.floor(st.minuteFloat);
         if (curMin !== prevMin) {
           setMinute(Math.min(halfBase, curMin));
+          if (st.captainShoutUntilMin !== null) {
+            if (st.minuteFloat >= st.captainShoutUntilMin) {
+              st.captainShoutUntilMin = null;
+              st.captainShoutActive = false;
+              setCaptainShoutRemainingMin(0);
+              st.flash = {
+                text: "CAPTAIN'S SHOUT สิ้นสุด",
+                color: '#FBBF24',
+                ttl: 1.0,
+                maxTtl: 1.0,
+              };
+            } else {
+              st.captainShoutActive = true;
+              setCaptainShoutRemainingMin(Math.max(1, Math.ceil(st.captainShoutUntilMin - st.minuteFloat)));
+            }
+          }
         }
+        const captainShoutActiveNow = Boolean(
+          plan.isClubCaptain && st.captainShoutUntilMin !== null && st.minuteFloat < st.captainShoutUntilMin
+        );
+        st.captainShoutActive = captainShoutActiveNow;
 
         // Trigger dynamic 4th-official stoppage time board at 45' and 90'
         if (st.half === 1 && st.minuteFloat >= 45 && st.firstHalfAdded === null) {
@@ -3938,8 +4072,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   : plan.opponent.attack;
 
                 const statDiff = (defStatScore - carStatScore) * 0.0045;
+                const shoutDefBonus = captainShoutActiveNow && def.side === 'user' ? 0.08 : 0;
                 const roll = Math.random();
-                const cleanThreshold = Math.max(0.34, Math.min(0.62, 0.48 + statDiff));
+                const cleanThreshold = Math.max(0.34, Math.min(0.68, 0.48 + statDiff + shoutDefBonus));
                 const foulThreshold = cleanThreshold + 0.27;
                 const eventMin = Math.min(halfBase, Math.floor(st.minuteFloat));
 
@@ -4153,7 +4288,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 if (st.possessionShiftTimer <= 0) {
                   nextSide = st.possession === 'user' ? 'opp' : 'user';
                   st.possession = nextSide;
-                  st.possessionShiftTimer = 3.1 + Math.random() * 2.5;
+                  const shoutHoldOffset =
+                    captainShoutActiveNow ? (nextSide === 'user' ? 1.15 : -0.75) : 0;
+                  st.possessionShiftTimer = Math.max(1.8, 3.1 + shoutHoldOffset + Math.random() * 2.5);
                   turnoverChallenge = true;
                 }
 
@@ -4252,13 +4389,15 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             st.simClock,
             swapped,
             upcomingHint,
-            st.ball.activePass?.targetIdx ?? null
+            st.ball.activePass?.targetIdx ?? null,
+            captainShoutActiveNow
           );
           if (st.celebration) {
             updateCelebrationTargets(st.players, st.celebration, st.simClock);
           }
           steerPlayersSmoothly(st.players, dt, speedScale, {
             allowTightWall: st.setPiece?.kind === 'FREE_KICK',
+            captainShoutSide: captainShoutActiveNow ? 'user' : null,
           });
         }
       }
@@ -4464,9 +4603,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   แรงกดดันสื่อ
                 </span>
               )}
-              <div className="text-slate-300 truncate min-w-0">
-                #{player.avatar.squadNumber} <strong className="text-white">{player.name}</strong>
-                <span className="text-slate-400 ml-1 hidden sm:inline">({plan.playerRoleLabel})</span>
+              <div className="text-slate-300 truncate min-w-0 flex items-center gap-1.5">
+                {plan.isClubCaptain && (
+                  <CaptainArmbandBadge size={16} className="shrink-0" />
+                )}
+                <span className="truncate">
+                  #{player.avatar.squadNumber} <strong className="text-white">{player.name}</strong>
+                </span>
+                <span className="text-slate-400 hidden sm:inline shrink-0">({plan.playerRoleLabel})</span>
               </div>
               <div className="font-mono-num text-slate-300 shrink-0">
                 <span className="text-emerald-400 font-bold">{playerGoals}G</span>
@@ -4622,8 +4766,10 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                       className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-sm border border-amber-400 inline-block"
                       style={{ backgroundColor: userKit }}
                     />
-                    <span className="text-amber-300 font-semibold">
-                      คุณ (#{player.avatar.squadNumber} · {player.primaryPos})
+                    <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+                      {plan.isClubCaptain && <CaptainArmbandBadge size={13} className="shrink-0" />}
+                      คุณ (#{player.avatar.squadNumber} · {player.primaryPos}
+                      {plan.isClubCaptain ? ' · กัปตัน' : ''})
                     </span>
                   </span>
                   <span className="inline-flex items-center gap-1.5">
@@ -4696,6 +4842,31 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                     </button>
                   ))}
                 </div>
+
+                {plan.isClubCaptain && phase !== 'fulltime' && (
+                  <button
+                    type="button"
+                    disabled={captainShoutUsed || paused || (phase !== 'playing' && phase !== 'decision')}
+                    onClick={handleTriggerCaptainShout}
+                    title="สกิลกัปตันทีม: ปลุกใจทั้งทีม 15 นาที (ใช้ได้ 1 ครั้ง/นัด)"
+                    className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-lg border text-xs font-extrabold whitespace-nowrap shrink-0 transition-all ${
+                      captainShoutRemainingMin > 0
+                        ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 border-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+                        : captainShoutUsed
+                        ? 'bg-[#121922] text-slate-500 border-slate-800 cursor-not-allowed'
+                        : 'bg-amber-500/18 hover:bg-amber-500/30 text-amber-200 border-amber-400/75 cursor-pointer'
+                    } disabled:opacity-70`}
+                  >
+                    <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                    {captainShoutRemainingMin > 0 ? (
+                      <span className="font-mono-num">ปลุกใจทำงาน · {captainShoutRemainingMin}&apos;</span>
+                    ) : captainShoutUsed ? (
+                      <span>ปลุกใจเพื่อนร่วมทีม (ใช้แล้ว)</span>
+                    ) : (
+                      <span>ปลุกใจเพื่อนร่วมทีม (C)</span>
+                    )}
+                  </button>
+                )}
               </div>
 
               {phase !== 'fulltime' ? (
@@ -4772,8 +4943,10 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
                 <div className="space-y-2.5">
                   {activeDecision.options.map((opt, idx) => {
-                    const probEval = evaluateDecisionOptionProb(save, plan, activeDecision, opt);
-                    const hasTrait = probEval.triggeredTraits.length > 0;
+                    const probEval = evaluateDecisionOptionProb(save, plan, activeDecision, opt, {
+                      captainShoutActive: captainShoutRemainingMin > 0,
+                    });
+                    const hasTrait = probEval.triggeredTraits.length > 0 || probEval.captainShoutBonusPct > 0;
                     return (
                       <button
                         key={opt.id}
@@ -4800,6 +4973,12 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
                         {hasTrait && (
                           <div className="flex flex-wrap items-center gap-1.5 pl-4">
+                            {probEval.captainShoutBonusPct > 0 && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/25 border border-amber-300/80 text-[10px] font-extrabold text-amber-200">
+                                <Megaphone className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                                <span>[กัปตันปลุกใจ +{probEval.captainShoutBonusPct}%]</span>
+                              </span>
+                            )}
                             {probEval.triggeredTraits.map((tr) => (
                               <span
                                 key={tr.id}
@@ -4821,6 +5000,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                             {probEval.traitBonusPct > 0 && (
                               <span className="text-amber-300 font-bold ml-1">
                                 (+{probEval.traitBonusPct}% สกิล)
+                              </span>
+                            )}
+                            {probEval.captainShoutBonusPct > 0 && (
+                              <span className="text-amber-300 font-bold ml-1">
+                                (+{probEval.captainShoutBonusPct}% ปลุกใจ)
                               </span>
                             )}
                           </span>

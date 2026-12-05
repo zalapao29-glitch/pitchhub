@@ -1,10 +1,12 @@
 import React, { useId } from 'react';
 import {
+  AlertTriangle,
   Award,
   BadgeCheck,
   Briefcase,
   CheckCircle2,
   ChevronRight,
+  Crown,
   Dumbbell,
   FastForward,
   Flame,
@@ -43,7 +45,7 @@ import { getClubById } from '../data/worldData';
 import { getAgeCurveProfile, TACTICS_META } from '../utils/engine';
 import { ClubBadge } from './ClubBadge';
 import { PlayerAvatar } from './PlayerAvatar';
-import { TrainingPitchArt } from './PlayerCard';
+import { CaptainArmbandBadge, TrainingPitchArt } from './PlayerCard';
 import { PreMatchAtmosphereBanner } from './SceneArtBanners';
 import { TacticalMiniPitch } from './TacticalMiniPitch';
 
@@ -260,7 +262,8 @@ export const PlayerStageHud: React.FC<PlayerStageHudProps> = ({
           </button>
 
           <div className="min-w-0 space-y-0.5">
-            <div className="flex items-baseline gap-2.5">
+            <div className="flex items-baseline gap-2">
+              {player.isClubCaptain && <CaptainArmbandBadge size={18} className="self-center" />}
               <h3 className="text-sm sm:text-base font-extrabold text-white truncate">
                 {player.name}
               </h3>
@@ -1180,6 +1183,75 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
             </div>
           </div>
         )}
+
+        {match.sponsorReport &&
+          (match.sponsorReport.totalCashEarned > 0 ||
+            match.sponsorReport.weeklyRepGain > 0 ||
+            match.sponsorReport.warningsIssued.length > 0 ||
+            match.sponsorReport.terminatedBrands.length > 0) && (
+            <div className="rounded-xl border border-amber-400/35 bg-[#121820] p-3.5 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-bold text-amber-300">
+                  <Crown className="w-4 h-4 shrink-0" />
+                  ผลตอบแทน &amp; วินัยสปอนเซอร์ส่วนตัว
+                </span>
+                <span className="font-mono-num font-bold text-emerald-400">
+                  {match.sponsorReport.totalCashEarned > 0
+                    ? `+€${match.sponsorReport.totalCashEarned.toLocaleString()}`
+                    : ''}
+                  {match.sponsorReport.weeklyRepGain > 0
+                    ? `${match.sponsorReport.totalCashEarned > 0 ? ' · ' : ''}+${match.sponsorReport.weeklyRepGain} Rep`
+                    : ''}
+                </span>
+              </div>
+
+              {(match.sponsorReport.goalBonusPaid > 0 ||
+                match.sponsorReport.motmBonusPaid > 0 ||
+                match.sponsorReport.titleBonusPaid > 0 ||
+                match.sponsorReport.weeklyRetainerPaid > 0) && (
+                <div className="text-[11px] text-slate-300 font-mono-num flex flex-wrap gap-x-3 gap-y-1">
+                  {match.sponsorReport.weeklyRetainerPaid > 0 && (
+                    <span>รายสัปดาห์ +€{match.sponsorReport.weeklyRetainerPaid.toLocaleString()}</span>
+                  )}
+                  {match.sponsorReport.goalBonusPaid > 0 && (
+                    <span>โบนัสยิงประตู +€{match.sponsorReport.goalBonusPaid.toLocaleString()}</span>
+                  )}
+                  {match.sponsorReport.motmBonusPaid > 0 && (
+                    <span>โบนัส MOTM +€{match.sponsorReport.motmBonusPaid.toLocaleString()}</span>
+                  )}
+                  {match.sponsorReport.titleBonusPaid > 0 && (
+                    <span className="text-amber-300 font-bold">
+                      โบนัสแชมป์ +€{match.sponsorReport.titleBonusPaid.toLocaleString()}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {match.sponsorReport.warningsIssued.map((w) => (
+                <div
+                  key={`sw_${w.brandId}`}
+                  className="rounded-lg bg-amber-950/35 border border-amber-500/40 px-3 py-2 text-[11px] text-amber-200 flex items-start gap-2"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>{w.brandName}</strong> ออกคำเตือน ({w.warningsCount}/{w.maxWarnings}): {w.reason}
+                  </span>
+                </div>
+              ))}
+
+              {match.sponsorReport.terminatedBrands.map((t) => (
+                <div
+                  key={`st_${t.brandId}`}
+                  className="rounded-lg bg-rose-950/45 border border-rose-600/55 px-3 py-2 text-[11px] text-rose-200 flex items-start gap-2"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>{t.brandName}</strong> ยกเลิกสัญญา: {t.reason}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
 
         {/* Important Match Journalist Question Box */}
         {press && (

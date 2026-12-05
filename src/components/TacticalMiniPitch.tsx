@@ -97,6 +97,7 @@ interface SquadFormationPitchProps {
   assignments: StartingXISlotAssignment[];
   rivalName?: string | null;
   primaryColor?: string;
+  userIsCaptain?: boolean;
   club?: Pick<Club, 'id' | 'name' | 'shortCode' | 'primaryColor' | 'secondaryColor' | 'kitPattern' | 'prestige'>;
 }
 
@@ -105,6 +106,7 @@ export const SquadFormationPitch: React.FC<SquadFormationPitchProps> = ({
   assignments,
   rivalName,
   primaryColor = '#2563EB',
+  userIsCaptain = false,
   club,
 }) => {
   const slots = FORMATION_SLOTS[formation] || FORMATION_SLOTS['4-3-3'];
@@ -235,6 +237,31 @@ export const SquadFormationPitch: React.FC<SquadFormationPitchProps> = ({
               >
                 {person.squadNumber}
               </text>
+
+              {/* Gold Captain Armband ('C') Tag on User Node */}
+              {isUser && userIsCaptain && (
+                <g>
+                  <circle
+                    cx={cx - 14}
+                    cy={cy - 12}
+                    r="7.2"
+                    fill="#F59E0B"
+                    stroke="#FEF9C3"
+                    strokeWidth="1.2"
+                  />
+                  <text
+                    x={cx - 14}
+                    y={cy - 9}
+                    textAnchor="middle"
+                    fill="#0B1117"
+                    fontSize="8.5"
+                    fontWeight="900"
+                    fontFamily="system-ui, -apple-system, sans-serif"
+                  >
+                    C
+                  </text>
+                </g>
+              )}
 
               {/* OVR Mini Tag */}
               <rect

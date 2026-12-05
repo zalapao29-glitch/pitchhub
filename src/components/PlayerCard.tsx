@@ -12,6 +12,81 @@ interface PlayerCardProps {
   nationality: Country;
 }
 
+export const CaptainArmbandBadge: React.FC<{
+  size?: number;
+  showLabel?: boolean;
+  className?: string;
+  title?: string;
+}> = ({
+  size = 24,
+  showLabel = false,
+  className = '',
+  title = 'กัปตันทีม (Club Captain)',
+}) => {
+  const uid = useId().replace(/:/g, '');
+  return (
+    <span
+      title={title}
+      className={`inline-flex items-center gap-1.5 select-none shrink-0 ${className}`}
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 32 32"
+        className="drop-shadow-[0_2px_6px_rgba(245,158,11,0.45)] shrink-0"
+        aria-label={title}
+      >
+        <defs>
+          <linearGradient id={`cap-gold-${uid}`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#FEF08A" />
+            <stop offset="48%" stopColor="#F59E0B" />
+            <stop offset="100%" stopColor="#B45309" />
+          </linearGradient>
+        </defs>
+        {/* Woven Armband Base */}
+        <rect
+          x="2"
+          y="4"
+          width="28"
+          height="24"
+          rx="5"
+          fill={`url(#cap-gold-${uid})`}
+          stroke="#FEF9C3"
+          strokeWidth="1.4"
+        />
+        {/* Contrast Black Athletic Stripe */}
+        <rect x="2" y="10.5" width="28" height="11" fill="#0B1117" fillOpacity="0.88" />
+        {/* Center Gold Shield Circle */}
+        <circle
+          cx="16"
+          cy="16"
+          r="8.2"
+          fill="#0B1117"
+          stroke="#FBBF24"
+          strokeWidth="1.6"
+        />
+        {/* Bold Gold C */}
+        <text
+          x="16"
+          y="20.2"
+          textAnchor="middle"
+          fill="#FDE047"
+          fontSize="12.5"
+          fontWeight="900"
+          fontFamily="system-ui, -apple-system, sans-serif"
+        >
+          C
+        </text>
+      </svg>
+      {showLabel && (
+        <span className="font-mono-num text-[10px] font-black tracking-wider text-amber-300 uppercase">
+          CAPTAIN
+        </span>
+      )}
+    </span>
+  );
+};
+
 export const PlayerCard: React.FC<PlayerCardProps> = ({ player, club, nationality }) => {
   const uid = useId().replace(/:/g, '');
 
@@ -182,6 +257,11 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({ player, club, nationalit
                 background: `linear-gradient(to top, ${club.primaryColor}, transparent)`,
               }}
             />
+            {player.isClubCaptain && (
+              <div className="absolute top-2 right-2 z-20">
+                <CaptainArmbandBadge size={26} />
+              </div>
+            )}
             <PlayerAvatar avatar={player.avatar} size={154} />
           </div>
         </div>
@@ -191,9 +271,11 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({ player, club, nationalit
       <div className="relative z-10 mt-3 pt-2.5 border-t border-white/12 text-center">
         <div className={`text-[10px] font-mono-num font-bold uppercase tracking-[0.22em] ${tier.accent}`}>
           #{player.avatar.squadNumber} · {tier.label}
+          {player.isClubCaptain && <span className="text-amber-300"> · CAPTAIN</span>}
         </div>
-        <h2 className="text-lg font-extrabold text-white tracking-tight truncate mt-0.5 drop-shadow">
-          {player.name}
+        <h2 className="text-lg font-extrabold text-white tracking-tight truncate mt-0.5 drop-shadow inline-flex items-center justify-center gap-1.5 max-w-full">
+          {player.isClubCaptain && <CaptainArmbandBadge size={20} />}
+          <span className="truncate">{player.name}</span>
         </h2>
       </div>
 
@@ -476,6 +558,11 @@ export const HeroLobbyPlayerCard: React.FC<HeroLobbyPlayerCardProps> = ({
                 background: `linear-gradient(to top, ${club.primaryColor}, transparent)`,
               }}
             />
+            {player.isClubCaptain && (
+              <div className="absolute top-1.5 right-1.5 z-20">
+                <CaptainArmbandBadge size={24} />
+              </div>
+            )}
             <PlayerAvatar avatar={player.avatar} size={132} />
           </div>
         </div>
@@ -483,8 +570,9 @@ export const HeroLobbyPlayerCard: React.FC<HeroLobbyPlayerCardProps> = ({
 
       {/* Nameplate + Season Form */}
       <div className="relative z-10 pt-2 border-t border-white/12 text-center space-y-0.5">
-        <h2 className="text-base xl:text-lg font-extrabold text-white tracking-tight truncate drop-shadow">
-          {player.name}
+        <h2 className="text-base xl:text-lg font-extrabold text-white tracking-tight truncate drop-shadow inline-flex items-center justify-center gap-1.5 max-w-full">
+          {player.isClubCaptain && <CaptainArmbandBadge size={18} />}
+          <span className="truncate">{player.name}</span>
         </h2>
         <div className="text-[11px] font-mono-num text-slate-300">
           {player.seasonApps} นัด · {player.seasonGoals}G {player.seasonAssists}A ·{' '}

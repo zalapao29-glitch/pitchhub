@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   CheckCircle2,
+  Crown,
   Flame,
   Home,
   ShieldCheck,
@@ -32,6 +33,8 @@ import { LifestyleShopSceneArt } from './SceneArtBanners';
 interface LifestyleShopModalProps {
   player: PlayerProfile;
   bankBalance: number;
+  activeSponsorCount?: number;
+  onOpenSponsors?: () => void;
   onPurchase: (
     itemId: string
   ) => { ok: true; result: ShopPurchaseResult } | { ok: false; error: string };
@@ -107,6 +110,8 @@ function getDisabledReason(
 export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
   player,
   bankBalance,
+  activeSponsorCount = 0,
+  onOpenSponsors,
   onPurchase,
   onClose,
 }) => {
@@ -191,14 +196,26 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="ปิดหน้าต่างไลฟ์สไตล์"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#18222D] hover:bg-[#223040] border border-slate-700 text-slate-300 cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenSponsors && (
+              <button
+                type="button"
+                onClick={onOpenSponsors}
+                className="min-h-[44px] px-3.5 py-2 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/50 text-xs font-bold text-amber-200 cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+              >
+                <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>สปอนเซอร์ ({activeSponsorCount}/2)</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="ปิดหน้าต่างไลฟ์สไตล์"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#18222D] hover:bg-[#223040] border border-slate-700 text-slate-300 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Active Perks Strip */}
