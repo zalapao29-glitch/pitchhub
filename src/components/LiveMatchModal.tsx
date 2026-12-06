@@ -2348,7 +2348,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         bannerText,
         side === 'user' ? `${plan.club.name} ทำประตู!` : `${plan.opponent.name} ตีไข่/ทำประตู`,
         teamColor,
-        1350
+        1800
       );
     },
     [oppKit, plan.club.name, plan.club.shortCode, plan.opponent.name, plan.opponent.shortCode, showLiveBanner, spawnSparks, triggerShake, userKit]
@@ -4896,21 +4896,36 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         steerPlayersSmoothly(st.players, dt, 1.35);
 
         if (st.animTimer <= 0 && !st.ball.activePass && st.ball.queuedLegs.length === 0) {
+          let isGoalOutcome = false;
           if (po) {
+            isGoalOutcome = po.outcome.teamGoalDelta > 0 || po.outcome.opponentGoalDelta > 0;
             applyPendingOutcome(po);
-            setLatestOutcome(po.outcome);
+            if (isGoalOutcome) {
+              // Goal animation & banner play strictly on 2D pitch + bottom Event Ticker
+              setLatestOutcome(null);
+            } else {
+              setLatestOutcome(po.outcome);
+              showLiveBanner(
+                'spotlight',
+                po.outcome.headline,
+                po.outcome.detail,
+                po.outcome.success ? '#38BDF8' : '#FB7185',
+                1400
+              );
+            }
           }
           st.pendingOutcome = null;
-          st.outcomeTimer = 1.6;
+          st.outcomeTimer = isGoalOutcome ? 0.95 : 1.15;
           setPhase('outcome');
           st.phase = 'outcome';
         }
       }
 
-      // OUTCOME SUMMARY PHASE (smoothly settle celebration huddle)
+      // OUTCOME SUMMARY PHASE (celebrate ~1.5s on pitch & ticker, then auto-resume)
       if (st.phase === 'outcome' && !st.paused) {
         st.simClock += dt * 0.7;
-        st.outcomeTimer -= dt * (st.speed >= 4 ? 1.6 : 1);
+        const isGoalCelebration = Boolean(st.celebration || st.lastScoringSide);
+        st.outcomeTimer -= dt * (!isGoalCelebration && st.speed >= 4 ? 1.5 : 1);
         if (st.celebration) {
           updateCelebrationTargets(st.players, st.celebration, st.simClock);
         }
@@ -7067,203 +7082,343 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               </div>
             )}
 
-            {phase === 'staging' && (
-              <div className="bg-[#15202B] border border-amber-400/50 rounded-xl p-3 sm:p-4 text-xs text-amber-300 flex items-center gap-2.5">
-                <Sparkles className="w-4 h-4 shrink-0" />
-                <span>กำลังเข้าสู่ตำแหน่งจังหวะสำคัญ นาทีที่ {minute}&apos;...</span>
-              </div>
-            )}
+            {/* Fixed-Height Top-Right Action Container (Prevents Event Log & Layout Jumping) */}
+            {phase !== 'halftime' && phase !== 'fulltime' && (
+              <div className="min-h-[260px] h-[288px] sm:h-[316px] lg:h-[324px] flex flex-col">
+                {phase === 'decision' && activeDecision ? (
+                  <div className="h-full flex flex-col bg-[#15202B] border-2 border-amber-400/80 rounded-xl p-2.5 sm:p-3.5 shadow-lg overflow-hidden">
+                    <div className="flex items-center justify-between gap-2 shrink-0">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-amber-400">
+                        <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                        จังหวะตัดสินใจ · นาทีที่ {activeDecision.minute}&apos;
+                      </span>
+                      <span className="font-mono-num text-[10px] sm:text-[11px] text-slate-400">เลือก 1 ทาง</span>
+                    </div>
 
-            {phase === 'animating_outcome' && (
-              <div className="bg-[#15202B] border border-sky-400/60 rounded-xl p-3 sm:p-4 text-xs text-sky-200 flex items-center gap-2.5">
-                <Sparkles className="w-4 h-4 text-sky-400 shrink-0" />
-                <span>กำลังเล่นจังหวะในสนาม นาทีที่ {minute}&apos;...</span>
-              </div>
-            )}
+                    <div className="mt-1 shrink-0">
+                      <h4 className="text-xs sm:text-sm font-bold text-white leading-snug line-clamp-1">
+                        {activeDecision.title}
+                      </h4>
+                      <p className="text-[11px] text-slate-300 leading-snug mt-0.5 line-clamp-2">
+                        {activeDecision.situation}
+                      </p>
+                    </div>
 
-            {phase === 'decision' && activeDecision && (
-              <div className="bg-[#15202B] border-2 border-amber-400/80 rounded-xl p-3 sm:p-4 space-y-2.5 sm:space-y-3.5 shadow-lg">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-400">
-                    <Sparkles className="w-4 h-4" />
-                    จังหวะตัดสินใจ · นาทีที่ {activeDecision.minute}&apos;
-                  </span>
-                  <span className="font-mono-num text-[11px] text-slate-400">เลือก 1 ทาง</span>
-                </div>
+                    <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 space-y-1.5 mt-1.5 sm:mt-2">
+                      {activeDecision.options.map((opt, idx) => {
+                        const probEval = evaluateDecisionOptionProb(save, plan, activeDecision, opt, {
+                          captainShoutActive: captainShoutRemainingMin > 0,
+                          halfTimeTactic: stateRef.current.half === 2 ? halfTimeTactic : undefined,
+                          liveTactics,
+                        });
+                        const hasTrait = probEval.triggeredTraits.length > 0 || probEval.captainShoutBonusPct > 0;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onMouseEnter={() => setHoveredOptionId(opt.id)}
+                            onMouseLeave={() => setHoveredOptionId(null)}
+                            onFocus={() => setHoveredOptionId(opt.id)}
+                            onBlur={() => setHoveredOptionId(null)}
+                            onClick={() => handleChooseOption(opt.id)}
+                            className={`w-full text-left min-h-[46px] sm:min-h-[50px] p-2 sm:p-2.5 rounded-lg border transition-colors space-y-1 cursor-pointer ${
+                              hoveredOptionId === opt.id
+                                ? 'bg-emerald-500/15 border-emerald-400'
+                                : hasTrait
+                                ? 'bg-amber-950/25 hover:bg-amber-900/30 border-amber-400/65 hover:border-amber-300'
+                                : 'bg-[#0E161E] hover:bg-emerald-500/15 border-slate-700 hover:border-emerald-400'
+                            }`}
+                          >
+                            <div className="flex items-start gap-1.5">
+                              <span className="font-mono-num text-[11px] font-bold text-amber-300 shrink-0 mt-0.5">
+                                {idx + 1}.
+                              </span>
+                              <span className="text-xs font-bold text-white leading-snug">{opt.label}</span>
+                            </div>
 
-                <div>
-                  <h4 className="text-sm sm:text-base font-bold text-white">{activeDecision.title}</h4>
-                  <p className="text-xs text-slate-300 leading-relaxed mt-1">{activeDecision.situation}</p>
-                </div>
+                            {hasTrait && (
+                              <div className="flex flex-wrap items-center gap-1 pl-3.5">
+                                {probEval.captainShoutBonusPct > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-300/80 text-[9px] sm:text-[10px] font-extrabold text-amber-200">
+                                    <Megaphone className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                                    <span>[กัปตันปลุกใจ +{probEval.captainShoutBonusPct}%]</span>
+                                  </span>
+                                )}
+                                {probEval.triggeredTraits.map((tr) => (
+                                  <span
+                                    key={tr.id}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/75 text-[9px] sm:text-[10px] font-extrabold text-amber-200"
+                                  >
+                                    <Sparkles className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                                    <span>[ใช้สกิล: {tr.nameTh}]</span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
 
-                <div className="space-y-2 sm:space-y-2.5">
-                  {activeDecision.options.map((opt, idx) => {
-                    const probEval = evaluateDecisionOptionProb(save, plan, activeDecision, opt, {
-                      captainShoutActive: captainShoutRemainingMin > 0,
-                      halfTimeTactic: stateRef.current.half === 2 ? halfTimeTactic : undefined,
-                      liveTactics,
-                    });
-                    const hasTrait = probEval.triggeredTraits.length > 0 || probEval.captainShoutBonusPct > 0;
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] sm:text-[11px] pl-3.5">
+                              <span className="font-mono-num text-slate-300">
+                                โอกาส{' '}
+                                <strong className={hasTrait ? 'text-amber-300' : 'text-emerald-400'}>
+                                  {probEval.finalProbPct}%
+                                </strong>
+                                {probEval.traitBonusPct > 0 && (
+                                  <span className="text-amber-300 font-bold ml-1">
+                                    (+{probEval.traitBonusPct}%)
+                                  </span>
+                                )}
+                                {probEval.captainShoutBonusPct > 0 && (
+                                  <span className="text-amber-300 font-bold ml-1">
+                                    (+{probEval.captainShoutBonusPct}% C)
+                                  </span>
+                                )}
+                                {probEval.halfTimeTacticBonusPct !== 0 && (
+                                  <span
+                                    className={`font-bold ml-1 ${
+                                      probEval.halfTimeTacticBonusPct > 0 ? 'text-sky-300' : 'text-rose-300'
+                                    }`}
+                                  >
+                                    ({probEval.halfTimeTacticBonusPct > 0 ? '+' : ''}
+                                    {probEval.halfTimeTacticBonusPct}%)
+                                  </span>
+                                )}
+                              </span>
+                              <span className="font-mono-num text-emerald-400/90 font-semibold">
+                                {opt.primaryStat.toUpperCase()} {effectiveProfile.stats[opt.primaryStat]}
+                                {(effectiveProfile.bonuses[opt.primaryStat] ?? 0) > 0 && (
+                                  <span className="text-amber-300">
+                                    (+{effectiveProfile.bonuses[opt.primaryStat]})
+                                  </span>
+                                )}{' '}
+                                · {opt.secondaryStat.toUpperCase()} {effectiveProfile.stats[opt.secondaryStat]}
+                                {(effectiveProfile.bonuses[opt.secondaryStat] ?? 0) > 0 && (
+                                  <span className="text-amber-300">
+                                    (+{effectiveProfile.bonuses[opt.secondaryStat]})
+                                  </span>
+                                )}{' '}
+                                ·{' '}
+                                <span
+                                  className={
+                                    opt.riskLevel === 'risky'
+                                      ? 'text-amber-400'
+                                      : opt.riskLevel === 'safe'
+                                      ? 'text-sky-400'
+                                      : 'text-slate-300'
+                                  }
+                                >
+                                  {riskLabel(opt.riskLevel)}
+                                </span>
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  (() => {
+                    const inst = activeInstruction;
+                    const st = stateRef.current;
+                    const liveEval = inst
+                      ? evaluateManagerInstructionProgress(inst, {
+                          rating,
+                          playerGoals,
+                          playerAssists,
+                          goalsConceded: opponentScore,
+                          teamScore,
+                          opponentScore,
+                          hasRedCard: matchStats.userReds > 0 || matchStats.playerReds > 0,
+                          tacticalReport: {
+                            shotsOnTarget: matchStats.userShotsOnTarget,
+                            userShots: matchStats.userShots,
+                            passesCompleted: matchStats.userPassesCompleted,
+                            tacklesWon: matchStats.userTackles,
+                            interceptions: matchStats.userInterceptions,
+                            keyPasses: matchStats.userKeyPasses,
+                            boxEntries: matchStats.userBoxEntries,
+                            turnovers: matchStats.userTurnovers,
+                            foulsCommitted: matchStats.userFoulsCommitted,
+                            userYellows: matchStats.userYellows,
+                            userReds: matchStats.userReds,
+                            playerYellows: matchStats.playerYellows,
+                            playerReds: matchStats.playerReds,
+                            goalsConceded: opponentScore,
+                            goalsConcededSinceSwitch: Math.max(
+                              0,
+                              opponentScore - st.goalsConcededAtInstrSwitch
+                            ),
+                            neglectStrikes: st.neglectStrikes,
+                            subbedOffMinute,
+                            finalInstruction: inst,
+                          },
+                          isClubCaptain: Boolean(plan.isClubCaptain),
+                        })
+                      : null;
+                    const liveDone = Boolean(liveEval?.completed);
+                    const liveWarn = Boolean(
+                      liveEval?.violated || neglectWarningText || subbedOffMinute !== null
+                    );
+                    const ctxTag =
+                      inst?.context === 'leading_late'
+                        ? 'นำอยู่ 65+'
+                        : inst?.context === 'trailing'
+                        ? 'กำลังตามหลัง'
+                        : 'คุมทรงเกม';
+
                     return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onMouseEnter={() => setHoveredOptionId(opt.id)}
-                        onMouseLeave={() => setHoveredOptionId(null)}
-                        onFocus={() => setHoveredOptionId(opt.id)}
-                        onBlur={() => setHoveredOptionId(null)}
-                        onClick={() => handleChooseOption(opt.id)}
-                        className={`w-full text-left min-h-[56px] sm:min-h-[60px] p-3 sm:p-3.5 rounded-lg border transition-colors space-y-1.5 cursor-pointer ${
-                          hoveredOptionId === opt.id
-                            ? 'bg-emerald-500/15 border-emerald-400'
-                            : hasTrait
-                            ? 'bg-amber-950/25 hover:bg-amber-900/30 border-amber-400/65 hover:border-amber-300'
-                            : 'bg-[#0E161E] hover:bg-emerald-500/15 border-slate-700 hover:border-emerald-400'
+                      <div
+                        className={`h-full flex flex-col justify-between rounded-xl border p-3 sm:p-3.5 text-xs overflow-y-auto ${
+                          subbedOffMinute
+                            ? 'bg-rose-950/35 border-rose-500/60'
+                            : liveDone
+                            ? 'bg-emerald-950/35 border-emerald-500/60'
+                            : liveWarn
+                            ? 'bg-amber-950/30 border-amber-500/55'
+                            : 'bg-[#15202B] border-slate-800'
                         }`}
                       >
-                        <div className="flex items-start gap-2">
-                          <span className="font-mono-num text-xs font-bold text-amber-300 shrink-0 mt-0.5">
-                            {idx + 1}.
-                          </span>
-                          <span className="text-xs sm:text-sm font-bold text-white leading-snug">{opt.label}</span>
-                        </div>
-
-                        {hasTrait && (
-                          <div className="flex flex-wrap items-center gap-1.5 pl-4">
-                            {probEval.captainShoutBonusPct > 0 && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/25 border border-amber-300/80 text-[10px] font-extrabold text-amber-200">
-                                <Megaphone className="w-2.5 h-2.5 text-amber-300 shrink-0" />
-                                <span>[กัปตันปลุกใจ +{probEval.captainShoutBonusPct}%]</span>
-                              </span>
-                            )}
-                            {probEval.triggeredTraits.map((tr) => (
+                        {inst && liveEval ? (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800/80 pb-2">
                               <span
-                                key={tr.id}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/75 text-[10px] font-extrabold text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.22)]"
+                                className={`inline-flex items-center gap-1.5 font-bold text-[11px] sm:text-xs ${
+                                  subbedOffMinute
+                                    ? 'text-rose-300'
+                                    : liveDone
+                                    ? 'text-emerald-300'
+                                    : liveWarn
+                                    ? 'text-amber-300'
+                                    : 'text-emerald-300'
+                                }`}
                               >
-                                <Sparkles className="w-2.5 h-2.5 text-amber-300 shrink-0" />
-                                <span>[ใช้สกิล: {tr.nameTh}]</span>
+                                <Target className="w-3.5 h-3.5 shrink-0" />
+                                คำสั่งโค้ชข้างสนาม · {ctxTag}
                               </span>
-                            ))}
+                              <span
+                                className={`font-mono-num font-bold text-[10px] sm:text-[11px] ${
+                                  subbedOffMinute
+                                    ? 'text-rose-300'
+                                    : liveDone
+                                    ? 'text-emerald-300'
+                                    : 'text-amber-300'
+                                }`}
+                              >
+                                {subbedOffMinute
+                                  ? `ถูกถอด น.${subbedOffMinute}'`
+                                  : liveDone
+                                  ? `ตามเป้า (+${inst.trustReward} Trust · +${(inst.ratingReward ?? 0.3).toFixed(1)} เรตติ้ง)`
+                                  : `+${inst.trustReward} Trust · +${(inst.ratingReward ?? 0.3).toFixed(1)}`}
+                              </span>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <div className="font-bold text-white text-xs sm:text-sm leading-snug">
+                                {inst.titleTh}
+                              </div>
+                              <div className="text-[11px] sm:text-xs text-slate-300 leading-relaxed">
+                                {inst.conditionLabelTh}
+                              </div>
+                              <div className="rounded-lg bg-[#0B1117]/85 border border-slate-800 px-2.5 py-2 font-mono-num text-[11px] text-sky-300">
+                                {liveEval.progressSummaryTh}
+                              </div>
+                              {neglectWarningText && (
+                                <div className="rounded-lg bg-amber-950/45 border border-amber-500/45 px-2.5 py-1.5 text-[11px] font-semibold text-amber-300">
+                                  {neglectWarningText}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-1.5 font-bold text-sky-300 border-b border-slate-800/80 pb-2">
+                              <Target className="w-3.5 h-3.5 shrink-0" />
+                              <span>คำสั่งโค้ชข้างสนาม</span>
+                            </div>
+                            <div className="font-bold text-white text-xs sm:text-sm">
+                              {aiTacticalPlan.headlineTh}
+                            </div>
+                            <p className="text-[11px] text-slate-300 leading-relaxed">
+                              {aiTacticalPlan.reasonTh}
+                            </p>
                           </div>
                         )}
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pl-4">
-                          <span className="font-mono-num text-slate-300">
-                            โอกาสสำเร็จ{' '}
-                            <strong className={hasTrait ? 'text-amber-300' : 'text-emerald-400'}>
-                              {probEval.finalProbPct}%
-                            </strong>
-                            {probEval.traitBonusPct > 0 && (
-                              <span className="text-amber-300 font-bold ml-1">
-                                (+{probEval.traitBonusPct}% สกิล)
+                        {/* Steady Non-Shifting Footer Status inside Fixed Container */}
+                        <div className="mt-2 pt-2 border-t border-slate-800/80 shrink-0">
+                          {phase === 'staging' ? (
+                            <div className="flex items-center gap-2 text-[11px] font-semibold text-amber-300">
+                              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                กำลังเข้าสู่ตำแหน่งจังหวะสำคัญ นาทีที่ {minute}&apos;...
                               </span>
-                            )}
-                            {probEval.captainShoutBonusPct > 0 && (
-                              <span className="text-amber-300 font-bold ml-1">
-                                (+{probEval.captainShoutBonusPct}% ปลุกใจ)
+                            </div>
+                          ) : phase === 'animating_outcome' ? (
+                            <div className="flex items-center gap-2 text-[11px] font-semibold text-sky-300">
+                              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                กำลังเล่นจังหวะในสนาม นาทีที่ {minute}&apos;...
                               </span>
-                            )}
-                            {probEval.halfTimeTacticBonusPct !== 0 && (
-                              <span
-                                className={`font-bold ml-1 ${
-                                  probEval.halfTimeTacticBonusPct > 0
-                                    ? 'text-sky-300'
-                                    : 'text-rose-300'
-                                }`}
-                              >
-                                ({probEval.halfTimeTacticBonusPct > 0 ? '+' : ''}
-                                {probEval.halfTimeTacticBonusPct}% แท็กติก)
-                              </span>
-                            )}
-                          </span>
-                          <span className="font-mono-num text-emerald-400/90 font-semibold">
-                            {opt.primaryStat.toUpperCase()} {effectiveProfile.stats[opt.primaryStat]}
-                            {(effectiveProfile.bonuses[opt.primaryStat] ?? 0) > 0 && (
-                              <span className="text-amber-300">(+{effectiveProfile.bonuses[opt.primaryStat]})</span>
-                            )}{' '}
-                            · {opt.secondaryStat.toUpperCase()} {effectiveProfile.stats[opt.secondaryStat]}
-                            {(effectiveProfile.bonuses[opt.secondaryStat] ?? 0) > 0 && (
-                              <span className="text-amber-300">(+{effectiveProfile.bonuses[opt.secondaryStat]})</span>
-                            )}{' '}
-                            ·{' '}
-                            <span
-                              className={
-                                opt.riskLevel === 'risky'
-                                  ? 'text-amber-400'
-                                  : opt.riskLevel === 'safe'
-                                  ? 'text-sky-400'
-                                  : 'text-slate-300'
-                              }
+                            </div>
+                          ) : phase === 'outcome' && latestOutcome ? (
+                            <div
+                              className={`flex items-center justify-between gap-2 text-[11px] font-semibold ${
+                                latestOutcome.success ? 'text-emerald-300' : 'text-rose-300'
+                              }`}
                             >
-                              {riskLabel(opt.riskLevel)}
-                            </span>
-                          </span>
+                              <span className="truncate">{latestOutcome.headline}</span>
+                              <span className="font-mono-num shrink-0">
+                                เรตติ้ง{' '}
+                                {latestOutcome.ratingDelta >= 0
+                                  ? `+${latestOutcome.ratingDelta.toFixed(1)}`
+                                  : latestOutcome.ratingDelta.toFixed(1)}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                              <span className="truncate">
+                                {subbedOffMinute !== null
+                                  ? 'ถูกเปลี่ยนตัวออก — จำลองจนจบเกมอัตโนมัติ'
+                                  : paused
+                                  ? 'เกมหยุดชั่วคราว · กด "เล่นต่อ"'
+                                  : isWaitingOnBench
+                                  ? `รอเปลี่ยนตัวลงสนาม น.${plan.subOnMinute}'`
+                                  : `แผนโค้ช: ${AI_TACTICS_DISPLAY_LABELS.mentality[liveTactics.mentality].labelTh}`}
+                              </span>
+                              <span className="font-mono-num text-slate-300 shrink-0">
+                                {minute}&apos; · {rating.toFixed(1)}
+                              </span>
+                            </div>
+                          )}
                         </div>
-                      </button>
+                      </div>
                     );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {phase === 'outcome' && latestOutcome && (
-              <div
-                className={`rounded-xl p-3 sm:p-4 space-y-2.5 sm:space-y-3 border ${
-                  latestOutcome.success
-                    ? 'bg-emerald-950/40 border-emerald-500/70'
-                    : 'bg-rose-950/35 border-rose-500/60'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono-num text-xs font-bold text-slate-300">
-                    นาทีที่ {latestOutcome.minute}&apos;
-                  </span>
-                  <span
-                    className={`font-mono-num text-xs font-bold ${
-                      latestOutcome.ratingDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    เรตติ้ง{' '}
-                    {latestOutcome.ratingDelta >= 0
-                      ? `+${latestOutcome.ratingDelta.toFixed(1)}`
-                      : latestOutcome.ratingDelta.toFixed(1)}
-                  </span>
-                </div>
-                <div>
-                  <h4 className="text-sm sm:text-base font-bold text-white">{latestOutcome.headline}</h4>
-                  <p className="text-xs text-slate-200 leading-relaxed mt-1">{latestOutcome.detail}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={resumeFromOutcome}
-                  className="w-full min-h-[44px] sm:min-h-[48px] rounded-lg bg-slate-100 hover:bg-white text-slate-950 font-bold text-sm cursor-pointer"
-                >
-                  เล่นต่อทันที
-                </button>
+                  })()
+                )}
               </div>
             )}
 
             {phase === 'fulltime' && (
-              <div className="bg-[#15202B] border border-emerald-500/60 rounded-xl p-3.5 sm:p-4 space-y-2.5 sm:space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-emerald-400">
-                    {plan.isPreSeasonTrial
-                      ? "จบแมตช์คัดตัวปรีซีซั่น (90')"
-                      : "หมดเวลาการแข่งขัน (90')"}
-                  </span>
-                  <span className="font-mono-num text-lg font-extrabold text-amber-400">
-                    เรตติ้ง {rating.toFixed(1)}
-                  </span>
-                </div>
-                <div className="text-sm font-bold text-white">
-                  {plan.club.name} {teamScore} - {opponentScore} {plan.opponent.name}
-                </div>
-                <div className="text-xs text-slate-300 font-mono-num">
-                  ผลงานของคุณ: {playerGoals} ประตู · {playerAssists} แอสซิสต์
-                  {startsOnBenchMode && plan.subOnMinute ? (
-                    <span className="text-amber-300 ml-2">(สำรอง น.{plan.subOnMinute}&apos;)</span>
-                  ) : null}
+              <div className="min-h-[260px] flex flex-col justify-between bg-[#15202B] border border-emerald-500/60 rounded-xl p-3.5 sm:p-4 space-y-2.5 sm:space-y-3">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-emerald-400">
+                      {plan.isPreSeasonTrial
+                        ? "จบแมตช์คัดตัวปรีซีซั่น (90')"
+                        : "หมดเวลาการแข่งขัน (90')"}
+                    </span>
+                    <span className="font-mono-num text-lg font-extrabold text-amber-400">
+                      เรตติ้ง {rating.toFixed(1)}
+                    </span>
+                  </div>
+                  <div className="text-sm font-bold text-white">
+                    {plan.club.name} {teamScore} - {opponentScore} {plan.opponent.name}
+                  </div>
+                  <div className="text-xs text-slate-300 font-mono-num">
+                    ผลงานของคุณ: {playerGoals} ประตู · {playerAssists} แอสซิสต์
+                    {startsOnBenchMode && plan.subOnMinute ? (
+                      <span className="text-amber-300 ml-2">(สำรอง น.{plan.subOnMinute}&apos;)</span>
+                    ) : null}
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -7274,105 +7429,6 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 </button>
               </div>
             )}
-
-            {/* Touchline Instruction Card (Directly beneath Single-Row Controls on Mobile so both Pitch & Card are visible) */}
-            {phase !== 'halftime' && activeInstruction && (() => {
-              const inst = activeInstruction;
-              const st = stateRef.current;
-              const liveEval = evaluateManagerInstructionProgress(inst, {
-                rating,
-                playerGoals,
-                playerAssists,
-                goalsConceded: opponentScore,
-                teamScore,
-                opponentScore,
-                hasRedCard: matchStats.userReds > 0 || matchStats.playerReds > 0,
-                tacticalReport: {
-                  shotsOnTarget: matchStats.userShotsOnTarget,
-                  userShots: matchStats.userShots,
-                  passesCompleted: matchStats.userPassesCompleted,
-                  tacklesWon: matchStats.userTackles,
-                  interceptions: matchStats.userInterceptions,
-                  keyPasses: matchStats.userKeyPasses,
-                  boxEntries: matchStats.userBoxEntries,
-                  turnovers: matchStats.userTurnovers,
-                  foulsCommitted: matchStats.userFoulsCommitted,
-                  userYellows: matchStats.userYellows,
-                  userReds: matchStats.userReds,
-                  playerYellows: matchStats.playerYellows,
-                  playerReds: matchStats.playerReds,
-                  goalsConceded: opponentScore,
-                  goalsConcededSinceSwitch: Math.max(0, opponentScore - st.goalsConcededAtInstrSwitch),
-                  neglectStrikes: st.neglectStrikes,
-                  subbedOffMinute,
-                  finalInstruction: inst,
-                },
-                isClubCaptain: Boolean(plan.isClubCaptain),
-              });
-              const liveDone = liveEval.completed;
-              const liveWarn = liveEval.violated || Boolean(neglectWarningText) || Boolean(subbedOffMinute);
-              const ctxTag =
-                inst.context === 'leading_late'
-                  ? 'นำอยู่ 65+'
-                  : inst.context === 'trailing'
-                  ? 'กำลังตามหลัง'
-                  : 'คุมทรงเกม';
-              return (
-                <div
-                  className={`rounded-xl border p-2.5 sm:p-3.5 space-y-1 sm:space-y-1.5 text-xs ${
-                    subbedOffMinute
-                      ? 'bg-rose-950/35 border-rose-500/60'
-                      : liveDone
-                      ? 'bg-emerald-950/35 border-emerald-500/60'
-                      : liveWarn
-                      ? 'bg-amber-950/30 border-amber-500/55'
-                      : 'bg-[#15202B] border-slate-800'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span
-                      className={`inline-flex items-center gap-1.5 font-bold text-[11px] sm:text-xs ${
-                        subbedOffMinute
-                          ? 'text-rose-300'
-                          : liveDone
-                          ? 'text-emerald-300'
-                          : liveWarn
-                          ? 'text-amber-300'
-                          : 'text-emerald-300'
-                      }`}
-                    >
-                      <Target className="w-3.5 h-3.5 shrink-0" />
-                      คำสั่งโค้ชข้างสนาม · {ctxTag}
-                    </span>
-                    <span
-                      className={`font-mono-num font-bold text-[10px] sm:text-[11px] ${
-                        subbedOffMinute
-                          ? 'text-rose-300'
-                          : liveDone
-                          ? 'text-emerald-300'
-                          : 'text-amber-300'
-                      }`}
-                    >
-                      {subbedOffMinute
-                        ? `ถูกถอด น.${subbedOffMinute}'`
-                        : liveDone
-                        ? `ตามเป้า (+${inst.trustReward} Trust · +${(inst.ratingReward ?? 0.3).toFixed(1)} เรตติ้ง)`
-                        : `+${inst.trustReward} Trust · +${(inst.ratingReward ?? 0.3).toFixed(1)}`}
-                    </span>
-                  </div>
-                  <div className="font-bold text-white text-xs leading-snug">{inst.titleTh}</div>
-                  <div className="text-[11px] text-slate-300 leading-snug">{inst.conditionLabelTh}</div>
-                  <div className="font-mono-num text-[11px] text-sky-300 pt-0.5">
-                    {liveEval.progressSummaryTh}
-                  </div>
-                  {neglectWarningText && (
-                    <div className="text-[11px] font-semibold text-amber-300 pt-0.5">
-                      {neglectWarningText}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
 
             {/* Mobile Read-Only Manager Tactics HUD (Shown below Touchline Instruction on Mobile Only) */}
             {phase !== 'fulltime' && phase !== 'halftime' && (
