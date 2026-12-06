@@ -244,7 +244,15 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({ player, club, nationalit
 
           <div className={`w-8 h-px ${tier.divider} my-1.5`} />
 
-          <ClubBadge club={club} size={42} />
+          {club.id === 'free_agent' ? (
+            <div className="px-1.5 py-1 rounded-md bg-amber-500/15 border border-amber-400/45 text-[9px] font-mono-num font-bold text-amber-200 text-center leading-tight">
+              FREE
+              <br />
+              AGENT
+            </div>
+          ) : (
+            <ClubBadge club={club} size={42} />
+          )}
         </div>
 
         {/* Right Portrait Avatar */}
@@ -509,13 +517,19 @@ export const HeroLobbyPlayerCard: React.FC<HeroLobbyPlayerCardProps> = ({
 
       {/* Top Tier Header */}
       <div className="relative z-10 flex items-center justify-between text-[10px] font-mono-num font-bold uppercase tracking-[0.18em]">
-        <span className={isIntlActive ? 'text-amber-300' : tier.accent}>
+        <span className={isIntlActive ? 'text-amber-300' : club.id === 'free_agent' ? 'text-amber-300' : tier.accent}>
           {isIntlActive
             ? `${nationality.flag} NATIONAL DUTY`
+            : club.id === 'free_agent'
+            ? `#${player.avatar.squadNumber} · FREE AGENT`
             : `#${player.avatar.squadNumber} · ${tier.label}`}
         </span>
         <span className="text-slate-300">
-          {isIntlActive && intlTeamName ? intlTeamName : `POT ${player.potential}`}
+          {isIntlActive && intlTeamName
+            ? intlTeamName
+            : club.id === 'free_agent'
+            ? `SHARP ${Math.round(player.matchSharpness ?? 50)}%`
+            : `POT ${player.potential}`}
         </span>
       </div>
 
@@ -546,7 +560,15 @@ export const HeroLobbyPlayerCard: React.FC<HeroLobbyPlayerCardProps> = ({
 
           <div className={`w-7 h-px ${tier.divider} my-1`} />
 
-          <ClubBadge club={club} size={38} />
+          {club.id === 'free_agent' ? (
+            <div className="px-1.5 py-1 rounded-md bg-amber-500/15 border border-amber-400/45 text-[9px] font-mono-num font-bold text-amber-200 text-center leading-tight">
+              FREE
+              <br />
+              AGENT
+            </div>
+          ) : (
+            <ClubBadge club={club} size={38} />
+          )}
         </div>
 
         <div className="flex-1 flex items-center justify-center">
@@ -576,8 +598,17 @@ export const HeroLobbyPlayerCard: React.FC<HeroLobbyPlayerCardProps> = ({
           <span className="truncate">{player.name}</span>
         </h2>
         <div className="text-[11px] font-mono-num text-slate-300">
-          {player.seasonApps} นัด · {player.seasonGoals}G {player.seasonAssists}A ·{' '}
-          <span className="text-amber-300 font-bold">เรต {avgRating}</span>
+          {club.id === 'free_agent' ? (
+            <>
+              <span className="text-amber-300 font-bold">ไร้สังกัด</span> · ความพร้อมเกม{' '}
+              <span className="text-emerald-300 font-bold">{Math.round(player.matchSharpness ?? 50)}%</span>
+            </>
+          ) : (
+            <>
+              {player.seasonApps} นัด · {player.seasonGoals}G {player.seasonAssists}A ·{' '}
+              <span className="text-amber-300 font-bold">เรต {avgRating}</span>
+            </>
+          )}
         </div>
       </div>
 

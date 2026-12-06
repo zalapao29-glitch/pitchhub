@@ -15,6 +15,7 @@ import {
   Handshake,
   HeartPulse,
   Home,
+  Lock,
   Newspaper,
   Play,
   RotateCcw,
@@ -81,9 +82,11 @@ import {
   CAREER_MILESTONES,
   PERSONAL_AGENTS,
   PLAYER_TRAITS,
+  PreSeasonRoutineId,
   TACTICS_META,
   acceptNationalTeamCallup,
   acceptTransferOffer,
+  advancePreSeasonWeek,
   applyLateCareerAdaptation,
   applyTrainingToSave,
   announceRetirement,
@@ -96,6 +99,7 @@ import {
   commitEuropeanMatch,
   commitInteractiveMatch,
   commitNationalTeamMatch,
+  commitPreSeasonTrialMatch,
   computeNetWeeklyWage,
   convertRumorToOffer,
   createCurrentClubRenewalOffer,
@@ -130,6 +134,7 @@ import {
   getRecentMatchForm,
   getScheduledMatchForClub,
   getSponsorPortfolioSummary,
+  getSquadRoleLabelTh,
   getTeamChemistrySummary,
   getTrainingProjection,
   getTransferWindowStatus,
@@ -142,9 +147,11 @@ import {
   migrateSave,
   negotiateOffer,
   normalizeLeagueStandings,
+  performPreSeasonRoutine,
   prepareEuropeanLiveMatch,
   prepareLiveMatch,
   prepareNationalTeamLiveMatch,
+  preparePreSeasonTrialMatch,
   previewLateCareerAdaptationOvr,
   processTransferRequest,
   proposeCoachTactics,
@@ -157,6 +164,7 @@ import {
   resolvePlayerSlotInFormation,
   resolvePostMatchInterview,
   signSponsorContract,
+  simulatePreSeasonTrialMatch,
   solveStartingXI,
   terminateSponsorContract,
 } from '../utils/engine';
@@ -167,6 +175,7 @@ import {
   LastMatchCompactBar,
   MatchReportModal,
   MiniObjectiveStrip,
+  SquadRoleProgressionStrip,
   StadiumHeroBackdrop,
   TacticsModal,
   TrainingCampModal,
@@ -312,11 +321,17 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   );
 
   // Global League Explorer state
+  const initialExplorerLeague =
+    save.contract.leagueId === 'free_agent'
+      ? LEAGUES.find((l) => l.countryCode === save.player.nationalityCode && l.tier === 2) ||
+        LEAGUES.find((l) => l.countryCode === save.player.nationalityCode) ||
+        LEAGUES[0]
+      : getLeagueById(save.contract.leagueId);
   const [worldContinent, setWorldContinent] = useState<Continent>(
-    getLeagueById(save.contract.leagueId).continent
+    initialExplorerLeague.continent
   );
   const [worldTierFilter, setWorldTierFilter] = useState<'all' | 1 | 2>('all');
-  const [selectedLeagueId, setSelectedLeagueId] = useState<string>(save.contract.leagueId);
+  const [selectedLeagueId, setSelectedLeagueId] = useState<string>(initialExplorerLeague.id);
   const [worldNotice, setWorldNotice] = useState<string | null>(null);
 
   // Save/Import controls
@@ -324,8 +339,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const { player, contract } = save;
-  const managerRelation = contract.managerRelation ?? 75;
-  const boardRelation = contract.boardRelation ?? 75;
+  const isFreeAgent = Boolean(save.isFreeAgent || contract.clubId === 'free_agent');
+  const preSeasonWeek = save.preSeasonWeek ?? -3;
+  const managerRelation = contract.managerRelation ?? 25;
+  const managerTrust = contract.managerTrust ?? managerRelation;
+  const boardRelation = contract.boardRelation ?? 30;
   const currentClub = getClubById(contract.clubId);
   const currentLeague = getLeagueById(contract.leagueId);
   const nationality = getCountryByCode(player.nationalityCode);
@@ -333,8 +351,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     player.ovr,
     currentClub.prestige,
     contract.role,
-    managerRelation,
-    player.lateCareerAdaptation?.startingChanceBonus ?? 0
+    managerTrust,
+    player.lateCareerAdaptation?.startingChanceBonus ?? 0,
+    player.matchSharpness
   );
 
   const { opponent: nextOpponent, isHome: isNextHome } = useMemo(
@@ -365,13 +384,15 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
   const clubSquad = useMemo(
     () =>
-      ensureSquadBonds(
-        player,
-        save.clubSquad && save.clubSquad.length >= 15
-          ? save.clubSquad
-          : generateClubSquad(currentClub.id, player, currentStartingChance)
-      ),
-    [save.clubSquad, currentClub.id, player, currentStartingChance]
+      isFreeAgent
+        ? []
+        : ensureSquadBonds(
+            player,
+            save.clubSquad && save.clubSquad.length >= 15
+              ? save.clubSquad
+              : generateClubSquad(currentClub.id, player, currentStartingChance)
+          ),
+    [isFreeAgent, save.clubSquad, currentClub.id, player, currentStartingChance]
   );
 
   const clubStatus = useMemo(() => evaluateClubStatusTier(save), [save]);
@@ -384,10 +405,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         clubSquad,
         teamFormation,
         contract.role,
-        managerRelation,
+        managerTrust,
         currentClub.prestige
       ),
-    [player, clubSquad, teamFormation, contract.role, managerRelation, currentClub.prestige]
+    [player, clubSquad, teamFormation, contract.role, managerTrust, currentClub.prestige]
   );
 
   const directRival = useMemo(
@@ -558,6 +579,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     }
     if (completed.reward.reputation) {
       chips.push({ label: `+${completed.reward.reputation} ชื่อเสียง`, tone: 'emerald' });
+    }
+    if (completed.reward.managerTrust) {
+      chips.push({ label: `+${completed.reward.managerTrust} ไว้ใจโค้ช`, tone: 'emerald' });
     }
     if (completed.reward.managerRelation) {
       chips.push({ label: `+${completed.reward.managerRelation} ผจก.ทีม`, tone: 'emerald' });
@@ -944,6 +968,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         tone: outcome.moraleDelta > 0 ? 'sky' : 'rose',
       });
     }
+    if (outcome.managerTrustDelta && outcome.managerTrustDelta > 0) {
+      chips.push({
+        label: `+${outcome.managerTrustDelta} ไว้ใจโค้ช`,
+        tone: 'emerald',
+      });
+    }
     if (outcome.injured) {
       chips.push({ label: `บาดเจ็บ ${outcome.injuryWeeks} สัปดาห์`, tone: 'rose' });
     }
@@ -963,6 +993,89 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       setShowTrainingModal(false);
       setShowInjuryModal(true);
     }
+  };
+
+  const handlePreSeasonRoutine = (routine: PreSeasonRoutineId) => {
+    const res = performPreSeasonRoutine(save, routine);
+    if (routine === 'recovery') {
+      sfx.playRecovery();
+    } else {
+      sfx.playTrainSuccess();
+    }
+    onUpdateSave(res.nextSave);
+    pushFeedback({
+      kind: routine === 'agent_meeting' ? 'transfer' : 'train',
+      title: res.headline,
+      chips: [
+        {
+          label: `Sharp ${Math.round(res.nextSave.player.matchSharpness ?? 50)}%`,
+          tone: 'emerald',
+        },
+        {
+          label: `แมวมอง ${res.nextSave.preSeasonStats?.scoutScore ?? 45}/100`,
+          tone: 'amber',
+        },
+      ],
+    });
+  };
+
+  const handlePlayPreSeasonTrial = () => {
+    if (isSimulating || activeLiveMatch) return;
+    sfx.playWhistle();
+    setTrainingOutcome(null);
+    const plan = preparePreSeasonTrialMatch(save);
+    setActiveLiveMatch(plan);
+  };
+
+  const handleQuickSimPreSeasonTrial = () => {
+    if (isSimulating || activeLiveMatch) return;
+    const nextSave = simulatePreSeasonTrialMatch(save);
+    onUpdateSave(nextSave);
+    if (nextSave.lastMatch) {
+      if (nextSave.lastMatch.playerGoals > 0) sfx.playGoal();
+      else sfx.playWhistle();
+      setVisibleEventCount(getKeyMatchEvents(nextSave.lastMatch.events, nextSave.lastMatch.rating).length);
+      setShowMatchReport(true);
+    }
+    pushFeedback({
+      kind: 'match',
+      title: 'จบแมตช์คัดตัวปรีซีซั่น',
+      chips: [
+        {
+          label: `เรตติ้ง ${(nextSave.lastMatch?.rating ?? 6.8).toFixed(1)}`,
+          tone: 'gold',
+        },
+        {
+          label: `แมวมอง ${nextSave.preSeasonStats?.scoutScore ?? 55}/100`,
+          tone: 'emerald',
+        },
+      ],
+    });
+  };
+
+  const handleAdvancePreSeasonWeek = () => {
+    const nextSave = advancePreSeasonWeek(save);
+    if ((nextSave.preSeasonWeek ?? -3) === 0) {
+      sfx.playFanfare();
+      pushFeedback({
+        kind: 'transfer',
+        title: `จบปรีซีซั่น! ได้รับ ${nextSave.pendingOffers.length} ข้อเสนอสัญญาอาชีพ`,
+        chips: nextSave.pendingOffers.map((o) => ({
+          label: `${getClubById(o.clubId).name} (${getSquadRoleLabelTh(o.role)})`,
+          tone: 'emerald' as const,
+        })),
+      });
+    } else {
+      sfx.playTap();
+      pushFeedback({
+        kind: 'train',
+        title: `เข้าสู่ปรีซีซั่นสัปดาห์ W${nextSave.preSeasonWeek}`,
+        chips: [
+          { label: `Sharp ${Math.round(nextSave.player.matchSharpness ?? 45)}%`, tone: 'emerald' },
+        ],
+      });
+    }
+    onUpdateSave(nextSave);
   };
 
   const handleSimulateMatch = () => {
@@ -1052,6 +1165,32 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   };
 
   const handleCompleteLiveMatch = (summary: InteractiveMatchSummary) => {
+    if (summary.plan.isPreSeasonTrial) {
+      const nextSave = commitPreSeasonTrialMatch(save, summary);
+      setActiveLiveMatch(null);
+      setIsSimulating(false);
+      onUpdateSave(nextSave);
+      if (nextSave.lastMatch) {
+        setVisibleEventCount(getKeyMatchEvents(nextSave.lastMatch.events, nextSave.lastMatch.rating).length);
+        if (nextSave.lastMatch.playerGoals > 0 || nextSave.lastMatch.teamScore > nextSave.lastMatch.opponentScore) {
+          sfx.playGoal();
+        } else {
+          sfx.playWhistle();
+        }
+        setShowMatchReport(true);
+      }
+      pushFeedback({
+        kind: 'match',
+        title: 'บันทึกผลงานแมตช์คัดตัวแล้ว!',
+        chips: [
+          { label: `เรตติ้ง ${summary.rating.toFixed(1)}`, tone: 'gold' },
+          { label: `Sharp ${Math.round(nextSave.player.matchSharpness ?? 60)}%`, tone: 'emerald' },
+          { label: `แมวมอง ${nextSave.preSeasonStats?.scoutScore ?? 55}/100`, tone: 'sky' },
+        ],
+      });
+      return;
+    }
+
     if (summary.plan.isInternational) {
       const nextSave = commitNationalTeamMatch(save, summary);
       setActiveLiveMatch(null);
@@ -1722,22 +1861,28 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const handleAcceptOffer = (offer: TransferOffer) => {
     if (!offer.workPermit.eligible || offer.negotiationStatus === 'walked_away') return;
     sfx.playSign();
+    const wasFreeAgent = isFreeAgent;
     const nextSave = acceptTransferOffer(save, offer);
     const newClub = getClubById(nextSave.contract.clubId);
     const newLeague = getLeagueById(nextSave.contract.leagueId);
     setNegotiatingOfferId(null);
     setWorldContinent(newLeague.continent);
     setSelectedLeagueId(newLeague.id);
+    if (wasFreeAgent) {
+      setActiveTab('matchday');
+    }
     onUpdateSave(nextSave);
     pushFeedback({
       kind: 'transfer',
       title: offer.isRenewal
         ? `ต่อสัญญากับ ${newClub.name} สำเร็จ!`
+        : wasFreeAgent
+        ? `เซ็นสัญญาอาชีพฉบับแรกกับ ${newClub.name}!`
         : `ย้ายร่วมทีม ${newClub.name} สำเร็จ!`,
       chips: [
         { label: newLeague.name, tone: 'emerald' },
         { label: `€${offer.wageWeekly.toLocaleString()}/สัปดาห์`, tone: 'gold' },
-        { label: offer.role, tone: 'sky' },
+        { label: getSquadRoleLabelTh(offer.role), tone: 'sky' },
       ],
     });
     maybeCelebrateMilestonesAndMarket(save, nextSave);
@@ -1969,9 +2114,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       const estimatedRole: SquadRole =
         player.ovr >= club.prestige + 4
           ? 'Key Player'
-          : player.ovr >= club.prestige - 4
+          : player.ovr >= club.prestige
+          ? 'Starter'
+          : player.ovr >= club.prestige - 5
           ? 'Rotation'
-          : 'Prospect';
+          : 'Reserve';
       const startingChance = calculateStartingChance(player.ovr, club.prestige, estimatedRole, 75);
       return {
         club,
@@ -2012,13 +2159,21 @@ export const CareerHub: React.FC<CareerHubProps> = ({
               <span className="font-semibold text-white truncate">{player.name}</span>
               <span className="text-slate-400 hidden sm:inline-flex items-center gap-1.5">
                 <span>·</span>
-                <ClubBadge club={currentClub} size={20} showCode={false} />
-                <span>
-                  {currentClub.name} · S{save.season} W{save.week}/{save.totalWeeksInSeason}
-                </span>
+                {isFreeAgent ? (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-bold">
+                    ไร้สังกัด · {preSeasonWeek < 0 ? `ปรีซีซั่น W${preSeasonWeek}` : 'รอเซ็นสัญญา'}
+                  </span>
+                ) : (
+                  <>
+                    <ClubBadge club={currentClub} size={20} showCode={false} />
+                    <span>
+                      {currentClub.name} · S{save.season} W{save.week}/{save.totalWeeksInSeason}
+                    </span>
+                  </>
+                )}
               </span>
               <span className="text-slate-400 sm:hidden font-mono-num">
-                · S{save.season} W{save.week}
+                {isFreeAgent ? `· ${preSeasonWeek < 0 ? `W${preSeasonWeek}` : 'FA'}` : `· S${save.season} W${save.week}`}
               </span>
             </div>
           </div>
@@ -2296,7 +2451,311 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                       </section>
                     )}
 
-                    {/* Broadcast Match Banner Card */}
+                    {isFreeAgent ? (
+                      <section className="relative overflow-hidden rounded-2xl border border-emerald-400/45 bg-[#09131E]/88 backdrop-blur-md p-4 xl:p-5 flex-1 flex flex-col justify-between gap-4 shadow-[0_22px_54px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.12)]">
+                        {preSeasonWeek < 0 ? (
+                          <>
+                            {/* Pre-Season Header & 4-Step Timeline */}
+                            <div className="space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/50 text-amber-300 font-mono-num text-xs font-extrabold shrink-0">
+                                    FREE AGENT · ปรีซีซั่น W{preSeasonWeek}
+                                  </span>
+                                  <span className="text-xs sm:text-sm font-bold text-white truncate">
+                                    แคมป์นักเตะไร้สังกัดก่อนเปิดฤดูกาล
+                                  </span>
+                                </div>
+                                <span
+                                  className={`text-[11px] font-bold shrink-0 ${
+                                    save.preSeasonRoutineDoneThisWeek
+                                      ? 'text-emerald-300'
+                                      : 'text-amber-300'
+                                  }`}
+                                >
+                                  {save.preSeasonRoutineDoneThisWeek
+                                    ? 'ทำภารกิจสัปดาห์นี้แล้ว'
+                                    : 'เลือกกิจกรรม 1 อย่างประจำสัปดาห์'}
+                                </span>
+                              </div>
+
+                              {/* 4-Step Timeline */}
+                              <div className="grid grid-cols-4 gap-1.5">
+                                {[
+                                  { week: -3, label: 'W-3 · เรียกความฟิต' },
+                                  { week: -2, label: 'W-2 · โชว์ฟอร์มคัดตัว' },
+                                  { week: -1, label: 'W-1 · สัปดาห์สุดท้าย' },
+                                  { week: 0, label: 'เปิดลีก · ข้อเสนอเข้า' },
+                                ].map((step) => {
+                                  const isCurrent = preSeasonWeek === step.week;
+                                  const isDone = preSeasonWeek > step.week;
+                                  return (
+                                    <div
+                                      key={step.week}
+                                      className={`rounded-lg border px-2 py-1.5 text-center text-[10px] sm:text-[11px] font-bold transition-colors ${
+                                        isCurrent
+                                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                                          : isDone
+                                          ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-400'
+                                          : 'bg-[#0C1722] border-slate-800 text-slate-500'
+                                      }`}
+                                    >
+                                      {step.label}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              {/* Match Sharpness & Scout Score Meters */}
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div className="rounded-xl bg-[#0C1722]/90 border border-slate-800 p-3 space-y-1.5">
+                                  <div className="flex items-center justify-between text-xs">
+                                    <span className="text-slate-300 font-semibold">
+                                      ความพร้อมก่อนเปิดลีก (Sharpness)
+                                    </span>
+                                    <span className="font-mono-num font-black text-emerald-400">
+                                      {Math.round(player.matchSharpness ?? 42)}%
+                                    </span>
+                                  </div>
+                                  <div className="h-2 bg-[#070D14] rounded-full overflow-hidden border border-slate-800">
+                                    <div
+                                      className="h-full bg-gradient-to-r from-amber-400 to-emerald-400 rounded-full transition-all"
+                                      style={{
+                                        width: `${Math.min(100, Math.max(6, Math.round(player.matchSharpness ?? 42)))}%`,
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="rounded-xl bg-[#0C1722]/90 border border-slate-800 p-3 space-y-1.5">
+                                  <div className="flex items-center justify-between text-xs">
+                                    <span className="text-slate-300 font-semibold">
+                                      ความเข้าตาแมวมอง (Scout Score)
+                                    </span>
+                                    <span className="font-mono-num font-black text-amber-300">
+                                      {save.preSeasonStats?.scoutScore ?? 45}/100
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono-num">
+                                    <span>
+                                      คัดตัว {save.preSeasonStats?.matchesPlayed ?? 0} นัด ·{' '}
+                                      {save.preSeasonStats?.goals ?? 0}G {save.preSeasonStats?.assists ?? 0}A
+                                    </span>
+                                    <span>
+                                      ซ้อม {save.preSeasonStats?.trainingsDone ?? 0} · เอเย่นต์{' '}
+                                      {save.preSeasonStats?.agentMeetings ?? 0}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Pre-Season Trial Matches & Weekly Routines */}
+                            <div className="space-y-2.5">
+                              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    Boolean(save.preSeasonRoutineDoneThisWeek) ||
+                                    isSimulating ||
+                                    Boolean(activeLiveMatch)
+                                  }
+                                  onClick={handlePlayPreSeasonTrial}
+                                  className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-500 hover:from-emerald-300 hover:to-emerald-400 disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 font-black text-xs sm:text-sm shadow-[0_10px_24px_rgba(16,185,129,0.32)] transition-all cursor-pointer"
+                                >
+                                  <Play className="w-4 h-4 fill-current shrink-0" />
+                                  <span>ลงเตะแมตช์คัดตัว / อุ่นเครื่องโชว์ฟอร์ม (2D Live)</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    Boolean(save.preSeasonRoutineDoneThisWeek) ||
+                                    isSimulating ||
+                                    Boolean(activeLiveMatch)
+                                  }
+                                  onClick={handleQuickSimPreSeasonTrial}
+                                  className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0D1926] hover:bg-[#15273B] disabled:opacity-45 disabled:cursor-not-allowed border border-emerald-400/45 text-emerald-200 font-bold text-xs transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  จำลองแมตช์คัดตัวเร็ว
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(save.preSeasonRoutineDoneThisWeek)}
+                                  onClick={() => handlePreSeasonRoutine('fitness_drill')}
+                                  className="rounded-xl bg-[#0C1722] hover:bg-[#132333] disabled:opacity-45 disabled:cursor-not-allowed border border-slate-700/80 hover:border-emerald-400/60 p-3 text-left transition-colors cursor-pointer space-y-1"
+                                >
+                                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-300">
+                                    <Dumbbell className="w-3.5 h-3.5 shrink-0" />
+                                    <span>ฝึกซ้อมเรียกความฟิต</span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-400">
+                                    +Sharpness มาก · ลุ้นเพิ่ม Pace/Physical &amp; คะแนนแมวมอง
+                                  </div>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={Boolean(save.preSeasonRoutineDoneThisWeek)}
+                                  onClick={() => handlePreSeasonRoutine('agent_meeting')}
+                                  className="rounded-xl bg-[#0C1722] hover:bg-[#132333] disabled:opacity-45 disabled:cursor-not-allowed border border-slate-700/80 hover:border-amber-400/60 p-3 text-left transition-colors cursor-pointer space-y-1"
+                                >
+                                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-300">
+                                    <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                                    <span>พบเอเย่นต์ &amp; ส่งโปรไฟล์</span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-400">
+                                    +คะแนนแมวมองสูง · เพิ่มโอกาสได้ค่าเหนื่อย &amp; บทบาท Rotation
+                                  </div>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={Boolean(save.preSeasonRoutineDoneThisWeek)}
+                                  onClick={() => handlePreSeasonRoutine('recovery')}
+                                  className="rounded-xl bg-[#0C1722] hover:bg-[#132333] disabled:opacity-45 disabled:cursor-not-allowed border border-slate-700/80 hover:border-sky-400/60 p-3 text-left transition-colors cursor-pointer space-y-1"
+                                >
+                                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-300">
+                                    <HeartPulse className="w-3.5 h-3.5 shrink-0" />
+                                    <span>พักผ่อนฟื้นฟูร่างกาย</span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-400">
+                                    ลดความล้า -28% · เพิ่มขวัญกำลังใจ &amp; Sharpness +5%
+                                  </div>
+                                </button>
+                              </div>
+
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+                                <span className="text-[11px] text-slate-300">
+                                  {save.preSeasonRoutineDoneThisWeek
+                                    ? 'ทำกิจกรรมสัปดาห์นี้แล้ว กดจบสัปดาห์เพื่อเดินหน้าสู่สัปดาห์ถัดไป'
+                                    : 'ทำกิจกรรมได้สัปดาห์ละ 1 อย่าง (หรือกดข้ามสัปดาห์ได้ทันที)'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={handleAdvancePreSeasonWeek}
+                                  className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  {preSeasonWeek === -1
+                                    ? 'จบปรีซีซั่น · รับข้อเสนอสัญญาอาชีพ'
+                                    : `จบสัปดาห์ W${preSeasonWeek} → W${preSeasonWeek + 1}`}
+                                </button>
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          /* Pre-Season Finished (W0): First Pro Contract Offers */
+                          <div className="space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                              <div>
+                                <div className="text-[11px] font-mono-num font-bold text-emerald-400 uppercase tracking-wider">
+                                  PRE-SEASON COMPLETE · FIRST CONTRACT OFFERS
+                                </div>
+                                <h2 className="text-base sm:text-lg font-extrabold text-white mt-0.5">
+                                  จบปรีซีซั่น 3 สัปดาห์ · ข้อเสนอสัญญาอาชีพฉบับแรก ({uniquePendingOffers.length} สโมสร)
+                                </h2>
+                                <p className="text-xs text-slate-300 mt-0.5">
+                                  สโมสรระดับลีกรองและทีมหนีตกชั้นประเมินฟอร์มของคุณ (Scout {save.preSeasonStats?.scoutScore ?? 45}/100 · Sharpness{' '}
+                                  {Math.round(player.matchSharpness ?? 50)}%) และพร้อมให้โอกาสพิสูจน์ตัวเองจากบทบาทตัวสำรอง/หมุนเวียน
+                                </p>
+                              </div>
+                            </div>
+
+                            {uniquePendingOffers.length === 0 ? (
+                              <div className="rounded-xl bg-[#0C1722] border border-slate-800 p-4 text-center space-y-3">
+                                <div className="text-xs text-slate-300">
+                                  ยังไม่มีข้อเสนอที่รอตัดสินใจ กดรับข้อเสนอใหม่หรือไปที่หน้าสัญญา
+                                </div>
+                                <div className="flex justify-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={handleAdvancePreSeasonWeek}
+                                    className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
+                                  >
+                                    เรียกดูข้อเสนอจากแมวมองอีกครั้ง
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTab('contract')}
+                                    className="min-h-[40px] px-4 py-2 rounded-xl bg-[#16202A] border border-slate-700 text-slate-200 font-bold text-xs cursor-pointer"
+                                  >
+                                    ไปหน้าสัญญา
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                {uniquePendingOffers.map((offer) => {
+                                  const offerClub = getClubById(offer.clubId);
+                                  const offerLeague = getLeagueById(offer.leagueId);
+                                  const offerCountry = getCountryByCode(offerLeague.countryCode);
+                                  return (
+                                    <div
+                                      key={offer.id}
+                                      className="rounded-xl bg-[#0C1722] border border-emerald-500/40 p-3.5 space-y-3 flex flex-col justify-between"
+                                    >
+                                      <div className="space-y-2">
+                                        <div className="flex items-start justify-between gap-2">
+                                          <div className="flex items-center gap-2.5 min-w-0">
+                                            <ClubBadge club={offerClub} size={38} />
+                                            <div className="min-w-0">
+                                              <div className="text-[11px] text-slate-400 truncate">
+                                                {offerCountry.flag} {offerLeague.name} · Rep {offerClub.prestige}
+                                              </div>
+                                              <div className="text-sm font-extrabold text-white truncate">
+                                                {offerClub.name}
+                                              </div>
+                                            </div>
+                                          </div>
+                                          <span className="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[11px] font-bold shrink-0">
+                                            {getSquadRoleLabelTh(offer.role)}
+                                          </span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-300 leading-relaxed">
+                                          {offer.pitchNote}
+                                        </p>
+                                        <div className="grid grid-cols-2 gap-2 text-xs font-mono-num">
+                                          <div className="rounded-lg bg-[#09121B] border border-slate-800 px-2.5 py-1.5">
+                                            <span className="text-[10px] text-slate-400 block font-sans">ค่าเหนื่อย</span>
+                                            <strong className="text-emerald-400">
+                                              €{offer.wageWeekly.toLocaleString()}/สัปดาห์
+                                            </strong>
+                                          </div>
+                                          <div className="rounded-lg bg-[#09121B] border border-slate-800 px-2.5 py-1.5">
+                                            <span className="text-[10px] text-slate-400 block font-sans">ระยะเวลา</span>
+                                            <strong className="text-white">{offer.contractYears} ปี</strong>
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex items-center gap-2 pt-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAcceptOffer(offer)}
+                                          className="flex-1 min-h-[42px] px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-colors cursor-pointer"
+                                        >
+                                          ตกลงเซ็นสัญญา
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenNegotiation(offer)}
+                                          className="min-h-[42px] px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
+                                        >
+                                          เจรจาต่อรอง
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </section>
+                    ) : (
+                    /* Broadcast Match Banner Card */
                     <section
                       className={`relative overflow-hidden rounded-2xl border backdrop-blur-md p-4 xl:p-5 flex-1 flex flex-col justify-between gap-3.5 ${
                         isIntlStage
@@ -2618,21 +3077,23 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             </div>
                             <div className="flex items-center gap-2 shrink-0 text-[11px]">
                               <span className="font-mono-num text-slate-300">
-                                ความเชื่อใจ{' '}
+                                ไว้ใจโค้ช{' '}
                                 <strong
                                   className={
-                                    managerRelation >= 100
+                                    managerTrust >= 100
                                       ? 'text-amber-300'
-                                      : managerRelation >= 65
+                                      : managerTrust >= 58
                                       ? 'text-emerald-400'
+                                      : managerTrust >= 38
+                                      ? 'text-sky-300'
                                       : 'text-slate-200'
                                   }
                                 >
-                                  {managerRelation}/100
+                                  {managerTrust}/100
                                 </strong>
                               </span>
                               {(Boolean(contract.tacticalFreedomUnlocked) ||
-                                managerRelation >= 100) && (
+                                managerTrust >= 100) && (
                                 <>
                                   <span className="text-slate-600" aria-hidden="true">
                                     ·
@@ -2662,6 +3123,18 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               {preMatchInstruction.managerReasonTh}
                             </span>
                           </div>
+                        </div>
+                      )}
+
+                      {/* 4-Tier Squad Role Progression Strip */}
+                      {!isIntlStage && (
+                        <div className="relative z-10">
+                          <SquadRoleProgressionStrip
+                            save={save}
+                            startingChance={currentStartingChance}
+                            rival={directRival}
+                            compact
+                          />
                         </div>
                       )}
 
@@ -2739,6 +3212,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                         </div>
                       </div>
                     </section>
+                    )}
 
                     {/* Compact Bottom 2-Tile Dock + Corner Transfer Alert */}
                     <div className="space-y-2">
@@ -2881,13 +3355,13 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               <span>
                                 เพื่อน{' '}
                                 <strong className="font-mono-num text-sky-400">
-                                  {player.teammateRelation ?? 75}
+                                  {player.teammateRelation ?? 30}
                                 </strong>
                               </span>
                               <span>
                                 ชื่อเสียง{' '}
                                 <strong className="font-mono-num text-amber-400">
-                                  {player.reputation ?? 40}
+                                  {player.reputation ?? 10}
                                 </strong>
                               </span>
                               <span>
@@ -3090,7 +3564,53 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
         {/* TAB: SQUAD & STARTING XI */}
         {activeTab === 'squad' && (
+          isFreeAgent ? (
+            <section className="bg-[#131C24] border border-slate-800 rounded-2xl p-6 sm:p-10 text-center space-y-4">
+              <div className="mx-auto w-14 h-14 rounded-2xl bg-amber-400/15 border border-amber-400/40 flex items-center justify-center text-amber-300">
+                <Users className="w-7 h-7" />
+              </div>
+              <div className="space-y-1.5 max-w-lg mx-auto">
+                <div className="text-xs font-mono-num font-bold text-amber-300 uppercase tracking-wider">
+                  FREE AGENT STATUS
+                </div>
+                <h2 className="text-lg sm:text-xl font-extrabold text-white">
+                  สถานะ: นักเตะไร้สังกัด — ยังไม่มีสโมสรหรือเพื่อนร่วมทีม
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  คุณกำลังอยู่ในช่วงเตรียมความพร้อมปรีซีซั่น (W{preSeasonWeek < 0 ? preSeasonWeek : 0})
+                  เมื่อครบ 3 สัปดาห์และเซ็นสัญญาอาชีพฉบับแรกกับสโมสร ระบบผัง 11 ตัวจริง คู่แข่งตำแหน่ง และอันดับบทบาทในทีม 4 ระดับจะปลดล็อกให้ใช้งานทันที
+                </p>
+              </div>
+              <div className="flex flex-wrap justify-center gap-3 text-xs font-mono-num">
+                <span className="px-3 py-1.5 rounded-lg bg-[#0E151D] border border-slate-800 text-emerald-300 font-bold">
+                  Sharpness {Math.round(player.matchSharpness ?? 42)}%
+                </span>
+                <span className="px-3 py-1.5 rounded-lg bg-[#0E151D] border border-slate-800 text-amber-300 font-bold">
+                  Scout Score {save.preSeasonStats?.scoutScore ?? 45}/100
+                </span>
+              </div>
+              <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sfx.playTap();
+                    setActiveTab(preSeasonWeek === 0 ? 'contract' : 'matchday');
+                  }}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs sm:text-sm transition-colors cursor-pointer"
+                >
+                  {preSeasonWeek === 0 ? 'ดูข้อเสนอสัญญาอาชีพ' : 'กลับไปหน้าปรีซีซั่น'}
+                </button>
+              </div>
+            </section>
+          ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-12">
+              <SquadRoleProgressionStrip
+                save={save}
+                startingChance={currentStartingChance}
+                rival={directRival}
+              />
+            </div>
             {/* Starting XI Tactical Formation Pitch & Teammate Chemistry */}
             <div className="lg:col-span-5 space-y-5">
               <div className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
@@ -3508,6 +4028,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
               <ClubRecordsAndLegendPanel save={save} />
             </div>
           </div>
+          )
         )}
 
         {/* TAB 2: PLAYER PROFILE & ATTRIBUTES */}
@@ -4633,54 +5154,72 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                   <ClubBadge club={currentClub} size={46} />
                   <div>
                     <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2">
-                      <span>สัญญาฉบับปัจจุบัน</span>
-                      {contract.loanFromClubId && (
+                      <span>{isFreeAgent ? 'สถานะปัจจุบัน' : 'สัญญาฉบับปัจจุบัน'}</span>
+                      {!isFreeAgent && contract.loanFromClubId && (
                         <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-semibold">
                           สัญญายืมตัว (ต้นสังกัด: {getClubById(contract.loanFromClubId).name})
                         </span>
                       )}
                     </div>
                     <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
-                      {currentClub.name} · {currentLeague.name}
+                      {isFreeAgent
+                        ? `นักเตะไร้สังกัด (Free Agent) · ${
+                            preSeasonWeek < 0
+                              ? `กำลังฝึกซ้อมช่วงปรีซีซั่น (W${preSeasonWeek})`
+                              : 'มีข้อเสนอสัญญาอาชีพฉบับแรกเข้ามาแล้ว'
+                          }`
+                        : `${currentClub.name} · ${currentLeague.name}`}
                     </h2>
                   </div>
                 </div>
-                <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleRequestClubRenewal}
-                    className="min-h-[44px] px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5"
-                  >
-                    <Handshake className="w-3.5 h-3.5" />
-                    ขอเจรจาต่อสัญญาใหม่
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRequestMode('request');
-                      setShowRequestModal(true);
-                    }}
-                    className="min-h-[44px] px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    ขอย้ายทีม (Request Transfer)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRequestMode('list');
-                      setShowRequestModal(true);
-                    }}
-                    className="min-h-[44px] px-4 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-slate-200 font-medium text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    ขึ้นบัญชีย้ายทีม (Transfer List)
-                  </button>
-                </div>
+                {!isFreeAgent && (
+                  <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleRequestClubRenewal}
+                      className="min-h-[44px] px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Handshake className="w-3.5 h-3.5" />
+                      ขอเจรจาต่อสัญญาใหม่
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRequestMode('request');
+                        setShowRequestModal(true);
+                      }}
+                      className="min-h-[44px] px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      ขอย้ายทีม (Request Transfer)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRequestMode('list');
+                        setShowRequestModal(true);
+                      }}
+                      className="min-h-[44px] px-4 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-slate-200 font-medium text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      ขึ้นบัญชีย้ายทีม (Transfer List)
+                    </button>
+                  </div>
+                )}
               </div>
+
+              {!isFreeAgent && (
+                <SquadRoleProgressionStrip
+                  save={save}
+                  startingChance={currentStartingChance}
+                  rival={directRival}
+                />
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 sm:gap-4">
                 <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
                   <div className="text-xs text-slate-400">สโมสร</div>
-                  <div className="text-sm font-semibold text-white mt-1 truncate">{currentClub.name}</div>
+                  <div className="text-sm font-semibold text-white mt-1 truncate">
+                    {isFreeAgent ? 'ไร้สังกัด (Free Agent)' : currentClub.name}
+                  </div>
                 </div>
                 <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
                   <div className="text-xs text-slate-400">ค่าเหนื่อย / สัปดาห์</div>
@@ -4700,13 +5239,17 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
                   <div className="text-xs text-slate-400">ระยะเวลาสัญญา</div>
                   <div className="font-mono-num text-base font-bold text-white mt-1">
-                    {contract.yearsLeft} ปี
+                    {isFreeAgent ? 'ยังไม่เซ็นสัญญา' : `${contract.yearsLeft} ปี`}
                   </div>
                 </div>
                 <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
-                  <div className="text-xs text-slate-400">บทบาท · โอกาสตัวจริง</div>
+                  <div className="text-xs text-slate-400">
+                    {isFreeAgent ? 'สถานะ · Sharpness' : 'บทบาท · โอกาสตัวจริง'}
+                  </div>
                   <div className="text-sm font-semibold text-amber-400 mt-1">
-                    {contract.role} ({currentStartingChance}%)
+                    {isFreeAgent
+                      ? `ไร้สังกัด (${Math.round(player.matchSharpness ?? 42)}%)`
+                      : `${getSquadRoleLabelTh(contract.role)} (${currentStartingChance}%)`}
                   </div>
                 </div>
                 <div className="col-span-2 sm:col-span-1 bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
@@ -4715,54 +5258,54 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                     {formatMarketValueEur(currentMarketValue)}
                   </div>
                   <div className="text-[11px] text-slate-400 font-mono-num">
-                    ฉีกสัญญา €{contract.releaseClause.toLocaleString()}
+                    {isFreeAgent ? 'ย้ายฟรี (Free Transfer)' : `ฉีกสัญญา €${contract.releaseClause.toLocaleString()}`}
                   </div>
                 </div>
               </div>
 
-              {/* Manager & Board Relationship Meters */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              {/* Coach Trust, Manager & Board Relationship Meters */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
                 <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-4 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-300 font-medium inline-flex items-center gap-1.5">
-                      <Users className="w-4 h-4 text-emerald-400" />
-                      ความสัมพันธ์ผู้จัดการทีม
+                      <Target className="w-4 h-4 text-amber-400" />
+                      ความไว้ใจโค้ช
                     </span>
                     <span
                       className={`font-mono-num font-bold ${
-                        managerRelation >= 65
+                        managerTrust >= 78
                           ? 'text-emerald-400'
-                          : managerRelation >= 40
-                          ? 'text-amber-400'
+                          : managerTrust >= 58
+                          ? 'text-sky-400'
+                          : managerTrust >= 38
+                          ? 'text-amber-300'
                           : 'text-rose-400'
                       }`}
                     >
-                      {managerRelation}/100
+                      {managerTrust}/100
                     </span>
                   </div>
                   <div className="h-2 bg-[#131C24] rounded-full overflow-hidden">
                     <div
                       className={`h-full rounded-full ${
-                        managerRelation >= 65
+                        managerTrust >= 78
                           ? 'bg-emerald-400'
-                          : managerRelation >= 40
+                          : managerTrust >= 58
+                          ? 'bg-sky-400'
+                          : managerTrust >= 38
                           ? 'bg-amber-400'
                           : 'bg-rose-500'
                       }`}
-                      style={{ width: `${managerRelation}%` }}
+                      style={{ width: `${managerTrust}%` }}
                     />
                   </div>
                   <div className="text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
                     <span>
-                      {Boolean(contract.tacticalFreedomUnlocked) || managerRelation >= 100
-                        ? 'ความเชื่อใจเต็ม 100%! ปลดล็อกสิทธิ์เสนอแผน ระบบการเล่น และตำแหน่งต่อโค้ชแล้ว'
-                        : managerRelation < 35
-                        ? 'ความสัมพันธ์ตึงเครียด: เสี่ยงถูกดรอปเป็นตัวสำรองในวันแข่ง'
-                        : managerRelation < 55
-                        ? 'ผู้จัดการทีมเริ่มไม่พอใจ อาจลดโอกาสลงสนามของคุณ'
-                        : `ได้รับความไว้วางใจจากผู้จัดการทีม (ถึง 100 เพื่อปลดล็อกสิทธิ์เสนอแผน)`}
+                      {Boolean(contract.tacticalFreedomUnlocked) || managerTrust >= 100
+                        ? 'ความไว้ใจเต็ม 100%! ปลดล็อกสิทธิ์เสนอแผน ระบบการเล่น และตำแหน่งต่อโค้ชแล้ว'
+                        : 'เกณฑ์บทบาท: 38+ หมุนเวียน · 58+ ตัวจริง · 78+ ตัวหลัก · 100 เสนอแผน'}
                     </span>
-                    {(Boolean(contract.tacticalFreedomUnlocked) || managerRelation >= 100) && (
+                    {(Boolean(contract.tacticalFreedomUnlocked) || managerTrust >= 100) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -4780,6 +5323,51 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-4 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-300 font-medium inline-flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-emerald-400" />
+                      ความสัมพันธ์ผู้จัดการทีม
+                    </span>
+                    <span
+                      className={`font-mono-num font-bold ${
+                        managerRelation >= 65
+                          ? 'text-emerald-400'
+                          : managerRelation >= 35
+                          ? 'text-amber-400'
+                          : managerRelation >= 18
+                          ? 'text-slate-200'
+                          : 'text-rose-400'
+                      }`}
+                    >
+                      {managerRelation}/100
+                    </span>
+                  </div>
+                  <div className="h-2 bg-[#131C24] rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        managerRelation >= 65
+                          ? 'bg-emerald-400'
+                          : managerRelation >= 35
+                          ? 'bg-amber-400'
+                          : managerRelation >= 18
+                          ? 'bg-slate-400'
+                          : 'bg-rose-500'
+                      }`}
+                      style={{ width: `${managerRelation}%` }}
+                    />
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {managerRelation < 18
+                      ? 'ความสัมพันธ์ตึงเครียด: เสี่ยงถูกดรอปเป็นตัวสำรองในวันแข่ง'
+                      : managerRelation < 35
+                      ? 'เพิ่งเริ่มต้นร่วมงาน: โค้ชกำลังจับตาดูวินัยและทัศนคติของคุณ'
+                      : managerRelation < 65
+                      ? 'ความสัมพันธ์ระดับปานกลาง (ถึง 65+ ช่วยเพิ่มโอกาสลุ้นปลอกแขนกัปตัน)'
+                      : 'ความสัมพันธ์ยอดเยี่ยมกับผู้จัดการทีม'}
+                  </div>
+                </div>
+
+                <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-4 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300 font-medium inline-flex items-center gap-1.5">
                       <Shield className="w-4 h-4 text-sky-400" />
                       ความสัมพันธ์บอร์ดบริหาร
                     </span>
@@ -4787,7 +5375,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                       className={`font-mono-num font-bold ${
                         boardRelation >= 65
                           ? 'text-emerald-400'
-                          : boardRelation >= 40
+                          : boardRelation >= 35
                           ? 'text-amber-400'
                           : 'text-rose-400'
                       }`}
@@ -4800,7 +5388,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                       className={`h-full rounded-full ${
                         boardRelation >= 65
                           ? 'bg-sky-400'
-                          : boardRelation >= 40
+                          : boardRelation >= 35
                           ? 'bg-amber-400'
                           : 'bg-rose-500'
                       }`}
@@ -5204,7 +5792,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             </div>
                             <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-2">
                               <span className="text-[10px] text-slate-400 block">บทบาทที่คาดว่าจะได้รับ</span>
-                              <span className="font-semibold text-amber-400">{rumor.estimatedRole}</span>
+                              <span className="font-semibold text-amber-400">
+                                {getSquadRoleLabelTh(rumor.estimatedRole)}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -5374,7 +5964,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             </div>
                             <div className="bg-[#131C24] border border-slate-800 rounded-lg p-2.5">
                               <span className="text-slate-400 block">บทบาท · สัญญา</span>
-                              <span className="font-semibold text-amber-400">{offer.role}</span>
+                              <span className="font-semibold text-amber-400">
+                                {getSquadRoleLabelTh(offer.role)}
+                              </span>
                               <span className="text-slate-400">
                                 {' '}
                                 · {isLoanOffer ? 'ยืมตัว 1 ปี' : `${offer.contractYears} ปี`}
@@ -5833,7 +6425,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                         <div className="flex items-center justify-between text-[11px] text-slate-400">
                           <span>
                             โอกาสลงตัวจริง:{' '}
-                            <strong className="font-mono-num text-slate-200">{startingChance}%</strong> ({estimatedRole})
+                            <strong className="font-mono-num text-slate-200">{startingChance}%</strong> (
+                            {getSquadRoleLabelTh(estimatedRole)})
                           </span>
                           <span>
                             ต่างชาติ {club.foreignSlotsUsed}/{displayedLeague.foreignQuotaMax}
@@ -5856,8 +6449,35 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 </section>
               </div>
 
-              {/* Standings Table (Horizontal scroll scoped cleanly inside table wrapper on mobile) */}
-              {(() => {
+              {/* Standings Table (Hidden while Free Agent during Pre-Season) */}
+              {isFreeAgent ? (
+                <section className="lg:col-span-7 bg-[#131C24] border border-slate-800 rounded-xl p-6 sm:p-10 text-center flex flex-col items-center justify-center gap-4 min-h-[340px]">
+                  <div className="w-14 h-14 rounded-2xl bg-amber-400/15 border border-amber-400/40 flex items-center justify-center text-amber-300">
+                    <Lock className="w-7 h-7" />
+                  </div>
+                  <div className="space-y-1.5 max-w-md">
+                    <div className="text-xs font-mono-num font-bold text-amber-300 uppercase tracking-wider">
+                      STANDINGS LOCKED · FREE AGENT
+                    </div>
+                    <h3 className="text-base sm:text-lg font-extrabold text-white">
+                      ซ่อนตารางคะแนนลีกชั่วคราวระหว่างปรีซีซั่น
+                    </h3>
+                    <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                      คุณยังอยู่ในสถานะนักเตะไร้สังกัด ระบบจะซ่อนตารางคะแนนลีกไว้ชั่วคราวจนกว่าจะจบปรีซีซั่น 3 สัปดาห์และเซ็นสัญญาอาชีพฉบับแรกกับสโมสร
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sfx.playTap();
+                      setActiveTab(preSeasonWeek === 0 ? 'contract' : 'matchday');
+                    }}
+                    className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-colors cursor-pointer"
+                  >
+                    {preSeasonWeek === 0 ? 'ดูข้อเสนอสัญญาอาชีพ' : 'กลับไปหน้าปรีซีซั่น'}
+                  </button>
+                </section>
+              ) : (() => {
                 const zones = getLeagueStandingsZones(displayedLeague, displayedStandings.length);
                 const maxPlayedInView = Math.max(0, ...displayedStandings.map((r) => r.played));
                 return (
@@ -6337,8 +6957,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                     {/* Squad Role */}
                     <div className="space-y-1.5">
                       <label className="block text-xs text-slate-300">บทบาทในทีม</label>
-                      <div className="grid grid-cols-3 gap-2">
-                        {(['Key Player', 'Rotation', 'Prospect'] as SquadRole[]).map((r) => (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {(['Key Player', 'Starter', 'Rotation', 'Reserve'] as SquadRole[]).map((r) => (
                           <button
                             key={r}
                             type="button"
@@ -6350,7 +6970,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                                 : 'bg-[#0E151D] border-slate-800 text-slate-300'
                             }`}
                           >
-                            {r === 'Key Player' ? 'ตัวจริง (Key Player)' : r}
+                            {getSquadRoleLabelTh(r)}
                           </button>
                         ))}
                       </div>
@@ -6539,9 +7159,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           oppFormation={nextOppTactics.formation}
           oppTactic={nextOppTactics.tactic}
           tacticsMeta={TACTICS_META}
-          managerTrust={managerRelation}
+          managerTrust={managerTrust}
           tacticalFreedomUnlocked={
-            Boolean(contract.tacticalFreedomUnlocked) || managerRelation >= 100
+            Boolean(contract.tacticalFreedomUnlocked) || managerTrust >= 100
           }
           preferredProposedPos={contract.preferredProposedPos ?? null}
           playerPrimaryPos={player.primaryPos}

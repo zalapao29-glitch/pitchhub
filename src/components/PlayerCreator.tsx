@@ -18,11 +18,9 @@ import {
   generateRandomBaseStats,
   generateRandomNameByNationality,
   getDefaultSquadNumberForPosition,
-  pickStarterClub,
 } from '../utils/engine';
 import { sfx } from '../utils/audio';
 import { AudioControlButton } from './AudioControlButton';
-import { ClubBadge } from './ClubBadge';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface PlayerCreatorProps {
@@ -35,7 +33,6 @@ interface PlayerCreatorProps {
     secondaryPos: Position | null;
     avatar: AvatarConfig;
     stats: PlayerStats;
-    starterClubId?: string;
   }) => void;
 }
 
@@ -125,7 +122,6 @@ export const PlayerCreator: React.FC<PlayerCreatorProps> = ({ onBack, onComplete
   const [stats, setStats] = useState<PlayerStats>(() => generateRandomBaseStats('ST', 18));
   const ovr = useMemo(() => calculateOvr(stats, primaryPos), [stats, primaryPos]);
   const country = getCountryByCode(nationalityCode);
-  const [starter, setStarter] = useState(() => pickStarterClub('THA', 65));
 
   const continentCountries = useMemo(
     () => COUNTRIES.filter((c) => c.continent === selectedContinent),
@@ -145,15 +141,9 @@ export const PlayerCreator: React.FC<PlayerCreatorProps> = ({ onBack, onComplete
 
   const handleSelectNationality = (nextCode: string) => {
     setNationalityCode(nextCode);
-    setStarter(pickStarterClub(nextCode, ovr));
     if (!hasCustomTypedName) {
       setName(generateRandomNameByNationality(nextCode));
     }
-  };
-
-  const handleRandomizeStarterClub = () => {
-    sfx.playTap();
-    setStarter((prev) => pickStarterClub(nationalityCode, ovr, prev.club.id));
   };
 
   const handleRandomizeAvatar = () => {
@@ -184,14 +174,8 @@ export const PlayerCreator: React.FC<PlayerCreatorProps> = ({ onBack, onComplete
       nationalityCode,
       primaryPos,
       secondaryPos: secondaryPos === primaryPos ? null : secondaryPos,
-      avatar: {
-        ...avatar,
-        kitPrimary: starter.club.primaryColor,
-        kitSecondary: starter.club.secondaryColor,
-        kitPattern: starter.club.kitPattern,
-      },
+      avatar,
       stats,
-      starterClubId: starter.club.id,
     });
   };
 
@@ -254,7 +238,9 @@ export const PlayerCreator: React.FC<PlayerCreatorProps> = ({ onBack, onComplete
                 <span className="text-slate-400">OVR</span>
                 <span className="font-mono-num text-xl font-bold text-emerald-400">{ovr}</span>
                 <span className="text-slate-600">·</span>
-                <span className="text-slate-300 truncate">{starter.club.name}</span>
+                <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300 font-semibold truncate">
+                  ไร้สังกัด · Free Agent
+                </span>
               </div>
             </div>
           </div>
@@ -291,32 +277,27 @@ export const PlayerCreator: React.FC<PlayerCreatorProps> = ({ onBack, onComplete
             </div>
           </div>
 
-          {/* Nationality & Starter Club Preview */}
-          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5 space-y-2.5 text-xs">
+          {/* Free Agent Pre-Season Briefing */}
+          <div className="bg-[#0E151D] border border-amber-500/30 rounded-lg p-3.5 space-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-emerald-400 font-medium">
+              <div className="flex items-center gap-1.5 text-amber-300 font-semibold">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                สโมสรเริ่มต้นตามสัญชาติ
+                เส้นทางนักเตะไร้สังกัด (ปรีซีซั่น)
               </div>
-              <button
-                type="button"
-                onClick={handleRandomizeStarterClub}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#131C24] hover:bg-[#1A2631] border border-slate-700 text-[11px] font-medium text-slate-200 transition-colors cursor-pointer shrink-0"
-              >
-                <Dices className="w-3.5 h-3.5 text-emerald-400" />
-                สุ่มสโมสรเริ่มต้น
-              </button>
+              <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 font-mono-num text-[10px] font-bold text-amber-200 shrink-0">
+                W-3 → W-1
+              </span>
             </div>
-            <div className="flex items-center gap-2.5">
-              <ClubBadge club={starter.club} size={36} />
-              <div className="min-w-0">
-                <div className="text-slate-100 font-bold truncate">{starter.club.name}</div>
-                <div className="text-[11px] text-slate-400 truncate">
-                  {starter.league.name} · Tier {starter.league.tier}
-                </div>
-              </div>
+            <div className="space-y-1.5 text-slate-300 leading-relaxed">
+              <p>
+                • เริ่มอาชีพในสถานะ <span className="text-amber-300 font-semibold">ไร้สังกัด (Free Agent)</span> ช่วงปรีซีซั่น 3 สัปดาห์ (ซ้อมเรียกความฟิต, เตะคัดตัว, พบเอเย่นต์)
+              </p>
+              <p>
+                • จบปรีซีซั่นจะได้รับข้อเสนอสัญญาอาชีพจากสโมสร 1–2 ทีม ในบทบาท{' '}
+                <span className="text-emerald-300 font-semibold">ตัวสำรอง / หมุนเวียน</span> เพื่อไต่เต้าแย่งตัวจริง
+              </p>
             </div>
-            <div className="text-slate-400 leading-relaxed">
+            <div className="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400 leading-relaxed">
               {country.isEU
                 ? 'สิทธิพิเศษพลเมือง EU: ไม่ติดโควตาต่างชาติในลีกยุโรปหลัก'
                 : country.isASEAN
@@ -329,7 +310,7 @@ export const PlayerCreator: React.FC<PlayerCreatorProps> = ({ onBack, onComplete
             type="submit"
             className="hidden lg:inline-flex w-full min-h-[48px] items-center justify-center gap-2 py-3 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
           >
-            เซ็นสัญญาเริ่มต้นอาชีพ
+            เริ่มต้นปรีซีซั่น (ไร้สังกัด)
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
@@ -772,7 +753,7 @@ export const PlayerCreator: React.FC<PlayerCreatorProps> = ({ onBack, onComplete
               type="submit"
               className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 py-3 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-bold text-sm transition-all cursor-pointer"
             >
-              เซ็นสัญญาเริ่มต้นอาชีพ
+              เริ่มต้นปรีซีซั่น (ไร้สังกัด)
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

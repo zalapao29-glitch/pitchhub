@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   BigMatchPressStyle,
+  CareerSave,
   Club,
   FormationType,
   MatchEvent,
@@ -46,10 +47,12 @@ import {
 import { getClubById } from '../data/worldData';
 import {
   HALF_TIME_TACTIC_META,
+  SQUAD_ROLE_TIERS,
   TACTICS_META,
   getAgeCurveProfile,
   getLongevitySummary,
   getPlayerMaxPlayingAge,
+  getSquadRoleProgressionInfo,
   getVeteranComposureProfile,
   resolvePlayerSlotInFormation,
 } from '../utils/engine';
@@ -365,16 +368,19 @@ export const LastMatchCompactBar: React.FC<LastMatchCompactBarProps> = ({
   currentClub,
 }) => {
   if (!lastMatch) {
+    const isFreeAgent = currentClub.id === 'free_agent';
     return (
       <section className="rounded-xl border border-slate-700/60 bg-[#0A131D]/78 backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-xs">
         <div className="flex items-center gap-2 min-w-0">
           <ClubBadge club={currentClub} size={22} showCode={false} />
           <div className="min-w-0">
             <div className="text-[10px] font-bold text-emerald-400 uppercase tracking-wide">
-              นัดเปิดสนาม
+              {isFreeAgent ? 'ปรีซีซั่นนักเตะไร้สังกัด' : 'นัดเปิดสนาม'}
             </div>
             <div className="text-[11px] text-slate-200 truncate">
-              พร้อมประเดิมเกมแรกของฤดูกาล
+              {isFreeAgent
+                ? 'ลงซ้อมเรียกความฟิต & แมตช์คัดตัวเพื่อล่าสัญญาฉบับแรก'
+                : 'พร้อมประเดิมเกมแรกของฤดูกาล'}
             </div>
           </div>
         </div>
@@ -403,14 +409,21 @@ export const LastMatchCompactBar: React.FC<LastMatchCompactBarProps> = ({
     <section className="rounded-xl border border-slate-700/65 bg-[#0A131D]/80 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] px-3.5 py-2.5 flex flex-col justify-between gap-2">
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span
-          className={`font-extrabold tracking-wide shrink-0 ${
+          className={`font-extrabold tracking-wide shrink-0 truncate ${
             won ? 'text-emerald-400' : draw ? 'text-amber-300' : 'text-rose-400'
           }`}
         >
-          ผลนัดล่าสุด · {won ? 'ชนะ' : draw ? 'เสมอ' : 'แพ้'} W{lastMatch.week}
+          {lastMatch.isPreSeasonTrial
+            ? `คัดตัวปรีซีซั่น · ${won ? 'ชนะ' : draw ? 'เสมอ' : 'แพ้'}`
+            : `ผลนัดล่าสุด · ${won ? 'ชนะ' : draw ? 'เสมอ' : 'แพ้'} W${lastMatch.week}`}
+          {lastMatch.startsOnBench && lastMatch.subOnMinute && (
+            <span className="ml-1.5 text-[10px] text-amber-300 font-bold">
+              (สำรอง น.{lastMatch.subOnMinute}&apos;)
+            </span>
+          )}
         </span>
         {lastMatch.rating > 0 && (
-          <span className="font-mono-num text-slate-300 truncate">
+          <span className="font-mono-num text-slate-300 truncate shrink-0">
             {lastMatch.playerGoals}G {lastMatch.playerAssists}A ·{' '}
             <strong className="text-amber-300">
               {lastMatch.rating.toFixed(1)}
@@ -1737,5 +1750,112 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
         </button>
       </div>
     </div>
+  );
+};
+
+interface SquadRoleProgressionStripProps {
+  save: CareerSave;
+  startingChance?: number;
+  rival?: { name: string; ovr: number; position: string } | null;
+  compact?: boolean;
+}
+
+export const SquadRoleProgressionStrip: React.FC<SquadRoleProgressionStripProps> = ({
+  save,
+  startingChance,
+  rival,
+  compact = false,
+}) => {
+  const info = getSquadRoleProgressionInfo(save);
+  const currentTier = info.currentMeta.tier;
+
+  return (
+    <section className="rounded-xl border border-slate-700/70 bg-[#0A131D]/86 backdrop-blur-md px-3.5 py-2.5 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+      {/* Header row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span className="font-bold text-slate-300 shrink-0">สถานะในทีม:</span>
+          <span className="font-extrabold text-amber-300 truncate">
+            {info.currentMeta.labelTh}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 font-mono-num shrink-0">
+          <span className="text-slate-300">
+            ความไว้ใจโค้ช{' '}
+            <strong
+              className={
+                info.managerTrust >= 78
+                  ? 'text-emerald-400'
+                  : info.managerTrust >= 58
+                  ? 'text-sky-400'
+                  : info.managerTrust >= 38
+                  ? 'text-amber-300'
+                  : 'text-rose-400'
+              }
+            >
+              {info.managerTrust}/100
+            </strong>
+          </span>
+          {typeof startingChance === 'number' && (
+            <>
+              <span className="text-slate-600" aria-hidden="true">·</span>
+              <span className="text-sky-300 font-bold">ตัวจริง {startingChance}%</span>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* 4-Tier Ladder */}
+      <div className="grid grid-cols-4 gap-1.5">
+        {SQUAD_ROLE_TIERS.map((tier) => {
+          const isCurrent = tier.tier === currentTier;
+          const isPassed = tier.tier < currentTier;
+          return (
+            <div
+              key={tier.role}
+              className={`rounded-lg border px-2 py-1.5 text-center transition-colors ${
+                isCurrent
+                  ? 'bg-emerald-500/18 border-emerald-400/75 text-white shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                  : isPassed
+                  ? 'bg-emerald-950/35 border-emerald-700/50 text-emerald-300'
+                  : 'bg-[#080E15] border-slate-800 text-slate-500'
+              }`}
+            >
+              <div className="font-mono-num text-[9px] font-bold uppercase tracking-wider opacity-80">
+                Lv.{tier.tier}
+              </div>
+              <div className="text-[11px] font-extrabold truncate leading-tight mt-0.5">
+                {tier.shortLabelTh}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Trust Progress & Next Tier Requirements */}
+      <div className="space-y-1">
+        <div className="relative h-1.5 bg-[#060A0F] border border-slate-800 rounded-full overflow-hidden">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-sky-400 transition-all duration-300"
+            style={{ width: `${Math.max(4, Math.min(100, info.managerTrust))}%` }}
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] sm:text-[11px] text-slate-300">
+          <span className="truncate">{info.requirementHintTh}</span>
+          <div className="flex items-center gap-2 font-mono-num shrink-0">
+            <span className="text-slate-400">
+              ลงเล่น {info.clubApps} นัด
+              {info.avgRecentRating > 0 ? ` · AVG ${info.avgRecentRating.toFixed(2)}` : ''}
+            </span>
+            {!compact && rival && (
+              <span className="text-amber-300">
+                คู่แข่งตำแหน่ง: {rival.name} (OVR {rival.ovr})
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
   );
 };

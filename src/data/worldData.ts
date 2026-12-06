@@ -15,7 +15,39 @@ export function getCountryByCode(code: string): Country {
   return COUNTRIES.find((c) => c.code === code) || COUNTRIES[0];
 }
 
+export const FREE_AGENT_LEAGUE: League = {
+  id: 'free_agent',
+  name: 'ปรีซีซั่นนักเตะไร้สังกัด (Pre-Season)',
+  countryCode: 'THA',
+  continent: 'Asia',
+  tier: 2,
+  prestige: 52,
+  difficulty: 55,
+  foreignQuotaMax: 99,
+  foreignQuotaNote: 'นักเตะไร้สังกัด — กำลังทดสอบฝีเท้าช่วงปรีซีซั่นเพื่อหาสโมสรอาชีพ',
+  workPermitStrictness: 'None',
+  euExempt: true,
+  aseanBonus: true,
+  avgWeeklyWage: 0,
+};
+
+export const FREE_AGENT_CLUB: Club = {
+  id: 'free_agent',
+  name: 'ไร้สังกัด (Free Agent)',
+  shortCode: 'FA',
+  leagueId: 'free_agent',
+  prestige: 56,
+  attack: 56,
+  defense: 56,
+  wageBudgetTier: 0,
+  primaryColor: '#334155',
+  secondaryColor: '#94A3B8',
+  kitPattern: 'solid',
+  foreignSlotsUsed: 0,
+};
+
 export function getLeagueById(id: string): League {
+  if (id === 'free_agent') return FREE_AGENT_LEAGUE;
   return LEAGUES.find((l) => l.id === id) || LEAGUES[0];
 }
 
@@ -46,6 +78,7 @@ const VIRTUAL_NT_COLORS: Record<string, { primary: string; secondary: string }> 
 };
 
 export function getClubById(id: string): Club {
+  if (id === 'free_agent') return FREE_AGENT_CLUB;
   if (id.startsWith('nt_')) {
     const code = id.slice(3);
     const country = getCountryByCode(code);

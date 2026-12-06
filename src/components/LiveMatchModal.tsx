@@ -1629,12 +1629,27 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     [plan.club.primaryColor, plan.opponent.primaryColor, plan.opponent.secondaryColor]
   );
 
-  const [minute, setMinute] = useState(1);
+  const startsOnBenchMode = Boolean(plan.startsOnBench && plan.subOnMinute);
+  const initialMatchMinute = startsOnBenchMode
+    ? Math.max(46, (plan.subOnMinute ?? 65) - 4)
+    : 1;
+  const initialSecondHalf = startsOnBenchMode;
+  const initialTeamScore = startsOnBenchMode ? plan.preSubScore?.team ?? 0 : 0;
+  const initialOppScore = startsOnBenchMode ? plan.preSubScore?.opp ?? 0 : 0;
+  const initialAmbientIdx = startsOnBenchMode
+    ? (() => {
+        const idx = plan.ambientEvents.findIndex((a) => a.minute > initialMatchMinute);
+        return idx === -1 ? plan.ambientEvents.length : idx;
+      })()
+    : 0;
+
+  const [minute, setMinute] = useState(initialMatchMinute);
   const [phase, setPhase] = useState<MatchPhase>('playing');
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState<SpeedOption>(1);
   const [hoveredOptionId, setHoveredOptionId] = useState<string | null>(null);
-  const [secondHalfSwapped, setSecondHalfSwapped] = useState(false);
+  const [secondHalfSwapped, setSecondHalfSwapped] = useState(initialSecondHalf);
+  const [isWaitingOnBench, setIsWaitingOnBench] = useState(startsOnBenchMode);
   const [stoppageDisplay, setStoppageDisplay] = useState<StoppageBoardState | null>(null);
   const [stoppageElapsed, setStoppageElapsed] = useState(0);
   const [captainShoutUsed, setCaptainShoutUsed] = useState(false);
@@ -1672,8 +1687,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     userFoulsCommitted: 0,
   });
 
-  const [teamScore, setTeamScore] = useState(0);
-  const [opponentScore, setOpponentScore] = useState(0);
+  const [teamScore, setTeamScore] = useState(initialTeamScore);
+  const [opponentScore, setOpponentScore] = useState(initialOppScore);
   const [playerGoals, setPlayerGoals] = useState(0);
   const [playerAssists, setPlayerAssists] = useState(0);
   const [rating, setRating] = useState(plan.initialRating);
@@ -1687,7 +1702,15 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     subtitle: string;
     accentColor: string;
   } | null>(() =>
-    plan.spotlight
+    startsOnBenchMode
+      ? {
+          id: 'bench_start_banner',
+          kind: 'spotlight',
+          title: `ออกสตาร์ตที่ม้านั่งสำรอง · รอลง น.${plan.subOnMinute}'`,
+          subtitle: 'วอร์มอัปข้างสนาม — โอกาสเปลี่ยนตัวลงสนามช่วงครึ่งหลังกำลังมา',
+          accentColor: '#FBBF24',
+        }
+      : plan.spotlight
       ? {
           id: 'kickoff_spotlight',
           kind: 'spotlight',
@@ -1703,14 +1726,20 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       : null
   );
   const bannerTimerRef = useRef<number | null>(null);
-  const [events, setEvents] = useState<MatchEvent[]>(() => [
-    {
-      minute: 1,
-      type: 'KICKOFF',
-      text: `เริ่มเกม! ${plan.club.name} (${plan.teamFormation} · ${TACTICS_META[plan.teamTactic].shortLabel}) ดวล ${plan.opponent.name} (${plan.opponentFormation})`,
-      isPlayerHighlight: false,
-    },
-  ]);
+  const [events, setEvents] = useState<MatchEvent[]>(() =>
+    startsOnBenchMode && plan.preSubScore?.events?.length
+      ? plan.preSubScore.events
+      : [
+          {
+            minute: 1,
+            type: 'KICKOFF',
+            text: `${
+              plan.isPreSeasonTrial ? 'เริ่มเกมคัดตัวปรีซีซั่น!' : 'เริ่มเกม!'
+            } ${plan.club.name} (${plan.teamFormation} · ${TACTICS_META[plan.teamTactic].shortLabel}) ดวล ${plan.opponent.name} (${plan.opponentFormation})`,
+            isPlayerHighlight: false,
+          },
+        ]
+  );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -1738,21 +1767,21 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
   );
 
   useEffect(() => {
-    if (plan.spotlight) {
+    if (plan.spotlight || startsOnBenchMode) {
       bannerTimerRef.current = window.setTimeout(() => {
         setLiveBanner(null);
-      }, 1600);
+      }, 1700);
     }
     return () => {
       if (bannerTimerRef.current) window.clearTimeout(bannerTimerRef.current);
     };
-  }, [plan.spotlight]);
+  }, [plan.spotlight, startsOnBenchMode]);
 
   const stateRef = useRef({
-    minuteFloat: 1,
+    minuteFloat: initialMatchMinute,
     simClock: 0,
     nextDecisionIdx: 0,
-    nextAmbientIdx: 0,
+    nextAmbientIdx: initialAmbientIdx,
     phase: 'playing' as MatchPhase,
     paused: false,
     speed: 1 as SpeedOption,
@@ -1762,9 +1791,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     possessionShiftTimer: 3.4,
     pendingDecision: null as MatchDecisionPrompt | null,
     stagingTimer: 0,
-    half: 1 as 1 | 2,
+    half: (initialSecondHalf ? 2 : 1) as 1 | 2,
     halfTimeTactic: 'balanced' as HalfTimeTacticId,
-    secondHalfSwapped: false,
+    secondHalfSwapped: initialSecondHalf,
+    subbedOn: !startsOnBenchMode,
+    subOnMinute: plan.subOnMinute ?? null,
     halfIncidentPoints: 0,
     firstHalfAdded: null as number | null,
     secondHalfAdded: null as number | null,
@@ -1795,13 +1826,32 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       userBoxEntries: 0,
       userFoulsCommitted: 0,
     } as MatchStatsState,
-    players: createInitialPitchPlayers(
-      plan.teamFormation,
-      plan.opponentFormation,
-      effMatchPos.primary,
-      effMatchPos.secondary,
-      player.avatar.squadNumber
-    ),
+    players: (() => {
+      const basePlayers = createInitialPitchPlayers(
+        plan.teamFormation,
+        plan.opponentFormation,
+        effMatchPos.primary,
+        effMatchPos.secondary,
+        player.avatar.squadNumber
+      );
+      if (!initialSecondHalf) return basePlayers;
+      return basePlayers.map((p) => {
+        const bx = 1 - p.baseX;
+        const by = 1 - p.baseY;
+        const onBench = Boolean(p.isUser && startsOnBenchMode);
+        return {
+          ...p,
+          baseX: bx,
+          baseY: by,
+          x: onBench ? 0.5 : bx,
+          y: onBench ? 0.965 : by,
+          tx: onBench ? 0.5 : bx,
+          ty: onBench ? 0.965 : by,
+          smoothTx: onBench ? 0.5 : bx,
+          smoothTy: onBench ? 0.965 : by,
+        };
+      });
+    })(),
     ball: {
       x: 0.5,
       y: 0.5,
@@ -1843,8 +1893,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
   });
 
   const liveMetricsRef = useRef({
-    teamScore: 0,
-    opponentScore: 0,
+    teamScore: initialTeamScore,
+    opponentScore: initialOppScore,
     playerGoals: 0,
     playerAssists: 0,
     rating: plan.initialRating,
@@ -2623,6 +2673,17 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     }
     st.pendingOutcome = null;
 
+    if (!st.subbedOn && st.subOnMinute !== null) {
+      st.subbedOn = true;
+      setIsWaitingOnBench(false);
+      extraEvents.push({
+        minute: st.subOnMinute,
+        type: 'SUB',
+        text: `เปลี่ยนตัวลงสนาม (${st.subOnMinute}'): โค้ชส่ง ${player.name} ลงสนามจากม้านั่งสำรอง!`,
+        isPlayerHighlight: true,
+      });
+    }
+
     for (let i = st.nextAmbientIdx; i < plan.ambientEvents.length; i++) {
       const amb = plan.ambientEvents[i];
       extraTeamGoals += amb.teamGoalDelta;
@@ -3303,10 +3364,13 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         const px = padX + p.x * pw;
         const py = padY + p.y * ph;
         const kit = p.side === 'user' ? userKit : oppKit;
+        const onBenchNow = p.isUser && !st.subbedOn;
 
         ctx.save();
         if (p.sentOff) {
           ctx.globalAlpha = 0.32;
+        } else if (onBenchNow) {
+          ctx.globalAlpha = 0.55;
         }
 
         ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
@@ -3314,7 +3378,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         ctx.ellipse(px, py + tokenRadius * 0.72, tokenRadius * 0.85, tokenRadius * 0.38, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        if (st.captainShoutActive && p.side === 'user' && !p.sentOff) {
+        if (st.captainShoutActive && p.side === 'user' && !p.sentOff && !onBenchNow) {
           const shoutAlpha = (0.34 + 0.16 * Math.sin(nowMs * 0.01)).toFixed(2);
           ctx.strokeStyle = `rgba(251, 191, 36, ${shoutAlpha})`;
           ctx.lineWidth = 2.0;
@@ -3323,7 +3387,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           ctx.stroke();
         }
 
-        if (p.isUser && !p.sentOff) {
+        if (p.isUser && !p.sentOff && !onBenchNow) {
           ctx.strokeStyle = '#FBBF24';
           ctx.lineWidth = 2.6;
           ctx.beginPath();
@@ -4206,12 +4270,52 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           setEvents((prev) => [...prev, amb.event]);
         }
 
+        // Trigger scheduled bench sub-on between minutes 60 and 75
+        if (!st.subbedOn && st.subOnMinute !== null && st.minuteFloat >= st.subOnMinute) {
+          st.subbedOn = true;
+          setIsWaitingOnBench(false);
+          sfx.playWhistle('kickoff');
+          const userP = st.players.find((p) => p.isUser);
+          if (userP) {
+            userP.x = userP.baseX;
+            userP.y = userP.baseY;
+            userP.tx = userP.baseX;
+            userP.ty = userP.baseY;
+            userP.smoothTx = userP.baseX;
+            userP.smoothTy = userP.baseY;
+          }
+          st.flash = {
+            text: `SUB ON · น.${st.subOnMinute}'`,
+            subText: `${player.name} ลงสนามจากม้านั่งสำรอง!`,
+            color: '#34D399',
+            ttl: 2.0,
+            maxTtl: 2.0,
+          };
+          showLiveBanner(
+            'spotlight',
+            `เปลี่ยนตัวลงสนาม! นาทีที่ ${st.subOnMinute}'`,
+            `โค้ชส่ง ${player.name} ลงสนาม — โชว์ฟอร์มสะสมความไว้ใจ!`,
+            '#34D399',
+            2200
+          );
+          setEvents((prev) => [
+            ...prev,
+            {
+              minute: st.subOnMinute!,
+              type: 'SUB',
+              text: `เปลี่ยนตัวลงสนาม (${st.subOnMinute}'): โค้ชส่ง ${player.name} ลงสนามจากม้านั่งสำรอง!`,
+              isPlayerHighlight: true,
+            },
+          ]);
+        }
+
         // If subbed off, skip remaining interactive user decisions automatically
         if (st.subbedOffMinute !== null && st.nextDecisionIdx < plan.decisions.length) {
           st.nextDecisionIdx = plan.decisions.length;
         }
 
         const nextDecisionReady =
+          st.subbedOn &&
           st.subbedOffMinute === null &&
           st.nextDecisionIdx < plan.decisions.length &&
           st.minuteFloat >= plan.decisions[st.nextDecisionIdx].minute &&
@@ -4219,6 +4323,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
         // Dynamic context-based touchline instruction switch during live play
         if (
+          st.subbedOn &&
           st.subbedOffMinute === null &&
           st.instructionSwitchCount < 2 &&
           !nextDecisionReady &&
@@ -5075,6 +5180,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           // Track user box entries organically on the 2D pitch
           const userPitchPlayer = st.players.find((p) => p.isUser);
           if (
+            st.subbedOn &&
             userPitchPlayer &&
             !st.setPiece &&
             st.minuteFloat - st.lastBoxEntryMin >= 6 &&
@@ -5108,6 +5214,20 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             allowTightWall: st.setPiece?.kind === 'FREE_KICK',
             captainShoutSide: captainShoutActiveNow ? 'user' : null,
           });
+          if (!st.subbedOn && userPitchPlayer) {
+            userPitchPlayer.x = 0.5;
+            userPitchPlayer.y = 0.965;
+            userPitchPlayer.tx = 0.5;
+            userPitchPlayer.ty = 0.965;
+            userPitchPlayer.vx = 0;
+            userPitchPlayer.vy = 0;
+            if (st.players[st.ball.carrierIdx]?.isUser) {
+              const midIdx = st.players.findIndex(
+                (p) => p.side === 'user' && !p.isUser && p.role !== 'gk' && !p.sentOff
+              );
+              if (midIdx >= 0) st.ball.carrierIdx = midIdx;
+            }
+          }
         }
       }
 
@@ -5186,9 +5306,20 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             />
           )}
           <div className="relative z-10">
-          {(plan.spotlight || (plan.chemistryBonusPct ?? 0) !== 0) && (
+          {(plan.spotlight || plan.isPreSeasonTrial || startsOnBenchMode || (plan.chemistryBonusPct ?? 0) !== 0) && (
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-800/80 text-[11px]">
-              {plan.isEuropeanCup ? (
+              {plan.isPreSeasonTrial ? (
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="font-extrabold text-amber-200">
+                    แมตช์คัดตัวปรีซีซั่น · Showcase Trial
+                  </span>
+                  <span className="text-slate-600" aria-hidden="true">·</span>
+                  <span className="text-slate-300 truncate">
+                    ฟอร์มที่ดีช่วยเพิ่มโอกาสรับสัญญาอาชีพจากสโมสรหลังจบปรีซีซั่น
+                  </span>
+                </div>
+              ) : plan.isEuropeanCup ? (
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                   <span className="font-extrabold text-amber-200">
@@ -5232,18 +5363,25 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               ) : (
                 <span className="text-slate-400">แมตช์ลีกประจำสัปดาห์</span>
               )}
-              {typeof plan.chemistryBonusPct === 'number' && plan.chemistryBonusPct !== 0 && (
-                <span
-                  className={`font-mono-num font-bold shrink-0 ${
-                    plan.chemistryBonusPct > 0 ? 'text-emerald-300' : 'text-rose-300'
-                  }`}
-                >
-                  เคมีทีม {plan.chemistryBonusPct > 0 ? `+${plan.chemistryBonusPct}%` : `${plan.chemistryBonusPct}%`} โอกาสสำเร็จ
-                  {(player.unlockedTraitIds ?? []).includes('team_leader') && (
-                    <span className="text-amber-300 ml-1">(รวมผู้นำ +5%)</span>
-                  )}
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {startsOnBenchMode && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold">
+                    ตัวสำรอง · ลงสนาม น.{plan.subOnMinute}&apos;
+                  </span>
+                )}
+                {typeof plan.chemistryBonusPct === 'number' && plan.chemistryBonusPct !== 0 && (
+                  <span
+                    className={`font-mono-num font-bold shrink-0 ${
+                      plan.chemistryBonusPct > 0 ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    เคมีทีม {plan.chemistryBonusPct > 0 ? `+${plan.chemistryBonusPct}%` : `${plan.chemistryBonusPct}%`} โอกาสสำเร็จ
+                    {(player.unlockedTraitIds ?? []).includes('team_leader') && (
+                      <span className="text-amber-300 ml-1">(รวมผู้นำ +5%)</span>
+                    )}
+                  </span>
+                )}
+              </div>
             </div>
           )}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
@@ -5519,6 +5657,15 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   </motion.div>
                 )}
               </AnimatePresence>
+
+              {/* Bench Warm-Up Indicator while waiting to be subbed on */}
+              {isWaitingOnBench && phase === 'playing' && (
+                <div className="pointer-events-none absolute bottom-11 inset-x-3 z-20 flex justify-center">
+                  <div className="rounded-lg border border-amber-400/60 bg-[#0B1117]/92 px-3 py-1.5 text-[11px] text-amber-200 font-semibold shadow-lg">
+                    นั่งรอโอกาสที่ม้านั่งสำรอง · คาดว่าจะถูกส่งลงสนาม น.{plan.subOnMinute}&apos;
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2.5 sm:px-3 py-2 bg-[#0B1117]/90 border-t border-slate-800 text-[10px] sm:text-[11px] text-slate-300">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -5855,7 +6002,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             {phase === 'fulltime' && (
               <div className="bg-[#15202B] border border-emerald-500/60 rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-emerald-400">หมดเวลาการแข่งขัน (90&apos;)</span>
+                  <span className="text-xs font-bold text-emerald-400">
+                    {plan.isPreSeasonTrial
+                      ? "จบแมตช์คัดตัวปรีซีซั่น (90')"
+                      : "หมดเวลาการแข่งขัน (90')"}
+                  </span>
                   <span className="font-mono-num text-lg font-extrabold text-amber-400">
                     เรตติ้ง {rating.toFixed(1)}
                   </span>
@@ -5865,6 +6016,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 </div>
                 <div className="text-xs text-slate-300 font-mono-num">
                   ผลงานของคุณ: {playerGoals} ประตู · {playerAssists} แอสซิสต์
+                  {startsOnBenchMode && plan.subOnMinute ? (
+                    <span className="text-amber-300 ml-2">(สำรอง น.{plan.subOnMinute}&apos;)</span>
+                  ) : null}
                 </div>
                 <button
                   type="button"

@@ -16,6 +16,18 @@ export type FormationType = '4-3-3' | '4-2-3-1' | '3-5-2' | '4-4-2';
 
 export type TacticalStyle = 'high_press' | 'possession' | 'counter';
 
+export type LiveMatchMentality = 'defensive' | 'balanced' | 'attacking';
+export type LiveMatchTackling = 'safe' | 'normal' | 'aggressive';
+export type LiveMatchPassing = 'short' | 'balanced' | 'long_counter';
+
+export interface LiveMatchTactics {
+  mentality: LiveMatchMentality;
+  tackling: LiveMatchTackling;
+  passing: LiveMatchPassing;
+}
+
+export type SubbedOffReason = 'neglect' | 'fatigue' | 'card_risk' | 'poor_form' | 'injury';
+
 export type Continent =
   | 'Europe'
   | 'South America'
@@ -85,7 +97,7 @@ export interface PlayerStats {
   physical: number;
 }
 
-export type SquadRole = 'Key Player' | 'Rotation' | 'Prospect';
+export type SquadRole = 'Key Player' | 'Starter' | 'Rotation' | 'Reserve' | 'Prospect';
 
 export interface PlayerProfile {
   name: string;
@@ -161,6 +173,8 @@ export interface PlayerProfile {
   lateCareerAdaptation?: LateCareerAdaptation | null;
   /** Last 10 match ratings across recent games/seasons for transfer scouting evaluation */
   recentMatchRatings?: number[];
+  /** 0 to 100 pre-season & match fitness sharpness */
+  matchSharpness?: number;
 }
 
 export interface Club {
@@ -217,14 +231,16 @@ export interface Contract {
   transferListed: boolean;
   transferRequested: boolean;
   requestReason?: TransferReason;
-  /** 0 to 100 */
+  /** 0 to 100 — personal relationship with the manager */
   managerRelation: number;
+  /** 0 to 100 — tactical trust from the coach (starts at 20 for LV.1 Reserve) */
+  managerTrust?: number;
   /** 0 to 100 */
   boardRelation: number;
   lastRequestVerdict?: string;
   /** Number of completed seasons played at current club */
   seasonsAtCurrentClub?: number;
-  /** Unlocked when Manager Trust (managerRelation) reaches 100% at current club */
+  /** Unlocked when Manager Trust (managerTrust) reaches 100% at current club */
   tacticalFreedomUnlocked?: boolean;
   /** Preferred tactical position proposed to & approved by the coach once Trust reaches 100% */
   preferredProposedPos?: Position | null;
@@ -407,6 +423,7 @@ export interface TrainingOutcome {
   statDelta: Partial<PlayerStats>;
   fatigueDelta: number;
   moraleDelta: number;
+  managerTrustDelta?: number;
   injured: boolean;
   injuryWeeks: number;
   message: string;
@@ -434,6 +451,7 @@ export interface MiniObjectiveReward {
   reputation?: number;
   money?: number;
   managerRelation?: number;
+  managerTrust?: number;
 }
 
 export interface MiniObjective {
@@ -1136,6 +1154,9 @@ export interface MatchResult {
   sponsorReport?: SponsorMatchReport;
   managerInstructionResult?: ManagerInstructionResult | null;
   halfTimeTacticUsed?: HalfTimeTacticId;
+  startsOnBench?: boolean;
+  subOnMinute?: number;
+  isPreSeasonTrial?: boolean;
 }
 
 export type MatchDecisionCategory =
@@ -1230,6 +1251,14 @@ export interface LiveMatchPlan {
   euroReputationBonus?: number;
   isClubCaptain?: boolean;
   managerInstruction?: ManagerInstruction | null;
+  isPreSeasonTrial?: boolean;
+  startsOnBench?: boolean;
+  subOnMinute?: number;
+  preSubScore?: {
+    team: number;
+    opp: number;
+    events: MatchEvent[];
+  };
 }
 
 export type ManagerInstructionContext = 'drawing' | 'leading_late' | 'trailing';
@@ -1325,7 +1354,9 @@ export interface MatchTacticalReport {
   goalsConcededSinceSwitch?: number;
   neglectStrikes?: number;
   subbedOffMinute?: number | null;
+  subbedOffReason?: SubbedOffReason;
   finalInstruction?: ManagerInstruction | null;
+  liveTactics?: LiveMatchTactics;
 }
 
 export interface ManagerInstructionResult {
@@ -1357,6 +1388,9 @@ export interface InteractiveMatchSummary {
   tacticalReport?: MatchTacticalReport;
   finalInstruction?: ManagerInstruction | null;
   subbedOffMinute?: number | null;
+  subbedOffReason?: SubbedOffReason;
+  matchInjuryWeeks?: number;
+  liveTactics?: LiveMatchTactics;
   instructionRatingApplied?: boolean;
 }
 
@@ -1562,12 +1596,26 @@ export interface CareerRival {
   lastSeasonSummary?: string;
 }
 
+export interface PreSeasonStats {
+  matchesPlayed: number;
+  goals: number;
+  assists: number;
+  ratings: number[];
+  trainingsDone: number;
+  agentMeetings: number;
+  scoutScore: number;
+}
+
 export interface CareerSave {
   version: number;
   season: number;
   week: number; // 1..24 per season
   totalWeeksInSeason: number;
   transferWindowOpen: boolean;
+  isFreeAgent?: boolean;
+  preSeasonWeek?: number; // -3, -2, -1 during pre-season; 0 when pre-season completes awaiting first signing
+  preSeasonRoutineDoneThisWeek?: boolean;
+  preSeasonStats?: PreSeasonStats;
   player: PlayerProfile;
   contract: Contract;
   standingsByLeague: Record<string, LeagueStandingRow[]>;

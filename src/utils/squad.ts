@@ -229,9 +229,10 @@ function clampVal(n: number, min: number, max: number) {
 
 export function generateClubSquad(
   clubId: string,
-  player: Pick<PlayerProfile, 'name' | 'primaryPos' | 'ovr' | 'avatar'>,
+  player: Pick<PlayerProfile, 'name' | 'primaryPos' | 'ovr' | 'avatar' | 'teammateRelation'>,
   startingChance = 68
 ): SquadTeammate[] {
+  if (clubId === 'free_agent') return [];
   const club = getClubById(clubId);
   const league = getLeagueById(club.leagueId);
   const rng = createSeededRng(`${club.id}_${league.id}`);
@@ -327,14 +328,15 @@ export function generateClubSquad(
 
     const ovr = clampVal(baseStrength + ovrOffset + posBias, 48, 94);
     const recentForm = Number((6.2 + (ovr - baseStrength) * 0.05 + rng() * 1.4).toFixed(1));
+    const baseRel = player.teammateRelation ?? 30;
     const isZoneMate =
       (POS_COMPATIBILITY[player.primaryPos] || []).includes(slot.position) && idx !== rivalIndex;
     const initialBond =
       idx === rivalIndex
-        ? clampVal(56 + Math.floor(rng() * 10), 45, 72)
+        ? clampVal(baseRel - 10 + Math.floor(rng() * 8), 10, 75)
         : isZoneMate
-        ? clampVal(73 + Math.floor(rng() * 10), 65, 86)
-        : clampVal(66 + Math.floor(rng() * 12), 58, 82);
+        ? clampVal(baseRel + 2 + Math.floor(rng() * 7), 15, 86)
+        : clampVal(baseRel - 3 + Math.floor(rng() * 8), 12, 82);
 
     return {
       id: `tm_${club.id}_${idx}_${squadNumber}`,
@@ -367,7 +369,7 @@ export function generateClubSquad(
     generated[captainIdx] = {
       ...generated[captainIdx],
       bondRole: 'captain',
-      bond: clampVal((generated[captainIdx].bond ?? 70) + 4, 50, 92),
+      bond: clampVal((generated[captainIdx].bond ?? (player.teammateRelation ?? 30)) + 3, 15, 92),
     };
   }
 
@@ -446,9 +448,17 @@ export function solveStartingXI(
     player.age >= 31 && player.lateCareerAdaptation
       ? Math.round(player.lateCareerAdaptation.startingChanceBonus * 0.45)
       : 0;
+  const roleEdge =
+    role === 'Key Player'
+      ? 6
+      : role === 'Starter'
+      ? 3
+      : role === 'Rotation'
+      ? 0
+      : -5;
   const userEffectiveScore =
     player.ovr +
-    (role === 'Key Player' ? 5 : role === 'Rotation' ? 1 : -4) +
+    roleEdge +
     (managerRelation - 65) * 0.12 +
     veteranAdaptationEdge -
     (player.injuryWeeks > 0 ? 40 : 0);
@@ -592,12 +602,12 @@ export function ensureSquadBonds(
 
     const defaultBond =
       resolvedRole === 'rival'
-        ? clampVal(baseRel - 14 + (idx % 5), 40, 82)
+        ? clampVal(baseRel - 10 + (idx % 5), 10, 82)
         : resolvedRole === 'captain'
-        ? clampVal(baseRel + 3, 45, 92)
+        ? clampVal(baseRel + 3, 15, 92)
         : resolvedRole === 'zone_partner'
-        ? clampVal(baseRel + 2 + ((idx % 4) - 1), 45, 92)
-        : clampVal(baseRel - 4 + (idx % 6), 42, 88);
+        ? clampVal(baseRel + 2 + ((idx % 4) - 1), 15, 92)
+        : clampVal(baseRel - 3 + (idx % 6), 12, 88);
 
     return {
       ...t,
@@ -704,17 +714,17 @@ export function updateSquadFormAfterMatch(
   bonusBondDelta = 0
 ): SquadTeammate[] {
   const winBoost = teamScore > opponentScore ? 0.35 : teamScore === opponentScore ? 0.05 : -0.35;
-  const matchBondShift = (teamScore > opponentScore ? 2 : teamScore === opponentScore ? 1 : -1) + bonusBondDelta;
+  const matchBondShift = (teamScore > opponentScore ? 1 : 0) + (bonusBondDelta > 0 ? 1 : 0) + (teamScore < opponentScore ? -1 : 0);
   return teammates.map((t) => {
     const isStarter = starterIds ? starterIds.has(t.id) : t.isStarter;
     const jitter = (Math.random() - 0.48) * 0.7;
     const nextForm = isStarter
       ? Math.max(5.4, Math.min(9.2, Number((t.recentForm * 0.65 + (6.8 + winBoost + jitter) * 0.35).toFixed(1))))
       : t.recentForm;
-    const baseBond = t.bond ?? 72;
+    const baseBond = t.bond ?? 30;
     const nextBond = isStarter
       ? clampVal(baseBond + matchBondShift, 5, 100)
-      : clampVal(baseBond + (matchBondShift > 0 ? 1 : 0), 5, 100);
+      : clampVal(baseBond + (matchBondShift > 1 ? 1 : 0), 5, 100);
     return {
       ...t,
       isStarter,

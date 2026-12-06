@@ -309,19 +309,20 @@ export function applySponsorWeeklyTick(save: CareerSave): {
     };
   });
 
-  if (weeklyRetainerPaid === 0 && weeklyRepGain === 0) {
+  const cappedWeeklyRepGain = Math.min(2, weeklyRepGain);
+  if (weeklyRetainerPaid === 0 && cappedWeeklyRepGain === 0) {
     return { nextSave: save, weeklyRetainerPaid: 0, weeklyRepGain: 0 };
   }
 
   return {
     weeklyRetainerPaid,
-    weeklyRepGain,
+    weeklyRepGain: cappedWeeklyRepGain,
     nextSave: {
       ...save,
       bankBalance: save.bankBalance + weeklyRetainerPaid,
       player: {
         ...save.player,
-        reputation: clamp((save.player.reputation ?? 40) + weeklyRepGain, 0, 100),
+        reputation: clamp((save.player.reputation ?? 10) + cappedWeeklyRepGain, 0, 100),
       },
       activeSponsors: updatedContracts,
     },

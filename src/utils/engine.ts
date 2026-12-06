@@ -1,5 +1,7 @@
 import {
   CLUBS,
+  FREE_AGENT_CLUB,
+  FREE_AGENT_LEAGUE,
   LEAGUES,
   getClubById,
   getClubsInLeague,
@@ -59,6 +61,7 @@ import {
   LifestyleAssetTier,
   LifestyleShopItem,
   LiveMatchPlan,
+  LiveMatchTactics,
   ManagerInstruction,
   ManagerInstructionContext,
   ManagerInstructionId,
@@ -104,6 +107,7 @@ import {
   PostMatchInterview,
   PostMatchInterviewOutcome,
   PostMatchSocialPost,
+  PreSeasonStats,
   SeasonAwardsCeremony,
   SeasonSummaryRecord,
   ShopPurchaseResult,
@@ -334,7 +338,9 @@ export function getEffectiveMatchPosition(save: CareerSave): {
   secondary: Position | null;
   usingProposedRole: boolean;
 } {
-  const unlocked = Boolean(save.contract.tacticalFreedomUnlocked) || (save.contract.managerRelation ?? 75) >= 100;
+  const unlocked =
+    Boolean(save.contract.tacticalFreedomUnlocked) ||
+    (save.contract.managerTrust ?? save.contract.managerRelation ?? 20) >= 100;
   if (unlocked && save.contract.preferredProposedPos) {
     return {
       primary: save.contract.preferredProposedPos,
@@ -387,10 +393,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'ไม่เสียประตูเพิ่มช่วงท้ายเกม (หรือสกัดบอล 2+ ครั้ง) และห้ามโดนใบแดง',
     reasonTemplateTh: 'ทีมกำลังขึ้นนำในช่วงท้ายเกม โค้ชสั่งให้ถอยลงมาช่วยเกมรับต่ำและรักษาระเบียบแนวรับให้เหนียวแน่น',
     targetCount: 2,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: -0.09,
       pressIntensityShift: -0.18,
@@ -410,10 +416,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'จ่ายบอลสำเร็จ 10+ ครั้ง, เสียบอลไม่เกิน 2 ครั้ง และไม่โดนคาดโทษ',
     reasonTemplateTh: 'นำอยู่ช่วงท้ายเกม โค้ชกำชับให้เน้นครองบอลดึงจังหวะ ถ่ายบอลสั้นปลอดภัยอย่าฝืนเลี้ยงจนเสียบอลง่าย',
     targetCount: 10,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: -0.04,
       pressIntensityShift: -0.12,
@@ -433,10 +439,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'สกัด/ตัดบอล 2+ ครั้ง และ 0 ใบเหลือง 0 ใบแดง',
     reasonTemplateTh: 'คู่แข่งเร่งเกมบุกช่วงท้าย โค้ชสั่งให้เข้าปะทะตัดเกมแดนกลางอย่างชาญฉลาด โดยต้องระวังไม่ให้โดนใบเหลือง/แดง',
     targetCount: 2,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: -0.05,
       pressIntensityShift: 0.08,
@@ -457,10 +463,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'สกัด/ตัดบอล 2+ ครั้ง และไม่เสียประตูเพิ่มช่วงท้ายเกม',
     reasonTemplateTh: 'คู่แข่งพยายามโยนบอลจากริมเส้น โค้ชสั่งให้คุณลงมาช่วยปิดช่องครอสด้านข้างจนจบเกม',
     targetCount: 2,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: -0.07,
       pressIntensityShift: -0.05,
@@ -481,10 +487,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'จ่ายบอลสำเร็จ 8+ ครั้ง (หรือมีส่วนร่วมประตู) และเสียบอลไม่เกิน 2 ครั้ง',
     reasonTemplateTh: 'ทีมต้องการประคองสกอร์นำ โค้ชสั่งให้คุณช่วยเก็บบอลแดนหน้า ดึงเวลาให้แนวรับได้หายใจ',
     targetCount: 8,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: -0.03,
       pressIntensityShift: -0.1,
@@ -510,10 +516,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     reasonTemplateTh: 'ทีมกำลังตกเป็นฝ่ายตามหลัง โค้ชสั่งให้ดันไลน์ขึ้นสูงและไล่เพรสซิ่งแดนบนอย่างดุดัน',
     targetCount: 2,
     ratingTarget: 7.0,
-    trustReward: 3,
+    trustReward: 2,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.085,
       pressIntensityShift: 0.28,
@@ -534,10 +540,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'ยิงประตูได้ 1+ ลูก หรือ ยิงเข้ากรอบ 2+ ครั้ง หรือ เติมเข้าเขตโทษ 3+ ครั้ง',
     reasonTemplateTh: 'ต้องทวงประตูคืนด่วน! โค้ชสั่งให้คุณเติมเกมรุกเข้ากรอบเขตโทษทุกจังหวะที่บอลถูกพาขึ้นหน้า',
     targetCount: 2,
-    trustReward: 3,
+    trustReward: 2,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.075,
       pressIntensityShift: 0.16,
@@ -558,10 +564,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'ยิงประตูได้ หรือ มีโอกาสยิงรวม 3+ ครั้ง (เข้ากรอบ 2+ ครั้ง)',
     reasonTemplateTh: 'เวลาเหลือน้อยและทีมยังตามอยู่ โค้ชสั่งให้กล้าตัดสินใจยิงประตูทันทีที่มีพื้นที่สับไก',
     targetCount: 3,
-    trustReward: 3,
+    trustReward: 2,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.065,
       pressIntensityShift: 0.14,
@@ -582,10 +588,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'แอสซิสต์ 1+ ครั้ง หรือ คีย์พาส 2+ ครั้ง หรือ จ่ายบอลสำเร็จ 12+ ครั้ง',
     reasonTemplateTh: 'คู่แข่งถอยรับแน่นเพื่อรักษาสกอร์ โค้ชสั่งให้เติมสุดเส้นริมขวา/ซ้ายเพื่อครอสบอลเจาะแนวรับ',
     targetCount: 2,
-    trustReward: 3,
+    trustReward: 2,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.07,
       pressIntensityShift: 0.14,
@@ -605,10 +611,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'จ่ายบอลสำเร็จ 12+ ครั้ง หรือ แอสซิสต์ / คีย์พาส 2+ ครั้ง',
     reasonTemplateTh: 'ทีมต้องการประตูตีเสมอ โค้ชสั่งให้เร่งสปีดบอลและกล้าจ่ายทะลุไลน์แนวตั้งขึ้นแดนหน้าทันที',
     targetCount: 12,
-    trustReward: 3,
+    trustReward: 2,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.06,
       pressIntensityShift: 0.16,
@@ -628,10 +634,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'สกัด/ตัดบอล 2+ ครั้ง และ จ่ายบอลสำเร็จ 8+ ครั้ง',
     reasonTemplateTh: 'โค้ชต้องการให้คุณเป็นจุดเปลี่ยนแดนกลาง—ชิงตัดบอลคืนให้ไวแล้วดีดบอลโต้กลับเร็วทันที',
     targetCount: 2,
-    trustReward: 3,
+    trustReward: 2,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.055,
       pressIntensityShift: 0.24,
@@ -657,10 +663,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     reasonTemplateTh: 'เกมยังเสมอกันอยู่ โค้ชมอบอิสระให้คุณส่องช่องว่างและจ่ายบอลทะลุช่องทำลายเกมรับคู่แข่ง',
     targetCount: 12,
     ratingTarget: 7.1,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.025,
       pressIntensityShift: 0.06,
@@ -682,10 +688,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     reasonTemplateTh: 'แนวรับคู่แข่งยืนคุมโซนเหนียวแน่น โค้ชสั่งให้กล้าเลี้ยงกินตัวดวล 1 ต่อ 1 กดดันหรือเรียกฟาวล์หน้ากรอบ',
     targetCount: 2,
     ratingTarget: 7.2,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.035,
       pressIntensityShift: 0.08,
@@ -707,10 +713,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     reasonTemplateTh: 'โค้ชสั่งให้คุณขยับหลอกดึงตัวประกบออกจากตำแหน่ง เพื่อเปิดช่องว่างให้เพื่อนสอดเข้าทำประตู',
     targetCount: 3,
     ratingTarget: 7.1,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.03,
       pressIntensityShift: 0.08,
@@ -731,10 +737,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'ยิงเข้ากรอบอย่างน้อย 2 ครั้ง หรือ ยิงประตูได้',
     reasonTemplateTh: 'โค้ชต้องการความเฉียบคมหน้าปากประตู สั่งให้คุณแทรกช่องฮาล์ฟสเปซและจบสกอร์ให้เด็ดขาด',
     targetCount: 2,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.04,
       pressIntensityShift: 0.1,
@@ -756,10 +762,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     reasonTemplateTh: 'โค้ชมอบบทบาทห้องเครื่องคุมจังหวะเกมและต่อบอลขับเคลื่อนทีมให้เหนือกว่าคู่แข่ง',
     targetCount: 12,
     ratingTarget: 7.3,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.015,
       pressIntensityShift: 0.04,
@@ -780,10 +786,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'สกัด/ตัดบอล 2+ ครั้ง (หรือ GK เซฟ) และทีมเสียไม่เกิน 1 ประตู',
     reasonTemplateTh: 'เกมรุกคู่แข่งอันตราย โค้ชฝากแนวรับให้คุมโซนหน้าเขตโทษและตัดจังหวะสุดท้ายให้เด็ดขาด',
     targetCount: 2,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: -0.04,
       pressIntensityShift: 0.05,
@@ -803,10 +809,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: '0 ใบเหลือง 0 ใบแดง และเสียบอลไม่เกิน 2 ครั้ง',
     reasonTemplateTh: 'ผู้ตัดสินเกมนี้เข้มงวดมาก โค้ชกำชับให้เล่นรัดกุม มีวินัย และห้ามเสียใบคาดโทษหรือเสียบอลโฉ่งฉ่าง',
     targetCount: 0,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: -0.02,
       pressIntensityShift: -0.08,
@@ -827,10 +833,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'สกัด/ตัดบอล 2+ ครั้ง และทีมครองบอล 48%+ (หรือจ่ายบอล 10+)',
     reasonTemplateTh: 'โค้ชวางกับดักเพรสซิ่งด้านข้าง สั่งให้คุณช่วยบีบมุมจ่ายและชิงบอลคืนในแดนกลาง',
     targetCount: 2,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.04,
       pressIntensityShift: 0.22,
@@ -851,10 +857,10 @@ const MANAGER_INSTRUCTIONS_CATALOG: readonly ManagerInstructionTemplate[] = [
     conditionLabelTh: 'จ่ายบอล 10+ ครั้ง และมีส่วนร่วมเกมรับ/รุก (สกัดหรือเข้ากรอบ 1+)',
     reasonTemplateTh: 'เกมแดนกลางเบียดกันสูสี โค้ชสั่งให้คุณวิ่งเชื่อมเกมทั้งรุกและรับแบบ Box-to-Box ตลอดเกม',
     targetCount: 10,
-    trustReward: 3,
+    trustReward: 1,
     ratingReward: 0.3,
-    moraleReward: 3,
-    trustPenalty: 4,
+    moraleReward: 2,
+    trustPenalty: 3,
     pitchBehavior: {
       lineHeightShift: 0.015,
       pressIntensityShift: 0.14,
@@ -950,7 +956,9 @@ export function getPreMatchManagerInstruction(
   const club = getClubById(save.contract.clubId);
   const league = getLeagueById(save.contract.leagueId);
   const opponent =
-    customOpponent ?? getScheduledMatchForClub(league.id, club.id, save.season, save.week).opponent;
+    customOpponent ??
+    getScheduledMatchForClub(league.id, club.id, save.season, save.week).opponent ??
+    FREE_AGENT_CLUB;
   const { primary: effPos } = getEffectiveMatchPosition(save);
 
   const seed = Math.abs(
@@ -1070,6 +1078,7 @@ export function evaluateManagerInstructionProgress(
   const concededSinceSwitch = rep?.goalsConcededSinceSwitch ?? params.goalsConceded;
   const neglectStrikes = rep?.neglectStrikes ?? 0;
   const subbedOffMinute = rep?.subbedOffMinute ?? null;
+  const subbedOffReason = rep?.subbedOffReason;
 
   let completed = false;
   let progressSummaryTh = '';
@@ -1185,6 +1194,39 @@ export function evaluateManagerInstructionProgress(
     }
   }
 
+  if (matchContext?.liveTactics) {
+    const lt = matchContext.liveTactics;
+    if (lt.mentality === 'attacking') {
+      if (option.actionKind === 'shoot' || option.actionKind === 'dribble' || option.actionKind === 'pass') {
+        halfTimeTacticBonusPct += 4;
+      } else if (prompt.category === 'DEFEND_DUEL' || prompt.category === 'GK_SAVE') {
+        halfTimeTacticBonusPct -= 4;
+      }
+    } else if (lt.mentality === 'defensive') {
+      if (
+        prompt.category === 'DEFEND_DUEL' ||
+        prompt.category === 'GK_SAVE' ||
+        option.actionKind === 'tackle' ||
+        option.actionKind === 'intercept' ||
+        option.actionKind === 'save'
+      ) {
+        halfTimeTacticBonusPct += 5;
+      } else if (option.actionKind === 'shoot') {
+        halfTimeTacticBonusPct -= 3;
+      }
+    }
+    if (lt.tackling === 'aggressive' && (option.actionKind === 'tackle' || option.actionKind === 'intercept')) {
+      halfTimeTacticBonusPct += 5;
+    } else if (lt.tackling === 'safe' && option.actionKind === 'tackle') {
+      halfTimeTacticBonusPct -= 3;
+    }
+    if (lt.passing === 'short' && option.actionKind === 'pass') {
+      halfTimeTacticBonusPct += 4;
+    } else if (lt.passing === 'long_counter' && (prompt.category === 'FINAL_PASS' || option.actionKind === 'dribble')) {
+      halfTimeTacticBonusPct += 3;
+    }
+  }
+
   // Detect neglect or opposite behavior
   const strikeLimit = params.isClubCaptain ? 3 : 2;
   const isCautiousOrder = CAUTIOUS_DISCIPLINE_IDS.has(instruction.id);
@@ -1192,7 +1234,11 @@ export function evaluateManagerInstructionProgress(
   let violationReasonTh: string | undefined;
 
   if (!completed) {
-    if (subbedOffMinute !== null && subbedOffMinute !== undefined) {
+    if (
+      subbedOffMinute !== null &&
+      subbedOffMinute !== undefined &&
+      (subbedOffReason === 'neglect' || !subbedOffReason)
+    ) {
       violated = true;
       violationReasonTh = `ละเลยคำสั่งข้างสนามซ้ำซากจนถูกโค้ชเปลี่ยนตัวออกในนาทีที่ ${subbedOffMinute}'`;
     } else if (isCautiousOrder && (playerYellows >= 1 || playerReds >= 1 || params.hasRedCard)) {
@@ -1252,15 +1298,15 @@ export function evaluateManagerInstructionResult(
   });
 
   const { completed, violated, progressSummaryTh, violationReasonTh } = evalOut;
-  const trustBefore = save.contract.managerRelation ?? 75;
+  const trustBefore = save.contract.managerTrust ?? save.contract.managerRelation ?? 20;
   const wasUnlocked = Boolean(save.contract.tacticalFreedomUnlocked) || trustBefore >= 100;
 
-  const rewardTrust = effectiveInstruction.trustReward || 3;
+  const rewardTrust = effectiveInstruction.trustReward || 1;
   const rewardRating = effectiveInstruction.ratingReward ?? 0.3;
-  // Non-captains take full -4 reprimand; captains keep slightly more manager trust (-3)
+  // Non-captains take full -3 reprimand; captains keep slightly more manager trust (-2)
   const penaltyTrust = isCaptain
-    ? Math.max(2, (effectiveInstruction.trustPenalty ?? 4) - 1)
-    : effectiveInstruction.trustPenalty ?? 4;
+    ? Math.max(2, (effectiveInstruction.trustPenalty ?? 3) - 1)
+    : effectiveInstruction.trustPenalty ?? 3;
 
   const trustAfter = completed
     ? clamp(trustBefore + rewardTrust, 0, 100)
@@ -1268,7 +1314,7 @@ export function evaluateManagerInstructionResult(
     ? clamp(trustBefore - penaltyTrust, 0, 100)
     : trustBefore;
   const trustDelta = trustAfter - trustBefore;
-  const moraleDelta = completed ? effectiveInstruction.moraleReward : violated ? -3 : 0;
+  const moraleDelta = completed ? effectiveInstruction.moraleReward : violated ? -2 : 0;
   const ratingDelta = completed ? rewardRating : 0;
   const unlockedNow = !wasUnlocked && trustAfter >= 100;
   const tacticalFreedomUnlocked = wasUnlocked || trustAfter >= 100;
@@ -1333,7 +1379,7 @@ export function evaluateManagerInstructionResult(
     },
     contract: {
       ...save.contract,
-      managerRelation: trustAfter,
+      managerTrust: trustAfter,
       tacticalFreedomUnlocked,
     },
     careerLogs:
@@ -1352,7 +1398,8 @@ export function proposeCoachTactics(
   }
 ): CareerSave {
   const canPropose =
-    Boolean(save.contract.tacticalFreedomUnlocked) || (save.contract.managerRelation ?? 75) >= 100;
+    Boolean(save.contract.tacticalFreedomUnlocked) ||
+    (save.contract.managerTrust ?? save.contract.managerRelation ?? 20) >= 100;
   if (!canPropose) return save;
 
   const logEntry: CareerLogEntry = {
@@ -1380,20 +1427,21 @@ export function proposeCoachTactics(
   };
 }
 
-export function getOpponentClubTactics(club: Club): { formation: FormationType; tactic: TacticalStyle } {
-  const hash = club.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+export function getOpponentClubTactics(club?: Club | null): { formation: FormationType; tactic: TacticalStyle } {
+  const safeClub = club ?? FREE_AGENT_CLUB;
+  const hash = safeClub.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
   const formations: FormationType[] = ['4-3-3', '4-2-3-1', '3-5-2', '4-4-2'];
   const formation =
-    club.attack >= club.defense + 3
+    safeClub.attack >= safeClub.defense + 3
       ? formations[hash % 2] // 4-3-3 or 4-2-3-1
-      : formations[(hash + club.prestige) % formations.length];
+      : formations[(hash + safeClub.prestige) % formations.length];
 
   const tactic: TacticalStyle =
-    club.prestige >= 76 && club.attack >= 74
+    safeClub.prestige >= 76 && safeClub.attack >= 74
       ? hash % 2 === 0
         ? 'high_press'
         : 'possession'
-      : club.defense > club.attack
+      : safeClub.defense > safeClub.attack
       ? 'counter'
       : (['possession', 'counter', 'high_press'] as TacticalStyle[])[hash % 3];
 
@@ -1448,17 +1496,287 @@ export function getClubReputationLabel(prestige: number): string {
   return 'สโมสรปั้นดาวรุ่ง';
 }
 
+export function normalizeSquadRole(role?: SquadRole | string | null): SquadRole {
+  if (role === 'Key Player' || role === 'Starter' || role === 'Rotation' || role === 'Reserve') {
+    return role;
+  }
+  return 'Reserve';
+}
+
+export interface SquadRoleTierMeta {
+  role: 'Reserve' | 'Rotation' | 'Starter' | 'Key Player';
+  tier: 1 | 2 | 3 | 4;
+  labelTh: string;
+  shortLabelTh: string;
+  descTh: string;
+}
+
+export const SQUAD_ROLE_TIERS: SquadRoleTierMeta[] = [
+  {
+    role: 'Reserve',
+    tier: 1,
+    labelTh: 'ตัวสำรอง (Reserve/Bench)',
+    shortLabelTh: 'ตัวสำรอง',
+    descTh: 'เริ่มต้นที่ม้านั่งสำรอง รอโอกาสลงช่วงครึ่งหลัง น.60–75 หรือบอลถ้วย',
+  },
+  {
+    role: 'Rotation',
+    tier: 2,
+    labelTh: 'ตัวหมุนเวียน (Rotation)',
+    shortLabelTh: 'ตัวหมุนเวียน',
+    descTh: 'สลับลงตัวจริงบางนัดและเป็นกำลังเสริมหลักข้างสนาม',
+  },
+  {
+    role: 'Starter',
+    tier: 3,
+    labelTh: 'ตัวจริง (Regular Starter)',
+    shortLabelTh: 'ตัวจริง',
+    descTh: 'ยึดตำแหน่ง 11 ตัวจริงสม่ำเสมอในเกมลีกและเกมสำคัญ',
+  },
+  {
+    role: 'Key Player',
+    tier: 4,
+    labelTh: 'ตัวหลักของทีม (Key Player)',
+    shortLabelTh: 'ตัวหลัก',
+    descTh: 'ซุปเปอร์สตาร์แกนหลักของแผนการเล่น การันตีลงสนามแทบทุกนัด',
+  },
+];
+
+export function getSquadRoleMeta(role?: SquadRole | string | null): SquadRoleTierMeta {
+  const norm = normalizeSquadRole(role);
+  return SQUAD_ROLE_TIERS.find((t) => t.role === norm) ?? SQUAD_ROLE_TIERS[0];
+}
+
+export function getSquadRoleLabelTh(role?: SquadRole | string | null): string {
+  return getSquadRoleMeta(role).labelTh;
+}
+
 export function calculateStartingChance(
   playerOvr: number,
   clubPrestige: number,
   role: SquadRole = 'Rotation',
   managerRelation: number = 75,
-  lateCareerAdaptationBonus: number = 0
+  lateCareerAdaptationBonus: number = 0,
+  matchSharpness?: number
 ): number {
+  const normRole = normalizeSquadRole(role);
   const gap = playerOvr - clubPrestige;
-  const roleBase = role === 'Key Player' ? 84 : role === 'Rotation' ? 62 : 38;
+  const roleBase =
+    normRole === 'Key Player'
+      ? 86
+      : normRole === 'Starter'
+      ? 74
+      : normRole === 'Rotation'
+      ? 54
+      : 30;
   const relationShift = (managerRelation - 65) * 0.25;
-  return clamp(roleBase + gap * 2.2 + relationShift + lateCareerAdaptationBonus, 12, 98);
+  const sharpnessShift =
+    typeof matchSharpness === 'number' ? (matchSharpness - 68) * 0.18 : 0;
+  return clamp(
+    roleBase + gap * 2.1 + relationShift + lateCareerAdaptationBonus + sharpnessShift,
+    12,
+    98
+  );
+}
+
+export interface SquadRoleProgressionInfo {
+  currentRole: 'Reserve' | 'Rotation' | 'Starter' | 'Key Player';
+  currentMeta: SquadRoleTierMeta;
+  tierIndex: number;
+  nextRole: 'Rotation' | 'Starter' | 'Key Player' | null;
+  nextMeta: SquadRoleTierMeta | null;
+  managerTrust: number;
+  trustRequiredForNext: number | null;
+  clubApps: number;
+  appsRequiredForNext: number | null;
+  ratingRequiredForNext: number | null;
+  startingChance: number;
+  avgRecentRating: number;
+  rivalOvr: number | null;
+  requirementHintTh: string;
+}
+
+export function getSquadRoleProgressionInfo(save: CareerSave): SquadRoleProgressionInfo {
+  const norm = normalizeSquadRole(save.contract.role) as 'Reserve' | 'Rotation' | 'Starter' | 'Key Player';
+  const tierIndex = SQUAD_ROLE_TIERS.findIndex((t) => t.role === norm);
+  const currentMeta = SQUAD_ROLE_TIERS[Math.max(0, tierIndex)];
+  const nextMeta =
+    tierIndex >= 0 && tierIndex < SQUAD_ROLE_TIERS.length - 1
+      ? SQUAD_ROLE_TIERS[tierIndex + 1]
+      : null;
+
+  const club = getClubById(save.contract.clubId);
+  const managerTrust = save.contract.managerTrust ?? save.contract.managerRelation ?? 20;
+  const startingChance = calculateStartingChance(
+    save.player.ovr,
+    club.prestige,
+    norm,
+    managerTrust,
+    save.player.lateCareerAdaptation?.startingChanceBonus ?? 0,
+    save.player.matchSharpness
+  );
+  const clubEntry = save.clubStatsByClub?.[club.id];
+  const clubApps = clubEntry ? clubEntry.apps : save.player.seasonApps;
+  const shortRatings = (
+    save.player.recentMatchRatings?.length
+      ? save.player.recentMatchRatings
+      : save.player.seasonRatings
+  )
+    .slice(-6)
+    .filter((r) => r > 0);
+  const halfSeasonRatings = (
+    save.player.seasonRatings.length >= 8
+      ? save.player.seasonRatings.slice(-14)
+      : save.player.recentMatchRatings?.length
+      ? save.player.recentMatchRatings
+      : save.player.seasonRatings
+  ).filter((r) => r > 0);
+
+  const avgShortRating =
+    shortRatings.length > 0
+      ? Number((shortRatings.reduce((a, b) => a + b, 0) / shortRatings.length).toFixed(2))
+      : 0;
+  const avgHalfSeasonRating =
+    halfSeasonRatings.length > 0
+      ? Number((halfSeasonRatings.reduce((a, b) => a + b, 0) / halfSeasonRatings.length).toFixed(2))
+      : 0;
+  const avgRecentRating = norm === 'Reserve' ? avgShortRating : avgHalfSeasonRating;
+
+  const rival = findDirectPositionRival(save.player, save.clubSquad ?? []);
+  const rivalOvr = rival ? rival.ovr : club.prestige;
+
+  const totalWeeks = Math.max(24, save.totalWeeksInSeason || 30);
+  const rotationMinApps = 6;
+  const starterMinApps = Math.max(12, Math.min(16, Math.round(totalWeeks * 0.45)));
+  const keyMinApps = Math.max(22, Math.round(totalWeeks * 0.72));
+
+  let trustRequiredForNext: number | null = null;
+  let appsRequiredForNext: number | null = null;
+  let ratingRequiredForNext: number | null = null;
+  let requirementHintTh = 'คุณยึดสถานะตัวหลักสูงสุดของสโมสรแล้ว รักษาฟอร์มและความไว้ใจจากโค้ชต่อเนื่อง';
+
+  if (norm === 'Reserve') {
+    trustRequiredForNext = 38;
+    appsRequiredForNext = rotationMinApps;
+    ratingRequiredForNext = 6.6;
+    requirementHintTh = `ลงเล่น ${clubApps}/${rotationMinApps} นัด · ไว้ใจโค้ช ${managerTrust}/38 · เรตติ้งเฉลี่ย ≥ 6.60 (ปัจจุบัน ${avgRecentRating.toFixed(2)})`;
+  } else if (norm === 'Rotation') {
+    trustRequiredForNext = 58;
+    appsRequiredForNext = starterMinApps;
+    ratingRequiredForNext = 6.95;
+    const minStarterOvr = Math.max(54, rivalOvr - 3);
+    requirementHintTh = `ลงเล่นครึ่งซีซั่น ${clubApps}/${starterMinApps} นัด · ไว้ใจโค้ช ${managerTrust}/58 · เรตติ้ง ≥ 6.95 (${avgRecentRating.toFixed(2)}) · OVR ≥ ${minStarterOvr}`;
+  } else if (norm === 'Starter') {
+    trustRequiredForNext = 78;
+    appsRequiredForNext = keyMinApps;
+    ratingRequiredForNext = 7.25;
+    requirementHintTh = `ลงเล่น ${clubApps}/${keyMinApps} นัด · ไว้ใจโค้ช ${managerTrust}/78 · เรตติ้ง ≥ 7.25 (${avgRecentRating.toFixed(2)}) · OVR ≥ ${club.prestige}`;
+  }
+
+  return {
+    currentRole: norm,
+    currentMeta,
+    tierIndex: Math.max(0, tierIndex),
+    nextRole: (nextMeta?.role as 'Rotation' | 'Starter' | 'Key Player' | undefined) ?? null,
+    nextMeta,
+    managerTrust,
+    trustRequiredForNext,
+    clubApps,
+    appsRequiredForNext,
+    ratingRequiredForNext,
+    startingChance,
+    avgRecentRating,
+    rivalOvr,
+    requirementHintTh,
+  };
+}
+
+export function evaluateSquadRoleProgression(
+  save: CareerSave,
+  _latestMatchRating?: number
+): { nextSave: CareerSave; promotedTo: SquadRole | null } {
+  if (save.isFreeAgent || resolveClubId(save.contract.clubId) === 'free_agent') {
+    return { nextSave: save, promotedTo: null };
+  }
+  const club = getClubById(save.contract.clubId);
+  const info = getSquadRoleProgressionInfo(save);
+  const curRole = info.currentRole;
+  const trust = info.managerTrust;
+  const rivalOvr = info.rivalOvr ?? club.prestige;
+
+  const shortRatedCount = (
+    save.player.recentMatchRatings?.length
+      ? save.player.recentMatchRatings
+      : save.player.seasonRatings
+  )
+    .slice(-6)
+    .filter((r) => r > 0).length;
+  const longRatedCount = (
+    save.player.seasonRatings.length >= 8
+      ? save.player.seasonRatings.slice(-14)
+      : save.player.recentMatchRatings?.length
+      ? save.player.recentMatchRatings
+      : save.player.seasonRatings
+  ).filter((r) => r > 0).length;
+
+  let promotedTo: SquadRole | null = null;
+  if (
+    curRole === 'Reserve' &&
+    info.clubApps >= (info.appsRequiredForNext ?? 6) &&
+    trust >= (info.trustRequiredForNext ?? 38) &&
+    shortRatedCount >= 5 &&
+    info.avgRecentRating >= (info.ratingRequiredForNext ?? 6.6)
+  ) {
+    promotedTo = 'Rotation';
+  } else if (
+    curRole === 'Rotation' &&
+    info.clubApps >= (info.appsRequiredForNext ?? 14) &&
+    trust >= (info.trustRequiredForNext ?? 58) &&
+    longRatedCount >= 8 &&
+    info.avgRecentRating >= (info.ratingRequiredForNext ?? 6.95) &&
+    save.player.ovr >= Math.max(54, rivalOvr - 3)
+  ) {
+    promotedTo = 'Starter';
+  } else if (
+    curRole === 'Starter' &&
+    info.clubApps >= (info.appsRequiredForNext ?? 22) &&
+    trust >= (info.trustRequiredForNext ?? 78) &&
+    longRatedCount >= 10 &&
+    info.avgRecentRating >= (info.ratingRequiredForNext ?? 7.25) &&
+    save.player.ovr >= club.prestige
+  ) {
+    promotedTo = 'Key Player';
+  }
+
+  if (!promotedTo) {
+    return { nextSave: save, promotedTo: null };
+  }
+
+  const nextMeta = getSquadRoleMeta(promotedTo);
+  const roleLog: CareerLogEntry = {
+    id: `role_up_${save.season}_${save.week}_${Date.now()}`,
+    season: save.season,
+    week: save.week,
+    type: 'OBJECTIVE',
+    text: `เลื่อนบทบาทในทีม! โค้ช ${club.name} ไว้ใจดันคุณขึ้นเป็น "${nextMeta.labelTh}" หลังลงเล่น ${info.clubApps} นัด (ความไว้ใจ ${trust}/100)`,
+  };
+
+  return {
+    promotedTo,
+    nextSave: {
+      ...save,
+      contract: {
+        ...save.contract,
+        role: promotedTo,
+      },
+      player: {
+        ...save.player,
+        morale: clamp(save.player.morale + 2, 0, 100),
+        reputation: clamp((save.player.reputation ?? 10) + 1, 0, 100),
+      },
+      careerLogs: [roleLog, ...save.careerLogs].slice(0, 60),
+    },
+  };
 }
 
 export const POSITION_OVR_WEIGHTS: Record<Position, Record<keyof PlayerStats, number>> = {
@@ -1969,7 +2287,7 @@ export function getAgeCurveProfile(age: number): AgeCurveProfile {
 export function getWeeklyAssetReputationBonus(player: PlayerProfile): number {
   const assets = player.ownedAssets || [];
   if (assets.length === 0) return 0;
-  return Math.min(6, assets.reduce((sum, a) => sum + a.weeklyReputationGain, 0));
+  return Math.min(2, assets.reduce((sum, a) => sum + a.weeklyReputationGain, 0));
 }
 
 export function createEmptyIntlCareer(): InternationalCareerRecord {
@@ -2438,25 +2756,18 @@ export function createNewCareer(
   > & { starterClubId?: string }
 ): CareerSave {
   const { starterClubId, ...cleanProfileInput } = profileInput;
+  void starterClubId;
   const ovr = calculateOvr(cleanProfileInput.stats, cleanProfileInput.primaryPos);
   const potential = clamp(ovr + (25 - Math.min(24, cleanProfileInput.age)) * 2 + 8, ovr + 6, 96);
-  const resolvedStarterClub = starterClubId ? CLUBS.find((c) => c.id === starterClubId) : undefined;
-  const { club, league } = resolvedStarterClub
-    ? { club: resolvedStarterClub, league: getLeagueById(resolvedStarterClub.leagueId) }
-    : pickStarterClub(cleanProfileInput.nationalityCode, ovr);
-  const leagueTotalMatches = getLeagueTotalMatches(league.id);
-  const annualWageScale = Math.max(0.75, Math.min(1.0, 26 / leagueTotalMatches));
-  const wageWeekly = Math.max(
-    850,
-    Math.round((league.avgWeeklyWage * club.wageBudgetTier * 0.75 * annualWageScale) / 50) * 50
-  );
+  const club = FREE_AGENT_CLUB;
+  const league = FREE_AGENT_LEAGUE;
 
   const player: PlayerProfile = {
     ...cleanProfileInput,
     ovr,
     potential,
-    fatigue: 12,
-    morale: 82,
+    fatigue: 10,
+    morale: 78,
     injuryWeeks: 0,
     careerApps: 0,
     careerGoals: 0,
@@ -2469,7 +2780,7 @@ export function createNewCareer(
     careerBestRating: 0,
     careerHatTricks: 0,
     careerBigMatchWins: 0,
-    careerClubsPlayed: [club.id],
+    careerClubsPlayed: [],
     seasonApps: 0,
     seasonGoals: 0,
     seasonAssists: 0,
@@ -2477,8 +2788,8 @@ export function createNewCareer(
     seasonRatings: [],
     recentMatchRatings: [],
     trainedThisWeek: false,
-    teammateRelation: 76,
-    reputation: clamp(ovr - 12, 22, 85),
+    teammateRelation: 30,
+    reputation: clamp(Math.round(5 + Math.max(0, ovr - 58) * 0.4), 5, 10),
     unlockedTraitIds: [],
     equippedGear: [],
     personalStaff: [],
@@ -2491,36 +2802,48 @@ export function createNewCareer(
     isClubCaptain: false,
     longevityPrograms: [],
     lateCareerAdaptation: null,
+    matchSharpness: 42,
   };
 
   const contract: Contract = {
     clubId: club.id,
     leagueId: league.id,
-    wageWeekly,
-    appearanceBonus: Math.round((wageWeekly * 0.12) / 50) * 50,
-    goalBonus: Math.round((wageWeekly * 0.18) / 50) * 50,
-    yearsLeft: 2,
-    role: ovr >= club.prestige + 6 ? 'Key Player' : ovr >= club.prestige - 2 ? 'Rotation' : 'Prospect',
-    releaseClause: Math.round((wageWeekly * 52 * 4.5) / 1000) * 1000,
+    wageWeekly: 0,
+    appearanceBonus: 0,
+    goalBonus: 0,
+    yearsLeft: 0,
+    role: 'Reserve',
+    releaseClause: 0,
     transferListed: false,
     transferRequested: false,
-    managerRelation: 76,
-    boardRelation: 76,
+    managerTrust: 20,
+    managerRelation: 25,
+    boardRelation: 30,
     seasonsAtCurrentClub: 0,
     loanFromClubId: null,
   };
 
-  const starterChance = calculateStartingChance(ovr, club.prestige, contract.role, 76);
-  const initialSquad = generateClubSquad(club.id, player, starterChance);
   const initialStandings = createInitialStandings();
-  const initialEuropean = createEuropeanSeasonState(1, initialStandings, leagueTotalMatches);
+  const initialEuropean = createEuropeanSeasonState(1, initialStandings, 30);
 
   const initialSave: CareerSave = {
     version: 2,
     season: 1,
     week: 1,
-    totalWeeksInSeason: leagueTotalMatches,
+    totalWeeksInSeason: 30,
     transferWindowOpen: false,
+    isFreeAgent: true,
+    preSeasonWeek: -3,
+    preSeasonRoutineDoneThisWeek: false,
+    preSeasonStats: {
+      matchesPlayed: 0,
+      goals: 0,
+      assists: 0,
+      ratings: [],
+      trainingsDone: 0,
+      agentMeetings: 0,
+      scoutScore: 45,
+    },
     player,
     contract,
     standingsByLeague: initialStandings,
@@ -2528,17 +2851,17 @@ export function createNewCareer(
     lastMatch: null,
     careerLogs: [
       {
-        id: 'init_1',
+        id: 'init_fa_1',
         season: 1,
         week: 1,
-        type: 'TRANSFER',
-        text: `เซ็นสัญญาอาชีพฉบับแรกกับ ${club.name} (${league.name}) ค่าเหนื่อย €${wageWeekly.toLocaleString()}/สัปดาห์`,
+        type: 'OBJECTIVE',
+        text: `เริ่มต้นอาชีพในฐานะนักเตะไร้สังกัด (Free Agent) — เข้าแคมป์ปรีซีซั่น 3 สัปดาห์ (W-3 ถึง W-1) เรียกความฟิตและลงคัดตัวโชว์ฟอร์มให้เข้าตาแมวมอง`,
       },
     ],
-    bankBalance: 15000,
+    bankBalance: 5000,
     teamFormation: '4-3-3',
     teamTactic: 'possession',
-    clubSquad: initialSquad,
+    clubSquad: [],
     autoTrainingEnabled: false,
     completedObjectivesCount: 0,
     lastCompletedObjective: null,
@@ -2561,23 +2884,13 @@ export function createNewCareer(
     personalAgent: null,
     activeSponsors: [],
     pendingCaptaincyEvent: null,
-    clubStatsByClub: {
-      [club.id]: createEmptyClubCareerStats(club.id, 1),
-    },
-    clubRecordsByClub: {
-      [club.id]: generateClubRecordBook(club.id, player.name),
-    },
+    clubStatsByClub: {},
+    clubRecordsByClub: {},
     pendingClubRecordAlerts: [],
-    careerRival: generateCareerRival(player, contract, 1),
+    careerRival: null,
   };
 
-  const hydratedInitial: CareerSave = {
-    ...initialSave,
-    weeklyEvents: generateWeeklyOffPitchEvents(initialSave),
-    miniObjective: generateMiniObjective(initialSave),
-  };
-
-  return evaluatePlayerTraits(hydratedInitial, { silent: true });
+  return evaluatePlayerTraits(initialSave, { silent: true });
 }
 
 export function simulateClubMatch(home: Club, away: Club): { homeGoals: number; awayGoals: number } {
@@ -2656,7 +2969,13 @@ export function getScheduledMatchForClub(
   week: number
 ): { opponent: Club; isHome: boolean } {
   const resolvedClubId = resolveClubId(clubId);
+  if (leagueId === 'free_agent' || resolvedClubId === 'free_agent') {
+    return { opponent: FREE_AGENT_CLUB, isHome: true };
+  }
   const clubs = getClubsInLeague(leagueId);
+  if (clubs.length === 0) {
+    return { opponent: FREE_AGENT_CLUB, isHome: true };
+  }
   const fixtures = getRoundFixtures(clubs, season, week);
   for (const fx of fixtures) {
     if (fx.home.id === resolvedClubId) {
@@ -2667,7 +2986,7 @@ export function getScheduledMatchForClub(
     }
   }
   const others = clubs.filter((c) => c.id !== resolvedClubId);
-  return { opponent: others[0] || clubs[0], isHome: week % 2 === 1 };
+  return { opponent: others[0] || clubs[0] || FREE_AGENT_CLUB, isHome: week % 2 === 1 };
 }
 
 export function sortStandingsRows(rows: LeagueStandingRow[]): LeagueStandingRow[] {
@@ -2767,8 +3086,13 @@ function recordFixtureResult(
 }
 
 export function migrateSave(raw: CareerSave): CareerSave {
-  const resolvedContractClub = getClubById(resolveClubId(raw.contract.clubId));
-  const expectedTotalWeeks = getLeagueTotalMatches(resolvedContractClub.leagueId);
+  const isFreeAgent = Boolean(raw.isFreeAgent || raw.contract.clubId === 'free_agent');
+  const resolvedContractClub = isFreeAgent
+    ? FREE_AGENT_CLUB
+    : getClubById(resolveClubId(raw.contract.clubId));
+  const expectedTotalWeeks = isFreeAgent
+    ? raw.totalWeeksInSeason || 30
+    : getLeagueTotalMatches(resolvedContractClub.leagueId);
   let playerLeagueScheduleChanged = false;
 
   const mergedStandings: Record<string, LeagueStandingRow[]> = {};
@@ -2789,7 +3113,7 @@ export function migrateSave(raw: CareerSave): CareerSave {
       rawRows.length !== currentClubs.length || seenSavedIds.size !== currentClubs.length;
 
     if (teamCountMismatch) {
-      if (league.id === resolvedContractClub.leagueId) {
+      if (!isFreeAgent && league.id === resolvedContractClub.leagueId) {
         playerLeagueScheduleChanged = true;
       }
       mergedStandings[league.id] = normalizeLeagueStandings(league.id, []);
@@ -2812,17 +3136,20 @@ export function migrateSave(raw: CareerSave): CareerSave {
     ...raw.contract,
     clubId: resolvedContractClub.id,
     leagueId: resolvedContractClub.leagueId,
+    role: normalizeSquadRole(raw.contract.role),
     appearanceBonus:
       raw.contract.appearanceBonus ?? Math.round((raw.contract.wageWeekly * 0.12) / 50) * 50,
     goalBonus: raw.contract.goalBonus ?? Math.round((raw.contract.wageWeekly * 0.18) / 50) * 50,
-    managerRelation: raw.contract.managerRelation ?? 75,
-    boardRelation: raw.contract.boardRelation ?? 75,
+    managerTrust: raw.contract.managerTrust ?? (isFreeAgent ? 20 : raw.contract.managerRelation ?? 75),
+    managerRelation: raw.contract.managerRelation ?? (isFreeAgent ? 25 : 75),
+    boardRelation: raw.contract.boardRelation ?? (isFreeAgent ? 30 : 75),
     seasonsAtCurrentClub:
       typeof raw.contract.seasonsAtCurrentClub === 'number'
         ? raw.contract.seasonsAtCurrentClub
         : inferredSeasonsAtClub,
     tacticalFreedomUnlocked:
-      Boolean(raw.contract.tacticalFreedomUnlocked) || (raw.contract.managerRelation ?? 75) >= 100,
+      Boolean(raw.contract.tacticalFreedomUnlocked) ||
+      (raw.contract.managerTrust ?? raw.contract.managerRelation ?? 75) >= 100,
     preferredProposedPos: raw.contract.preferredProposedPos ?? null,
     loanFromClubId: raw.contract.loanFromClubId ? resolveClubId(raw.contract.loanFromClubId) : null,
   };
@@ -2831,7 +3158,7 @@ export function migrateSave(raw: CareerSave): CareerSave {
   const migratedOffers: TransferOffer[] = [];
   for (const o of raw.pendingOffers || []) {
     const offerClub = getClubById(resolveClubId(o.clubId));
-    const isRenewal = Boolean(o.isRenewal && offerClub.id === resolvedContractClub.id);
+    const isRenewal = Boolean(!isFreeAgent && o.isRenewal && offerClub.id === resolvedContractClub.id);
     const dedupKey = isRenewal ? `renewal_${offerClub.id}` : offerClub.id;
     if (seenOfferClubs.has(dedupKey) || (!isRenewal && offerClub.id === resolvedContractClub.id)) {
       continue;
@@ -2841,6 +3168,7 @@ export function migrateSave(raw: CareerSave): CareerSave {
       ...o,
       clubId: offerClub.id,
       leagueId: offerClub.leagueId,
+      role: normalizeSquadRole(o.role),
       isRenewal,
       offerType: o.offerType ?? 'transfer',
       appearanceBonus: o.appearanceBonus ?? Math.round((o.wageWeekly * 0.12) / 50) * 50,
@@ -2870,10 +3198,12 @@ export function migrateSave(raw: CareerSave): CareerSave {
     ? raw.player.seasonRatings
     : [];
   const rawClubsPlayed = Array.isArray(raw.player.careerClubsPlayed)
-    ? raw.player.careerClubsPlayed.map((cid) => resolveClubId(cid))
+    ? raw.player.careerClubsPlayed.map((cid) => resolveClubId(cid)).filter((cid) => cid !== 'free_agent')
     : [];
   const clubsPlayedSet = new Set<string>(rawClubsPlayed);
-  clubsPlayedSet.add(resolvedContractClub.id);
+  if (!isFreeAgent && resolvedContractClub.id !== 'free_agent') {
+    clubsPlayedSet.add(resolvedContractClub.id);
+  }
 
   const migratedTraits: UnlockedTrait[] = (raw.unlockedTraits || [])
     .filter((t) => t && typeof t.id === 'string')
@@ -2904,8 +3234,12 @@ export function migrateSave(raw: CareerSave): CareerSave {
     careerClubsPlayed: Array.from(clubsPlayedSet),
     seasonMotm: raw.player.seasonMotm ?? (raw.lastMatch?.motm ? 1 : 0),
     seasonRatings: existingSeasonRatings,
-    teammateRelation: raw.player.teammateRelation ?? 75,
-    reputation: raw.player.reputation ?? clamp((raw.player.ovr || 65) - 10, 20, 90),
+    teammateRelation: raw.player.teammateRelation ?? (isFreeAgent ? 30 : 75),
+    reputation:
+      raw.player.reputation ??
+      (isFreeAgent
+        ? clamp(Math.round(5 + Math.max(0, (raw.player.ovr || 62) - 58) * 0.4), 5, 10)
+        : clamp((raw.player.ovr || 65) - 10, 20, 90)),
     trainingBoostActive: Boolean(raw.player.trainingBoostActive),
     injuryShieldActive: Boolean(raw.player.injuryShieldActive),
     unlockedTraitIds: migratedTraitIds,
@@ -2958,6 +3292,7 @@ export function migrateSave(raw: CareerSave): CareerSave {
     recentMatchRatings: Array.isArray(raw.player.recentMatchRatings)
       ? raw.player.recentMatchRatings.slice(-10)
       : existingSeasonRatings.slice(-10),
+    matchSharpness: raw.player.matchSharpness ?? (isFreeAgent ? 45 : 78),
   };
 
   const seenRumorClubs = new Set<string>();
@@ -2973,6 +3308,7 @@ export function migrateSave(raw: CareerSave): CareerSave {
       ...r,
       clubId: rumorClub.id,
       leagueId: rumorClub.leagueId,
+      estimatedRole: normalizeSquadRole(r.estimatedRole),
     });
   }
 
@@ -2992,22 +3328,27 @@ export function migrateSave(raw: CareerSave): CareerSave {
       clubId: m.clubId ? resolveClubId(m.clubId) : resolvedContractClub.id,
     }));
 
-  const baseSquad =
-    raw.clubSquad && raw.clubSquad.length >= 15
-      ? raw.clubSquad
-      : generateClubSquad(
-          resolvedContractClub.id,
-          migratedPlayer,
-          calculateStartingChance(
-            migratedPlayer.ovr,
-            resolvedContractClub.prestige,
-            migratedContract.role,
-            migratedContract.managerRelation ?? 75
-          )
-        );
-  const migratedSquad = ensureSquadBonds(migratedPlayer, baseSquad);
+  const baseSquad = isFreeAgent
+    ? []
+    : raw.clubSquad && raw.clubSquad.length >= 15
+    ? raw.clubSquad
+    : generateClubSquad(
+        resolvedContractClub.id,
+        migratedPlayer,
+        calculateStartingChance(
+          migratedPlayer.ovr,
+          resolvedContractClub.prestige,
+          migratedContract.role,
+          migratedContract.managerTrust ?? migratedContract.managerRelation ?? 20,
+          migratedPlayer.lateCareerAdaptation?.startingChanceBonus ?? 0,
+          migratedPlayer.matchSharpness
+        )
+      );
+  const migratedSquad = isFreeAgent ? [] : ensureSquadBonds(migratedPlayer, baseSquad);
 
-  const migratedWeek = playerLeagueScheduleChanged
+  const migratedWeek = isFreeAgent
+    ? 1
+    : playerLeagueScheduleChanged
     ? 1
     : clamp(raw.week || 1, 1, expectedTotalWeeks);
 
@@ -3031,11 +3372,31 @@ export function migrateSave(raw: CareerSave): CareerSave {
     raw.europeanCompetitions.championsCup?.groups?.length === 8 &&
     raw.europeanCompetitions.europaCup?.groups?.length === 8;
 
+  const migratedPreSeasonWeek = isFreeAgent
+    ? raw.preSeasonWeek !== undefined
+      ? clamp(raw.preSeasonWeek, -3, 0)
+      : -3
+    : undefined;
+
   const migratedSave: CareerSave = {
     ...raw,
     version: 2,
     week: migratedWeek,
     totalWeeksInSeason: expectedTotalWeeks,
+    isFreeAgent,
+    preSeasonWeek: migratedPreSeasonWeek,
+    preSeasonRoutineDoneThisWeek: isFreeAgent ? Boolean(raw.preSeasonRoutineDoneThisWeek) : false,
+    preSeasonStats: isFreeAgent
+      ? {
+          matchesPlayed: raw.preSeasonStats?.matchesPlayed ?? 0,
+          goals: raw.preSeasonStats?.goals ?? 0,
+          assists: raw.preSeasonStats?.assists ?? 0,
+          ratings: Array.isArray(raw.preSeasonStats?.ratings) ? raw.preSeasonStats.ratings : [],
+          trainingsDone: raw.preSeasonStats?.trainingsDone ?? 0,
+          agentMeetings: raw.preSeasonStats?.agentMeetings ?? 0,
+          scoutScore: raw.preSeasonStats?.scoutScore ?? 45,
+        }
+      : raw.preSeasonStats,
     player: migratedPlayer,
     contract: migratedContract,
     standingsByLeague: mergedStandings,
@@ -3080,17 +3441,18 @@ export function migrateSave(raw: CareerSave): CareerSave {
     personalAgent: raw.personalAgent ?? null,
     activeSponsors: sanitizeActiveSponsors(raw.activeSponsors),
     pendingCaptaincyEvent: raw.pendingCaptaincyEvent ?? null,
-    careerRival:
-      raw.careerRival && raw.careerRival.clubId
-        ? {
-            ...raw.careerRival,
-            clubId: resolveClubId(raw.careerRival.clubId),
-            leagueId: getClubById(resolveClubId(raw.careerRival.clubId)).leagueId,
-            individualAwardTitles: Array.isArray(raw.careerRival.individualAwardTitles)
-              ? raw.careerRival.individualAwardTitles
-              : [],
-          }
-        : generateCareerRival(migratedPlayer, migratedContract, currentSeasonNum),
+    careerRival: isFreeAgent
+      ? null
+      : raw.careerRival && raw.careerRival.clubId
+      ? {
+          ...raw.careerRival,
+          clubId: resolveClubId(raw.careerRival.clubId),
+          leagueId: getClubById(resolveClubId(raw.careerRival.clubId)).leagueId,
+          individualAwardTitles: Array.isArray(raw.careerRival.individualAwardTitles)
+            ? raw.careerRival.individualAwardTitles
+            : [],
+        }
+      : generateCareerRival(migratedPlayer, migratedContract, currentSeasonNum),
     weeklyEvents:
       raw.weeklyEvents && raw.weeklyEvents.length >= 4
         ? raw.weeklyEvents
@@ -3102,11 +3464,15 @@ export function migrateSave(raw: CareerSave): CareerSave {
 
   let hydratedSave: CareerSave = {
     ...migratedSave,
-    weeklyEvents: migratedSave.weeklyEvents ?? generateWeeklyOffPitchEvents(migratedSave),
-    miniObjective: raw.miniObjective ?? generateMiniObjective(migratedSave),
+    weeklyEvents: isFreeAgent
+      ? []
+      : migratedSave.weeklyEvents ?? generateWeeklyOffPitchEvents(migratedSave),
+    miniObjective: isFreeAgent
+      ? undefined
+      : raw.miniObjective ?? generateMiniObjective(migratedSave),
   };
 
-  if (!hasValidEuroState && migratedWeek > 1) {
+  if (!isFreeAgent && !hasValidEuroState && migratedWeek > 1) {
     hydratedSave = syncEuropeanCompetitionsToWeek(hydratedSave, migratedWeek, true);
   }
 
@@ -3289,12 +3655,14 @@ export function performTraining(
     const fatigueDrop =
       (intensity === 'light' ? 24 : intensity === 'normal' ? 32 : 40) + staffExtraDrop;
     const nextFatigue = clamp(player.fatigue - fatigueDrop, 0, 100);
-    const nextMorale = clamp(player.morale + 6, 0, 100);
+    const nextMorale = clamp(player.morale + 2, 0, 100);
+    const nextSharpness = clamp((player.matchSharpness ?? 65) + 2, 0, 100);
     return {
       updatedPlayer: {
         ...player,
         fatigue: nextFatigue,
         morale: nextMorale,
+        matchSharpness: nextSharpness,
         trainedThisWeek: true,
       },
       outcome: {
@@ -3423,6 +3791,10 @@ export function performTraining(
   }
   const buffNote = noteParts.length > 0 ? ` (${noteParts.join(' · ')})` : '';
 
+  const sharpnessGain = intensity === 'intense' ? 9 : intensity === 'normal' ? 7 : 5;
+  const nextSharpness = clamp((player.matchSharpness ?? 65) + sharpnessGain, 0, 100);
+
+  const trainingMoraleGain = Math.min(2, 1 + (staffSummary.activeStaff.length > 0 ? 1 : 0));
   return {
     updatedPlayer: {
       ...player,
@@ -3430,11 +3802,8 @@ export function performTraining(
       ovr: nextOvr,
       peakOvr: Math.max(player.peakOvr ?? player.ovr, nextOvr),
       fatigue: clamp(projectedFatigue, 0, 100),
-      morale: clamp(
-        player.morale + (intensity === 'intense' ? 1 : 3) + (staffSummary.activeStaff.length > 0 ? 1 : 0),
-        0,
-        100
-      ),
+      morale: clamp(player.morale + trainingMoraleGain, 0, 100),
+      matchSharpness: nextSharpness,
       trainedThisWeek: true,
       trainingBoostActive: false,
       injuryShieldActive: false,
@@ -3444,7 +3813,7 @@ export function performTraining(
       intensity,
       statDelta: { [focus]: actualGain },
       fatigueDelta: fatigueGain,
-      moraleDelta: (intensity === 'intense' ? 1 : 3) + (staffSummary.activeStaff.length > 0 ? 1 : 0),
+      moraleDelta: trainingMoraleGain,
       injured: false,
       injuryWeeks: 0,
       message:
@@ -3460,6 +3829,7 @@ function formatObjectiveRewardLabel(reward: MiniObjectiveReward): string {
   if (reward.money) parts.push(`+€${reward.money.toLocaleString()}`);
   if (reward.morale) parts.push(`+${reward.morale} ขวัญ`);
   if (reward.reputation) parts.push(`+${reward.reputation} ชื่อเสียง`);
+  if (reward.managerTrust) parts.push(`+${reward.managerTrust} ไว้ใจโค้ช`);
   if (reward.managerRelation) parts.push(`+${reward.managerRelation} ผจก.`);
   return parts.join(' · ');
 }
@@ -3491,8 +3861,8 @@ export function generateMiniObjective(
       const matchesWindow = 5;
       const reward: MiniObjectiveReward = {
         money: Math.round((baseMoney * 1.2) / 250) * 250,
-        morale: 6,
-        reputation: 3,
+        morale: 2,
+        reputation: 2,
       };
       return {
         id,
@@ -3512,8 +3882,9 @@ export function generateMiniObjective(
       const matchesWindow = 5;
       const reward: MiniObjectiveReward = {
         money: baseMoney,
-        morale: 6,
-        reputation: 3,
+        morale: 2,
+        reputation: 1,
+        managerTrust: 1,
       };
       return {
         id,
@@ -3533,8 +3904,9 @@ export function generateMiniObjective(
       const matchesWindow = 3;
       const reward: MiniObjectiveReward = {
         money: baseMoney,
-        reputation: 4,
-        managerRelation: 4,
+        reputation: 2,
+        managerTrust: 2,
+        managerRelation: 1,
       };
       return {
         id,
@@ -3557,8 +3929,8 @@ export function generateMiniObjective(
       const matchesWindow = 5;
       const reward: MiniObjectiveReward = {
         money: Math.round((baseMoney * 0.85) / 250) * 250,
-        morale: 5,
-        managerRelation: 3,
+        morale: 2,
+        managerRelation: 2,
       };
       return {
         id,
@@ -3579,8 +3951,9 @@ export function generateMiniObjective(
       const matchesWindow = 4;
       const reward: MiniObjectiveReward = {
         money: Math.round((baseMoney * 1.1) / 250) * 250,
-        morale: 7,
-        reputation: 3,
+        morale: 2,
+        reputation: 2,
+        managerTrust: 1,
       };
       return {
         id,
@@ -3601,9 +3974,10 @@ export function generateMiniObjective(
       const matchesWindow = 4;
       const reward: MiniObjectiveReward = {
         money: Math.round((baseMoney * 0.8) / 250) * 250,
-        morale: 6,
-        reputation: 2,
-        managerRelation: 3,
+        morale: 2,
+        reputation: 1,
+        managerTrust: 2,
+        managerRelation: 1,
       };
       return {
         id,
@@ -3678,9 +4052,14 @@ export function evaluateObjectiveProgress(
   if (completed) {
     const reward = current.reward;
     const nextMorale = clamp(save.player.morale + (reward.morale ?? 0), 10, 100);
-    const nextRep = clamp((save.player.reputation ?? 40) + (reward.reputation ?? 0), 0, 100);
+    const nextRep = clamp((save.player.reputation ?? 10) + (reward.reputation ?? 0), 0, 100);
     const nextManagerRel = clamp(
-      (save.contract.managerRelation ?? 75) + (reward.managerRelation ?? 0),
+      (save.contract.managerRelation ?? 25) + (reward.managerRelation ?? 0),
+      0,
+      100
+    );
+    const nextManagerTrust = clamp(
+      (save.contract.managerTrust ?? save.contract.managerRelation ?? 20) + (reward.managerTrust ?? 0),
       0,
       100
     );
@@ -3701,7 +4080,10 @@ export function evaluateObjectiveProgress(
       },
       contract: {
         ...save.contract,
+        managerTrust: nextManagerTrust,
         managerRelation: nextManagerRel,
+        tacticalFreedomUnlocked:
+          Boolean(save.contract.tacticalFreedomUnlocked) || nextManagerTrust >= 100,
       },
       bankBalance: nextBank,
       completedObjectivesCount: (save.completedObjectivesCount ?? 0) + 1,
@@ -3749,9 +4131,52 @@ export function applyTrainingToSave(
     ? createPendingInjuryEvent(save, 'training', outcome.injuryWeeks)
     : save.pendingInjuryEvent ?? null;
 
+  const nextPreStats = save.isFreeAgent
+    ? {
+        matchesPlayed: save.preSeasonStats?.matchesPlayed ?? 0,
+        goals: save.preSeasonStats?.goals ?? 0,
+        assists: save.preSeasonStats?.assists ?? 0,
+        ratings: save.preSeasonStats?.ratings ?? [],
+        trainingsDone: (save.preSeasonStats?.trainingsDone ?? 0) + 1,
+        agentMeetings: save.preSeasonStats?.agentMeetings ?? 0,
+        scoutScore: clamp(
+          (save.preSeasonStats?.scoutScore ?? 45) + (outcome.injured ? 0 : 4),
+          10,
+          99
+        ),
+      }
+    : save.preSeasonStats;
+
+  const earnedTrainingTrust =
+    !save.isFreeAgent &&
+    !outcome.injured &&
+    focus !== 'recovery' &&
+    (intensity === 'intense' || (intensity === 'normal' && Math.random() < 0.45))
+      ? 1
+      : 0;
+  const nextManagerTrust = earnedTrainingTrust
+    ? clamp(
+        (save.contract.managerTrust ?? save.contract.managerRelation ?? 20) + earnedTrainingTrust,
+        0,
+        100
+      )
+    : save.contract.managerTrust;
+  const finalOutcome: TrainingOutcome = earnedTrainingTrust
+    ? { ...outcome, managerTrustDelta: earnedTrainingTrust }
+    : outcome;
+
   const withTrainingSave: CareerSave = {
     ...save,
     player: updatedPlayer,
+    contract: earnedTrainingTrust
+      ? {
+          ...save.contract,
+          managerTrust: nextManagerTrust,
+          tacticalFreedomUnlocked:
+            Boolean(save.contract.tacticalFreedomUnlocked) || (nextManagerTrust ?? 0) >= 100,
+        }
+      : save.contract,
+    preSeasonStats: nextPreStats,
     pendingInjuryEvent,
     careerLogs: outcome.injured
       ? [
@@ -3767,6 +4192,14 @@ export function applyTrainingToSave(
       : save.careerLogs,
   };
 
+  if (save.isFreeAgent) {
+    return {
+      nextSave: evaluatePlayerTraits(withTrainingSave),
+      outcome: finalOutcome,
+      ovrBefore,
+    };
+  }
+
   let nextSave = evaluateObjectiveProgress(withTrainingSave, {
     kind: 'TRAINING',
     injured: outcome.injured,
@@ -3778,7 +4211,7 @@ export function applyTrainingToSave(
     nextSave = evaluateTransferMarketActivity(nextSave, { ovrIncreased: true });
   }
 
-  return { nextSave, outcome, ovrBefore };
+  return { nextSave, outcome: finalOutcome, ovrBefore };
 }
 
 function advanceAllLeagueStandings(
@@ -3935,19 +4368,21 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     );
   }
 
-  // Factor in manager relationship & transfer tension for starting opportunity
+  // Factor in manager trust & transfer tension for starting opportunity
+  const currentManagerTrust = contract.managerTrust ?? contract.managerRelation ?? 20;
   const startingChance = calculateStartingChance(
     player.ovr,
     club.prestige,
     contract.role,
-    contract.managerRelation ?? 75,
-    player.lateCareerAdaptation?.startingChanceBonus ?? 0
+    currentManagerTrust,
+    player.lateCareerAdaptation?.startingChanceBonus ?? 0,
+    player.matchSharpness
   );
   const benchedDueToPress =
     Boolean(player.nextMatchBenchRisk) && Math.random() < 0.65;
   const benchedByFallout =
     benchedDueToPress ||
-    ((contract.managerRelation ?? 75) < 35 && Math.random() < 0.45);
+    ((contract.managerRelation ?? 25) < 18 && Math.random() < 0.45);
 
   if (benchedByFallout) {
     const sim = simulateClubMatch(isHome ? club : opponent, isHome ? opponent : club);
@@ -4026,7 +4461,7 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
         player: nextPlayer,
         contract: {
           ...contract,
-          managerRelation: clamp((contract.managerRelation ?? 75) + 2, 0, 100),
+          managerRelation: clamp((contract.managerRelation ?? 25) + 1, 0, 100),
         },
         standingsByLeague: nextStandings,
         lastMatch: benchedMatch,
@@ -4038,12 +4473,23 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     );
   }
 
+  const normRole = normalizeSquadRole(contract.role);
+  const simStartsOnBench =
+    (normRole === 'Reserve' && Math.random() < 0.78) ||
+    (normRole === 'Rotation' && startingChance < 56 && Math.random() < 0.36);
+  const simSubOnMinute = simStartsOnBench ? 60 + Math.floor(Math.random() * 16) : undefined;
   const effectiveProfile = getEffectivePlayerStats(player);
   const fatiguePenalty = player.fatigue > 75 ? -0.14 : player.fatigue > 55 ? -0.05 : 0.04;
   const moraleBonus = (player.morale - 65) * 0.003;
   const roleMinutesFactor =
-    (contract.role === 'Key Player' ? 1 : contract.role === 'Rotation' ? 0.8 : 0.65) *
-    (startingChance >= 70 ? 1 : startingChance >= 45 ? 0.85 : 0.72);
+    (normRole === 'Key Player'
+      ? 1
+      : normRole === 'Starter'
+      ? 0.92
+      : normRole === 'Rotation'
+      ? 0.76
+      : 0.56) *
+    (simStartsOnBench ? 0.75 : startingChance >= 70 ? 1 : startingChance >= 45 ? 0.85 : 0.72);
   const ovrEdge = (effectiveProfile.effectiveOvr - league.difficulty * 0.85) * 0.014;
   const composureProfile = getVeteranComposureProfile(player);
   const veteranComposureBonus = composureProfile.ratingPerfBonus;
@@ -4066,13 +4512,13 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
 
   if (isAtk) {
     if (perfScore >= 72 && Math.random() < 0.62 * roleMinutesFactor) playerGoals += 1;
-    if (perfScore >= 86 && Math.random() < 0.45) playerGoals += 1;
-    if (perfScore >= 94 && Math.random() < 0.25) playerGoals += 1;
+    if (perfScore >= 86 && Math.random() < 0.45 * roleMinutesFactor) playerGoals += 1;
+    if (perfScore >= 94 && Math.random() < 0.25 * roleMinutesFactor) playerGoals += 1;
     if (perfScore >= 68 && Math.random() < 0.36 * roleMinutesFactor) playerAssists += 1;
   } else if (isMid) {
     if (perfScore >= 78 && Math.random() < 0.32 * roleMinutesFactor) playerGoals += 1;
     if (perfScore >= 70 && Math.random() < 0.48 * roleMinutesFactor) playerAssists += 1;
-    if (perfScore >= 88 && Math.random() < 0.3) playerAssists += 1;
+    if (perfScore >= 88 && Math.random() < 0.3 * roleMinutesFactor) playerAssists += 1;
   } else if (!isGk) {
     if (perfScore >= 84 && Math.random() < 0.16) playerGoals += 1;
     if (perfScore >= 75 && Math.random() < 0.24) playerAssists += 1;
@@ -4100,24 +4546,35 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     {
       minute: 1,
       type: 'KICKOFF',
-      text: `เริ่มเกม! ${isHome ? club.name : opponent.name} เปิดบ้านรับการมาเยือนของ ${
-        isHome ? opponent.name : club.name
-      }`,
+      text: simStartsOnBench
+        ? `เริ่มเกม! ${isHome ? club.name : opponent.name} พบ ${isHome ? opponent.name : club.name} (${player.name} ออกสตาร์ตที่ม้านั่งสำรอง)`
+        : `เริ่มเกม! ${isHome ? club.name : opponent.name} เปิดบ้านรับการมาเยือนของ ${
+            isHome ? opponent.name : club.name
+          }`,
       isPlayerHighlight: false,
     },
   ];
+  if (simStartsOnBench && simSubOnMinute) {
+    events.push({
+      minute: simSubOnMinute,
+      type: 'SUB',
+      text: `เปลี่ยนตัว! ${player.name} ถูกส่งลงสนามเป็นตัวสำรองในนาทีที่ ${simSubOnMinute}' เพื่อพลิกเกมให้ ${club.name}`,
+      isPlayerHighlight: true,
+    });
+  }
 
-  const usedMinutes = new Set<number>([1, 90]);
+  const usedMinutes = new Set<number>([1, 90, ...(simSubOnMinute ? [simSubOnMinute] : [])]);
   const pickMin = (minA: number, minB: number) => {
     let m = minA + Math.floor(Math.random() * (minB - minA));
     while (usedMinutes.has(m)) m = ((m + 3) % 88) + 2;
     usedMinutes.add(m);
     return m;
   };
+  const activeStartMin = simStartsOnBench && simSubOnMinute ? Math.min(84, simSubOnMinute + 2) : 10;
 
   for (let g = 0; g < playerGoals; g++) {
     events.push({
-      minute: pickMin(10, 86),
+      minute: pickMin(activeStartMin, 89),
       type: 'GOAL',
       text: `GOOOAL! ${player.name} ซัดประตูสุดคมให้ ${club.name} เฮลั่นสนาม!`,
       isPlayerHighlight: true,
@@ -4126,7 +4583,7 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
 
   for (let a = 0; a < playerAssists; a++) {
     events.push({
-      minute: pickMin(12, 84),
+      minute: pickMin(activeStartMin, 88),
       type: 'ASSIST',
       text: `แอสซิสต์สุดสวย! ${player.name} จ่ายทะลุช่องให้เพื่อนร่วมทีมยิงเข้าไปไม่เหลือ`,
       isPlayerHighlight: true,
@@ -4135,21 +4592,21 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
 
   if (isGk) {
     events.push({
-      minute: pickMin(18, 78),
+      minute: pickMin(Math.max(activeStartMin, 18), 86),
       type: 'SAVE',
       text: `ซูเปอร์เซฟ! ${player.name} พุ่งปัดลูกยิงจ่อๆ ช่วยเซฟให้ ${club.name} รอดพ้นการเสียประตู`,
       isPlayerHighlight: true,
     });
   } else if (['CB', 'LB', 'RB', 'CDM'].includes(player.primaryPos)) {
     events.push({
-      minute: pickMin(22, 80),
+      minute: pickMin(Math.max(activeStartMin, 22), 87),
       type: 'TACKLE',
       text: `จังหวะสำคัญ! ${player.name} อ่านเกมขาด เข้าสกัดบอลแม่นยำหยุดเกมรุกคู่แข่ง`,
       isPlayerHighlight: true,
     });
   } else {
     events.push({
-      minute: pickMin(20, 75),
+      minute: pickMin(Math.max(activeStartMin, 20), 87),
       type: 'KEY_PASS',
       text: `${player.name} สร้างโอกาสทอง จ่ายคิลเลอร์พาสทะลุแนวรับ ${opponent.name}`,
       isPlayerHighlight: true,
@@ -4158,7 +4615,7 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
 
   if (rating < 6.4 && Math.random() < 0.35) {
     events.push({
-      minute: pickMin(35, 82),
+      minute: pickMin(Math.max(activeStartMin, 35), 86),
       type: 'YELLOW',
       text: `ผู้ตัดสินควักใบเหลืองเตือน ${player.name} จากจังหวะเข้าปะทะหนัก`,
       isPlayerHighlight: true,
@@ -4195,6 +4652,8 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     rating,
     events: sortedEvents,
     managerInstruction: getPreMatchManagerInstruction(save, opponent),
+    startsOnBench: simStartsOnBench,
+    subOnMinute: simSubOnMinute,
   });
 }
 
@@ -4216,6 +4675,9 @@ function finalizePlayedMatch(
     halfTimeTactic?: HalfTimeTacticId;
     tacticalReport?: MatchTacticalReport;
     instructionRatingApplied?: boolean;
+    startsOnBench?: boolean;
+    subOnMinute?: number;
+    matchInjuryWeeks?: number;
   }
 ): CareerSave {
   const { player, contract, season, week } = save;
@@ -4291,7 +4753,14 @@ function finalizePlayedMatch(
       : generateClubSquad(
           club.id,
           player,
-          calculateStartingChance(player.ovr, club.prestige, contract.role, contract.managerRelation ?? 75)
+          calculateStartingChance(
+            player.ovr,
+            club.prestige,
+            contract.role,
+            contract.managerTrust ?? contract.managerRelation ?? 20,
+            player.lateCareerAdaptation?.startingChanceBonus ?? 0,
+            player.matchSharpness
+          )
         )
   );
   const chemistry = getTeamChemistrySummary(player, currentSquad);
@@ -4303,16 +4772,23 @@ function finalizePlayedMatch(
   const veteranFatiguePenalty = getVeteranFatiguePenalty(player);
   const adaptationFatigueCut = player.lateCareerAdaptation?.postMatchFatigueReduction ?? 0;
   const nextOvr = calculateOvr(nextStats, player.primaryPos);
-  const moraleShift = teamScore > opponentScore ? 4 : teamScore === opponentScore ? 1 : -3;
+  const moraleShift = teamScore > opponentScore ? 2 : teamScore === opponentScore ? 1 : -3;
+  const subFatigueReduction = params.startsOnBench ? 3 : 0;
   const nextFatigue = clamp(
     player.fatigue +
-      (contract.role === 'Key Player' ? 12 : 8) -
-      4 +
+      (contract.role === 'Key Player' ? 12 : contract.role === 'Starter' ? 10 : 8) -
+      4 -
+      subFatigueReduction +
       veteranFatiguePenalty +
       tacticFatigueDelta -
       staffSummary.postMatchFatigueReduction -
       longevitySummary.postMatchFatigueReduction -
       adaptationFatigueCut,
+    0,
+    100
+  );
+  const nextMatchSharpness = clamp(
+    (player.matchSharpness ?? 70) + (params.startsOnBench ? 6 : 8),
     0,
     100
   );
@@ -4331,27 +4807,37 @@ function finalizePlayedMatch(
     if (spotlightMet) {
       const bonusMultiplier = doubleBigMatchBonus ? 2 : 1;
       spotlightBonusEarned = spotlight.moneyBonus;
-      spotlightMoraleDelta = spotlight.moraleBonus * bonusMultiplier;
-      spotlightRepDelta = spotlight.reputationBonus * bonusMultiplier;
+      spotlightMoraleDelta = Math.min(4, spotlight.moraleBonus * bonusMultiplier);
+      spotlightRepDelta = Math.min(2, spotlight.reputationBonus * bonusMultiplier);
     } else if (spotlight.kind === 'derby' && teamScore < opponentScore && rating < 6.5) {
-      spotlightMoraleDelta = -4;
+      spotlightMoraleDelta = -3;
       spotlightRepDelta = -2;
     }
   }
 
   const nextMorale = clamp(
-    player.morale + moraleShift + (motm ? 4 : 0) + chemistry.moraleMatchBonus + spotlightMoraleDelta,
+    player.morale + moraleShift + (motm ? 2 : 0) + chemistry.moraleMatchBonus + spotlightMoraleDelta,
     15,
     100
   );
-  const nextReputation = clamp((player.reputation ?? 40) + spotlightRepDelta, 0, 100);
+  const nextReputation = clamp((player.reputation ?? 10) + spotlightRepDelta, 0, 100);
 
-  const relationShift = rating >= 7.6 ? 3 : rating >= 6.8 ? 1 : -2;
-  const nextManagerRelation = clamp((contract.managerRelation ?? 75) + relationShift, 0, 100);
+  const subSuperSubTrustBonus = params.startsOnBench && rating >= 7.0 ? 1 : 0;
+  const rawTrustShift =
+    (rating >= 7.8 ? 2 : rating >= 6.8 ? 1 : rating < 6.0 ? -2 : rating < 6.4 ? -1 : 0) +
+    subSuperSubTrustBonus;
+  const trustShift = clamp(rawTrustShift, -2, 2);
+  const nextManagerTrust = clamp(
+    (contract.managerTrust ?? contract.managerRelation ?? 20) + trustShift,
+    0,
+    100
+  );
+  const relationShift = rating >= 7.3 && teamScore > opponentScore ? 1 : rating < 6.0 ? -1 : 0;
+  const nextManagerRelation = clamp((contract.managerRelation ?? 25) + relationShift, 0, 100);
   const nextBoardRelation = clamp(
-    (contract.boardRelation ?? 75) +
-      (teamScore > opponentScore ? 2 : teamScore < opponentScore ? -1 : 0) +
-      (spotlightMet ? 2 : 0),
+    (contract.boardRelation ?? 30) +
+      (teamScore > opponentScore ? 1 : teamScore < opponentScore ? -1 : 0) +
+      (spotlightMet && teamScore > opponentScore ? 1 : 0),
     0,
     100
   );
@@ -4359,7 +4845,7 @@ function finalizePlayedMatch(
   const bonusEarned =
     (contract.appearanceBonus ?? 0) + playerGoals * (contract.goalBonus ?? 0) + spotlightBonusEarned;
 
-  let postMatchInjuryWeeks = player.injuryWeeks;
+  let postMatchInjuryWeeks = Math.max(player.injuryWeeks, params.matchInjuryWeeks ?? 0);
   let postMatchPendingInjury: PendingInjuryEvent | null = save.pendingInjuryEvent ?? null;
   const chronicRiskFactor = 1 - Math.min(0.75, longevitySummary.chronicInjuryReductionPct / 100);
   const agePostMatchInjuryBase = player.age >= 34 ? 0.19 : player.age >= 30 ? 0.16 : 0.14;
@@ -4371,7 +4857,7 @@ function finalizePlayedMatch(
     postMatchInjuryWeeks = Math.random() < 0.35 ? 2 : 1;
   }
 
-  const prevClubsPlayed = player.careerClubsPlayed ?? [club.id];
+  const prevClubsPlayed = (player.careerClubsPlayed ?? [club.id]).filter((id) => id !== 'free_agent');
   const nextClubsPlayed = prevClubsPlayed.includes(club.id)
     ? prevClubsPlayed
     : [...prevClubsPlayed, club.id];
@@ -4403,6 +4889,7 @@ function finalizePlayedMatch(
     fatigue: nextFatigue,
     morale: nextMorale,
     reputation: nextReputation,
+    matchSharpness: nextMatchSharpness,
     injuryWeeks: postMatchInjuryWeeks,
     careerApps: player.careerApps + 1,
     careerGoals: player.careerGoals + playerGoals,
@@ -4485,6 +4972,8 @@ function finalizePlayedMatch(
     isDerby,
     hasRedCard,
     hadNextMatchPressure,
+    startsOnBench: params.startsOnBench,
+    subOnMinute: params.subOnMinute,
   };
 
   const nextLeagueRows = nextStandings[league.id] ?? [];
@@ -4521,7 +5010,7 @@ function finalizePlayedMatch(
       season,
       week,
       type: 'MATCH',
-      text: `${spotlight ? `[${spotlight.title}] ` : ''}นัดที่ ${week}: ${club.name} ${teamScore}-${opponentScore} ${opponent.name} | ยิง ${playerGoals} จ่าย ${playerAssists} (เรตติ้ง ${rating})`,
+      text: `${spotlight ? `[${spotlight.title}] ` : ''}${params.startsOnBench && params.subOnMinute ? `[สำรอง น.${params.subOnMinute}'] ` : ''}นัดที่ ${week}: ${club.name} ${teamScore}-${opponentScore} ${opponent.name} | ยิง ${playerGoals} จ่าย ${playerAssists} (เรตติ้ง ${rating})`,
     },
   ];
   if (hadNextMatchPressure) {
@@ -4555,7 +5044,7 @@ function finalizePlayedMatch(
     currentSquad,
     save.teamFormation ?? '4-3-3',
     contract.role,
-    nextManagerRelation,
+    nextManagerTrust,
     club.prestige
   );
   const updatedSquad = updateSquadFormAfterMatch(
@@ -4575,8 +5064,11 @@ function finalizePlayedMatch(
       player: updatedPlayer,
       contract: {
         ...contract,
+        managerTrust: nextManagerTrust,
         managerRelation: nextManagerRelation,
         boardRelation: nextBoardRelation,
+        tacticalFreedomUnlocked:
+          Boolean(contract.tacticalFreedomUnlocked) || nextManagerTrust >= 100,
       },
       standingsByLeague: nextStandings,
       lastMatch: matchResult,
@@ -4647,6 +5139,7 @@ function finalizePlayedMatch(
     bigMatchPoint: spotlightMet ? 1 : 0,
   });
 
+  postMatchSave = evaluateSquadRoleProgression(postMatchSave, rating).nextSave;
   postMatchSave = evaluateCareerMilestones(postMatchSave);
   postMatchSave = evaluatePlayerTraits(postMatchSave);
   postMatchSave = evaluateTransferMarketActivity(postMatchSave, {
@@ -4855,34 +5348,65 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
     player.ovr,
     club.prestige,
     contract.role,
-    contract.managerRelation ?? 75,
-    player.lateCareerAdaptation?.startingChanceBonus ?? 0
+    contract.managerTrust ?? contract.managerRelation ?? 20,
+    player.lateCareerAdaptation?.startingChanceBonus ?? 0,
+    player.matchSharpness
   );
+  const normRole = normalizeSquadRole(contract.role);
+  const startsOnBench =
+    (normRole === 'Reserve' && Math.random() < 0.78) ||
+    (normRole === 'Rotation' && startingChance < 56 && Math.random() < 0.36);
+  const subOnMinute = startsOnBench ? 60 + Math.floor(Math.random() * 16) : undefined;
 
-  // Pick 4 or 5 distinct minutes across match phases
-  const count = Math.random() < 0.65 ? 5 : 4;
-  const phaseWindows: [number, number][] =
-    count === 5
-      ? [
-          [11, 19],
-          [28, 39],
-          [49, 59],
-          [64, 75],
-          [80, 88],
-        ]
-      : [
-          [13, 22],
-          [34, 43],
-          [54, 65],
-          [75, 87],
-        ];
-
-  const usedMinutes = new Set<number>([1, 90]);
-  const decisionMinutes = phaseWindows.map(([a, b]) => {
-    const m = a + Math.floor(Math.random() * (b - a + 1));
-    usedMinutes.add(m);
-    return m;
-  });
+  const usedMinutes = new Set<number>([1, 90, ...(subOnMinute ? [subOnMinute] : [])]);
+  let decisionMinutes: number[];
+  if (startsOnBench && subOnMinute) {
+    const startAfterSub = Math.min(81, subOnMinute + 2);
+    const subSpan = Math.max(6, 88 - startAfterSub);
+    const step = Math.floor(subSpan / 3);
+    const windows: [number, number][] =
+      subOnMinute <= 67
+        ? [
+            [startAfterSub, Math.min(84, startAfterSub + Math.max(2, step))],
+            [Math.min(85, startAfterSub + step + 1), Math.min(86, startAfterSub + step * 2 + 1)],
+            [Math.min(87, startAfterSub + step * 2 + 2), 89],
+          ]
+        : [
+            [startAfterSub, Math.min(84, startAfterSub + 4)],
+            [Math.min(86, startAfterSub + 5), 89],
+          ];
+    decisionMinutes = windows.map(([a, b]) => {
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      let m = lo + Math.floor(Math.random() * (hi - lo + 1));
+      while (usedMinutes.has(m) && m < 89) m += 1;
+      usedMinutes.add(m);
+      return m;
+    });
+  } else {
+    // Pick 4 or 5 distinct minutes across match phases
+    const count = Math.random() < 0.65 ? 5 : 4;
+    const phaseWindows: [number, number][] =
+      count === 5
+        ? [
+            [11, 19],
+            [28, 39],
+            [49, 59],
+            [64, 75],
+            [80, 88],
+          ]
+        : [
+            [13, 22],
+            [34, 43],
+            [54, 65],
+            [75, 87],
+          ];
+    decisionMinutes = phaseWindows.map(([a, b]) => {
+      const m = a + Math.floor(Math.random() * (b - a + 1));
+      usedMinutes.add(m);
+      return m;
+    });
+  }
 
   const teamFormation: FormationType = save.teamFormation ?? '4-3-3';
   const teamTactic: TacticalStyle = save.teamTactic ?? 'possession';
@@ -4930,7 +5454,7 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
   const sim = simulateClubMatch(isHome ? club : opponent, isHome ? opponent : club);
   const rawTeamGoals = isHome ? sim.homeGoals : sim.awayGoals;
   const rawOppGoals = isHome ? sim.awayGoals : sim.homeGoals;
-  const ambientTeamCount = Math.min(2, Math.max(0, rawTeamGoals - (isAtk ? 1 : 0)));
+  const ambientTeamCount = Math.min(2, Math.max(0, rawTeamGoals - (isAtk && !startsOnBench ? 1 : 0)));
   const ambientOppCount = Math.min(2, rawOppGoals);
 
   const pickAmbientMinute = (minA: number, minB: number) => {
@@ -4944,10 +5468,10 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
     return m;
   };
 
-  const ambientEvents: AmbientMatchEvent[] = [];
+  const allAmbientEvents: AmbientMatchEvent[] = [];
   for (let i = 0; i < ambientTeamCount; i++) {
     const m = pickAmbientMinute(7, 84);
-    ambientEvents.push({
+    allAmbientEvents.push({
       minute: m,
       side: 'user_team',
       teamGoalDelta: 1,
@@ -4962,7 +5486,7 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
   }
   for (let i = 0; i < ambientOppCount; i++) {
     const m = pickAmbientMinute(9, 85);
-    ambientEvents.push({
+    allAmbientEvents.push({
       minute: m,
       side: 'opponent',
       teamGoalDelta: 0,
@@ -4975,7 +5499,29 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
       },
     });
   }
-  ambientEvents.sort((a, b) => a.minute - b.minute);
+  allAmbientEvents.sort((a, b) => a.minute - b.minute);
+
+  let ambientEvents = allAmbientEvents;
+  let preSubScore: LiveMatchPlan['preSubScore'] = undefined;
+  if (startsOnBench && subOnMinute) {
+    const beforeSub = allAmbientEvents.filter((ev) => ev.minute < subOnMinute);
+    ambientEvents = allAmbientEvents.filter((ev) => ev.minute >= subOnMinute);
+    const preTeam = beforeSub.reduce((s, e) => s + e.teamGoalDelta, 0);
+    const preOpp = beforeSub.reduce((s, e) => s + e.opponentGoalDelta, 0);
+    preSubScore = {
+      team: preTeam,
+      opp: preOpp,
+      events: [
+        {
+          minute: 1,
+          type: 'KICKOFF',
+          text: `เริ่มเกม! ${club.name} พบ ${opponent.name} — คุณรอโอกาสอยู่ที่ม้านั่งสำรอง`,
+          isPlayerHighlight: false,
+        },
+        ...beforeSub.map((e) => e.event),
+      ],
+    };
+  }
 
   const spotlight = detectMatchSpotlight(save, club, opponent);
   const chemistry = getTeamChemistrySummary(player, save.clubSquad ?? []);
@@ -4996,11 +5542,14 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
     playerRoleLabel: roleFit.slot.roleTitleTh,
     decisions,
     ambientEvents,
-    initialRating: 6.4,
+    initialRating: startsOnBench ? 6.5 : 6.4,
     spotlight,
     chemistryBonusPct: Math.round(chemistry.decisionSuccessBonus * 100),
     isClubCaptain: Boolean(player.isClubCaptain),
     managerInstruction,
+    startsOnBench,
+    subOnMinute,
+    preSubScore,
   };
 }
 
@@ -5010,9 +5559,10 @@ export function prepareLiveMatch(
   if (save.player.injuryWeeks > 0) {
     return { mode: 'direct', nextSave: simulateMatchWeek(save) };
   }
-  const managerRel = save.contract.managerRelation ?? 75;
+  const managerRel = save.contract.managerRelation ?? 25;
+  const managerTrust = save.contract.managerTrust ?? managerRel;
   const benchedDueToPress = Boolean(save.player.nextMatchBenchRisk) && Math.random() < 0.65;
-  if (benchedDueToPress || (managerRel < 35 && Math.random() < 0.45)) {
+  if (benchedDueToPress || (managerRel < 18 && Math.random() < 0.45)) {
     // Let standard simulateMatchWeek handle the benched-by-fallout outcome
     const club = getClubById(save.contract.clubId);
     const league = getLeagueById(save.contract.leagueId);
@@ -5024,7 +5574,7 @@ export function prepareLiveMatch(
       save.player.ovr,
       club.prestige,
       save.contract.role,
-      managerRel
+      managerTrust
     );
     const nextStandings = advanceAllLeagueStandings(
       save.standingsByLeague,
@@ -5100,7 +5650,7 @@ export function prepareLiveMatch(
           player: nextPlayer,
           contract: {
             ...save.contract,
-            managerRelation: clamp(managerRel + 2, 0, 100),
+            managerRelation: clamp(managerRel + 1, 0, 100),
           },
           standingsByLeague: nextStandings,
           lastMatch: benchedMatch,
@@ -5213,7 +5763,11 @@ export function evaluateDecisionOptionProb(
   plan: LiveMatchPlan,
   prompt: MatchDecisionPrompt,
   option: MatchDecisionOption,
-  matchContext?: { captainShoutActive?: boolean; halfTimeTactic?: HalfTimeTacticId }
+  matchContext?: {
+    captainShoutActive?: boolean;
+    halfTimeTactic?: HalfTimeTacticId;
+    liveTactics?: LiveMatchTactics;
+  }
 ): {
   baseProbPct: number;
   traitBonusPct: number;
@@ -5342,7 +5896,11 @@ export function resolveMatchDecision(
   plan: LiveMatchPlan,
   prompt: MatchDecisionPrompt,
   chosenOptionId: string,
-  matchContext?: { captainShoutActive?: boolean; halfTimeTactic?: HalfTimeTacticId }
+  matchContext?: {
+    captainShoutActive?: boolean;
+    halfTimeTactic?: HalfTimeTacticId;
+    liveTactics?: LiveMatchTactics;
+  }
 ): MatchDecisionOutcome {
   const { player } = save;
   const option = prompt.options.find((o) => o.id === chosenOptionId) || prompt.options[0];
@@ -5701,6 +6259,9 @@ export function commitInteractiveMatch(
   save: CareerSave,
   summary: InteractiveMatchSummary
 ): CareerSave {
+  if (summary.plan.isPreSeasonTrial) {
+    return commitPreSeasonTrialMatch(save, summary);
+  }
   const { plan, teamScore, opponentScore, playerGoals, playerAssists, rating, events } = summary;
   const finalRating = Number(Math.max(5.0, Math.min(10.0, rating)).toFixed(1));
 
@@ -5743,7 +6304,594 @@ export function commitInteractiveMatch(
     halfTimeTactic: summary.halfTimeTactic,
     tacticalReport: summary.tacticalReport,
     instructionRatingApplied: summary.instructionRatingApplied,
+    startsOnBench: plan.startsOnBench,
+    subOnMinute: plan.subOnMinute,
+    matchInjuryWeeks: summary.matchInjuryWeeks,
   });
+}
+
+// ============================================================
+// FREE AGENT PRE-SEASON ROUTINES, TRIAL MATCHES & INITIAL OFFERS
+// ============================================================
+
+export type PreSeasonRoutineId = 'fitness_drill' | 'recovery' | 'agent_meeting';
+
+export function pickPreSeasonTrialOpponent(save: CareerSave): Club {
+  const nat = getCountryByCode(save.player.nationalityCode);
+  const domesticTier2 = LEAGUES.find((l) => l.countryCode === nat.code && l.tier === 2);
+  const tier2Pool = domesticTier2
+    ? getClubsInLeague(domesticTier2.id)
+    : LEAGUES.filter((l) => l.continent === nat.continent && l.tier === 2).flatMap((l) =>
+        getClubsInLeague(l.id)
+      );
+  const fallbackPool = CLUBS.filter((c) => c.prestige <= 68);
+  const pool = tier2Pool.length > 0 ? tier2Pool : fallbackPool.length > 0 ? fallbackPool : CLUBS;
+  const sorted = [...pool].sort((a, b) => a.prestige - b.prestige);
+  const sub = sorted.slice(0, Math.min(8, sorted.length));
+  return sub[Math.floor(Math.random() * sub.length)] ?? CLUBS[0];
+}
+
+export function performPreSeasonRoutine(
+  save: CareerSave,
+  routine: PreSeasonRoutineId
+): { nextSave: CareerSave; headline: string; detail: string } {
+  if (!save.isFreeAgent || (save.preSeasonWeek ?? -3) >= 0) {
+    return {
+      nextSave: save,
+      headline: 'ไม่สามารถทำกิจกรรมปรีซีซั่นได้',
+      detail: 'ช่วงปรีซีซั่นสิ้นสุดลงแล้ว',
+    };
+  }
+  const psWeek = save.preSeasonWeek ?? -3;
+  const curPre: PreSeasonStats = save.preSeasonStats ?? {
+    matchesPlayed: 0,
+    goals: 0,
+    assists: 0,
+    ratings: [],
+    trainingsDone: 0,
+    agentMeetings: 0,
+    scoutScore: 45,
+  };
+  const { player } = save;
+  const prevSharp = player.matchSharpness ?? 42;
+
+  if (routine === 'fitness_drill') {
+    const nextSharp = clamp(prevSharp + 14, 0, 100);
+    const nextFatigue = clamp(player.fatigue + 10, 0, 100);
+    const nextMorale = clamp(player.morale + 2, 0, 100);
+    const boostKey: keyof PlayerStats = Math.random() < 0.5 ? 'pace' : 'physical';
+    const nextStats = { ...player.stats };
+    let statGained = false;
+    if (nextStats[boostKey] < player.potential && Math.random() < 0.65) {
+      nextStats[boostKey] = clamp(nextStats[boostKey] + 1, 30, 99);
+      statGained = true;
+    }
+    const nextOvr = calculateOvr(nextStats, player.primaryPos);
+    const nextScout = clamp(curPre.scoutScore + 9, 10, 99);
+    const logMsg = `ปรีซีซั่น W${psWeek}: ฝึกซ้อมเรียกความฟิตเข้มข้น (Sharpness ${prevSharp}% → ${nextSharp}%${statGained ? `, ${boostKey.toUpperCase()} +1` : ''})`;
+    return {
+      headline: 'เรียกความฟิตส่วนตัวสำเร็จ!',
+      detail: `Match Sharpness +${nextSharp - prevSharp}% (เป็น ${nextSharp}%)${statGained ? ` · ${boostKey.toUpperCase()} +1` : ''} · คะแนนแมวมอง ${nextScout}/100`,
+      nextSave: {
+        ...save,
+        preSeasonRoutineDoneThisWeek: true,
+        preSeasonStats: {
+          ...curPre,
+          trainingsDone: curPre.trainingsDone + 1,
+          scoutScore: nextScout,
+        },
+        player: {
+          ...player,
+          stats: nextStats,
+          ovr: nextOvr,
+          peakOvr: Math.max(player.peakOvr ?? player.ovr, nextOvr),
+          matchSharpness: nextSharp,
+          fatigue: nextFatigue,
+          morale: nextMorale,
+        },
+        careerLogs: [
+          {
+            id: `ps_fit_${Date.now()}`,
+            season: save.season,
+            week: save.week,
+            type: 'TRAINING' as const,
+            text: logMsg,
+          },
+          ...save.careerLogs,
+        ].slice(0, 60),
+      },
+    };
+  }
+
+  if (routine === 'agent_meeting') {
+    const nextScout = clamp(curPre.scoutScore + 13, 10, 99);
+    const nextRep = clamp((player.reputation ?? 8) + 1, 0, 99);
+    const nextMorale = clamp(player.morale + 2, 0, 100);
+    const nextSharp = clamp(prevSharp + 4, 0, 100);
+    const logMsg = `ปรีซีซั่น W${psWeek}: พบเอเย่นต์และส่งเทปฟอร์มให้สโมสรลีกรอง (ความสนใจแมวมอง +13 เป็น ${nextScout}/100)`;
+    return {
+      headline: 'เข้าพบเอเย่นต์ & ยื่นโปรไฟล์ถึงสโมสร',
+      detail: `คะแนนเข้าตาแมวมอง +13 (เป็น ${nextScout}/100) · ชื่อเสียง +1 · ขวัญกำลังใจ +2`,
+      nextSave: {
+        ...save,
+        preSeasonRoutineDoneThisWeek: true,
+        preSeasonStats: {
+          ...curPre,
+          agentMeetings: curPre.agentMeetings + 1,
+          scoutScore: nextScout,
+        },
+        player: {
+          ...player,
+          reputation: nextRep,
+          morale: nextMorale,
+          matchSharpness: nextSharp,
+        },
+        careerLogs: [
+          {
+            id: `ps_ag_${Date.now()}`,
+            season: save.season,
+            week: save.week,
+            type: 'TRANSFER' as const,
+            text: logMsg,
+          },
+          ...save.careerLogs,
+        ].slice(0, 60),
+      },
+    };
+  }
+
+  // recovery
+  const nextFatigue = clamp(player.fatigue - 28, 0, 100);
+  const nextMorale = clamp(player.morale + 2, 0, 100);
+  const nextSharp = clamp(prevSharp + 5, 0, 100);
+  return {
+    headline: 'พักฟื้นและฟิตเนสบำบัดสมบูรณ์',
+    detail: `ความล้าลดลงเหลือ ${nextFatigue}% · ขวัญกำลังใจ ${nextMorale}% · Match Sharpness ${nextSharp}%`,
+    nextSave: {
+      ...save,
+      preSeasonRoutineDoneThisWeek: true,
+      player: {
+        ...player,
+        fatigue: nextFatigue,
+        morale: nextMorale,
+        matchSharpness: nextSharp,
+      },
+      careerLogs: [
+        {
+          id: `ps_rec_${Date.now()}`,
+          season: save.season,
+          week: save.week,
+          type: 'TRAINING' as const,
+          text: `ปรีซีซั่น W${psWeek}: พักฟื้นกล้ามเนื้อและดูแลสภาพร่างกายพร้อมลุยเกมคัดตัว`,
+        },
+        ...save.careerLogs,
+      ].slice(0, 60),
+    },
+  };
+}
+
+export function preparePreSeasonTrialMatch(save: CareerSave): LiveMatchPlan {
+  const { player } = save;
+  const opponent = pickPreSeasonTrialOpponent(save);
+  const oppLeague = getLeagueById(opponent.leagueId);
+  const trialClub: Club = {
+    ...FREE_AGENT_CLUB,
+    name: 'ทีมรวมดาวไร้สังกัด (FA Trial XI)',
+    shortCode: 'FA',
+    prestige: clamp(player.ovr - 2, 54, 68),
+    attack: clamp(player.ovr - 2, 54, 68),
+    defense: clamp(player.ovr - 3, 52, 67),
+    primaryColor: player.avatar.kitPrimary,
+    secondaryColor: player.avatar.kitSecondary,
+    kitPattern: player.avatar.kitPattern,
+  };
+  const virtualLeague: League = {
+    ...FREE_AGENT_LEAGUE,
+    name: `แมตช์คัดตัวปรีซีซั่น (${oppLeague.name})`,
+  };
+  const oppTactics = getOpponentClubTactics(opponent);
+  const effMatchPos = getEffectiveMatchPosition(save);
+  const teamFormation: FormationType = save.teamFormation ?? '4-3-3';
+  const roleFit = resolvePlayerSlotInFormation(teamFormation, effMatchPos.primary, effMatchPos.secondary);
+
+  const isAtk = ['ST', 'LW', 'RW', 'CAM'].includes(effMatchPos.primary);
+  const isMid = ['CM', 'CDM'].includes(effMatchPos.primary);
+  const isGk = effMatchPos.primary === 'GK';
+  const pool: MatchDecisionCategory[] = isGk
+    ? ['GK_SAVE', 'GK_SAVE', 'DEFEND_DUEL', 'FINAL_PASS']
+    : isAtk
+    ? ['DRIBBLE_1V1', 'FINAL_PASS', 'PENALTY', 'FREE_KICK']
+    : isMid
+    ? ['FINAL_PASS', 'DRIBBLE_1V1', 'DEFEND_DUEL', 'FREE_KICK']
+    : ['DEFEND_DUEL', 'FINAL_PASS', 'DEFEND_DUEL', 'FREE_KICK'];
+  const minutes = [15, 34, 58, 79];
+  const decisions = minutes.map((m, idx) =>
+    buildDecisionPrompt(pool[idx % pool.length], m, idx, opponent.name)
+  );
+
+  const sim = simulateClubMatch(trialClub, opponent);
+  const ambientEvents: AmbientMatchEvent[] = [];
+  if (sim.homeGoals > 0) {
+    ambientEvents.push({
+      minute: 26,
+      side: 'user_team',
+      teamGoalDelta: 1,
+      opponentGoalDelta: 0,
+      event: {
+        minute: 26,
+        type: 'GOAL',
+        text: `เพื่อนร่วมทีมชุดคัดตัว FA Trial XI ยิงประตูขึ้นนำ ${opponent.name} ต่อหน้าแมวมอง!`,
+        isPlayerHighlight: false,
+      },
+    });
+  }
+  if (sim.awayGoals > 0) {
+    ambientEvents.push({
+      minute: 44,
+      side: 'opponent',
+      teamGoalDelta: 0,
+      opponentGoalDelta: 1,
+      event: {
+        minute: 44,
+        type: 'CHANCE',
+        text: `${opponent.name} อาศัยความเข้าขาเจาะแนวรับยิงประตูได้`,
+        isPlayerHighlight: false,
+      },
+    });
+  }
+
+  return {
+    week: Math.abs(save.preSeasonWeek ?? -3),
+    season: save.season,
+    club: trialClub,
+    opponent,
+    league: virtualLeague,
+    isHome: true,
+    startingChance: 100,
+    teamFormation,
+    teamTactic: 'high_press',
+    opponentFormation: oppTactics.formation,
+    opponentTactic: oppTactics.tactic,
+    playerRoleLabel: roleFit.slot.roleTitleTh,
+    decisions,
+    ambientEvents,
+    initialRating: 6.5,
+    spotlight: {
+      kind: 'top_clash',
+      title: `แมตช์คัดตัวปรีซีซั่น (W${save.preSeasonWeek ?? -3})`,
+      subtitle: `แมวมองจากลีกรองจับตามองฟอร์มของคุณในการดวลกับ ${opponent.name}`,
+      expectationText: 'ทำเรตติ้ง ≥ 7.0 หรือมีส่วนร่วมกับประตูเพื่อเพิ่มคะแนนแมวมอง',
+      moneyBonus: 0,
+      moraleBonus: 2,
+      reputationBonus: 1,
+      accentTone: 'amber',
+    },
+    isClubCaptain: false,
+    managerInstruction: null,
+    isPreSeasonTrial: true,
+    startsOnBench: false,
+  };
+}
+
+export function commitPreSeasonTrialMatch(
+  save: CareerSave,
+  summary: InteractiveMatchSummary
+): CareerSave {
+  const { plan, teamScore, opponentScore, playerGoals, playerAssists, rating, events } = summary;
+  const finalRating = Number(Math.max(5.0, Math.min(10.0, rating)).toFixed(1));
+  const curPre: PreSeasonStats = save.preSeasonStats ?? {
+    matchesPlayed: 0,
+    goals: 0,
+    assists: 0,
+    ratings: [],
+    trainingsDone: 0,
+    agentMeetings: 0,
+    scoutScore: 45,
+  };
+  const scoutGain =
+    (finalRating >= 7.8 ? 18 : finalRating >= 7.1 ? 13 : finalRating >= 6.5 ? 8 : 4) +
+    playerGoals * 4 +
+    playerAssists * 3;
+  const nextScoutScore = clamp(curPre.scoutScore + scoutGain, 15, 99);
+  const nextSharpness = clamp((save.player.matchSharpness ?? 42) + 16, 0, 100);
+  const nextFatigue = clamp(save.player.fatigue + 12, 0, 100);
+  const nextMorale = clamp(
+    save.player.morale + (finalRating >= 7.2 ? 2 : teamScore > opponentScore ? 1 : 0),
+    15,
+    100
+  );
+  const nextRep = clamp(
+    (save.player.reputation ?? 8) + (finalRating >= 7.0 ? 1 : 0),
+    0,
+    99
+  );
+  const psWeek = save.preSeasonWeek ?? -3;
+
+  const normalizedEvents: MatchEvent[] = [...events];
+  if (!normalizedEvents.some((e) => e.type === 'FULLTIME')) {
+    normalizedEvents.push({
+      minute: 90,
+      type: 'FULLTIME',
+      text: `จบเกมคัดตัวปรีซีซั่น! FA Trial XI ${teamScore} - ${opponentScore} ${plan.opponent.name} (เรตติ้ง ${finalRating})`,
+      isPlayerHighlight: false,
+    });
+  }
+  normalizedEvents.sort((a, b) => a.minute - b.minute);
+
+  const trialResult: MatchResult = {
+    week: psWeek,
+    season: save.season,
+    clubId: 'free_agent',
+    opponentId: plan.opponent.id,
+    opponentName: plan.opponent.name,
+    isHome: true,
+    teamScore,
+    opponentScore,
+    playerGoals,
+    playerAssists,
+    rating: finalRating,
+    motm: finalRating >= 8.0,
+    events: normalizedEvents,
+    statGrowth: {},
+    ovrBefore: save.player.ovr,
+    ovrAfter: save.player.ovr,
+    fatigueAfter: nextFatigue,
+    moraleAfter: nextMorale,
+    competitionLabel: `คัดตัวปรีซีซั่น (W${psWeek})`,
+    isPreSeasonTrial: true,
+  };
+
+  return {
+    ...save,
+    preSeasonRoutineDoneThisWeek: true,
+    preSeasonStats: {
+      ...curPre,
+      matchesPlayed: curPre.matchesPlayed + 1,
+      goals: curPre.goals + playerGoals,
+      assists: curPre.assists + playerAssists,
+      ratings: [...curPre.ratings, finalRating],
+      scoutScore: nextScoutScore,
+    },
+    player: {
+      ...save.player,
+      matchSharpness: nextSharpness,
+      fatigue: nextFatigue,
+      morale: nextMorale,
+      reputation: nextRep,
+    },
+    lastMatch: trialResult,
+    careerLogs: [
+      {
+        id: `ps_trial_${Date.now()}`,
+        season: save.season,
+        week: save.week,
+        type: 'MATCH' as const,
+        text: `แมตช์คัดตัว (W${psWeek}): FA Trial XI ${teamScore}-${opponentScore} ${plan.opponent.name} | ยิง ${playerGoals} จ่าย ${playerAssists} (เรตติ้ง ${finalRating} · แมวมอง ${nextScoutScore}/100)`,
+      },
+      ...save.careerLogs,
+    ].slice(0, 60),
+  };
+}
+
+export function simulatePreSeasonTrialMatch(save: CareerSave): CareerSave {
+  const plan = preparePreSeasonTrialMatch(save);
+  const sharpness = save.player.matchSharpness ?? 45;
+  const ovrEdge = (save.player.ovr - plan.opponent.prestige) * 0.04;
+  const sharpEdge = (sharpness - 55) * 0.015;
+  const rawRating = 6.7 + ovrEdge + sharpEdge + (Math.random() * 1.4 - 0.3);
+  const rating = Number(clamp(rawRating * 10, 56, 92) / 10);
+  const isAtk = ['ST', 'LW', 'RW', 'CAM'].includes(save.player.primaryPos);
+  const playerGoals = rating >= 7.8 ? (isAtk ? 2 : 1) : rating >= 7.1 && isAtk ? 1 : 0;
+  const playerAssists = rating >= 7.4 && Math.random() < 0.55 ? 1 : 0;
+  const teamScore = Math.max(playerGoals, 1 + (Math.random() < 0.45 ? 1 : 0));
+  const opponentScore = Math.floor(Math.random() * 3);
+
+  const events: MatchEvent[] = [
+    {
+      minute: 1,
+      type: 'KICKOFF',
+      text: `เริ่มเกมคัดตัวปรีซีซั่น! FA Trial XI พบ ${plan.opponent.name} ต่อหน้าแมวมองหลายสโมสร`,
+      isPlayerHighlight: false,
+    },
+  ];
+  if (playerGoals > 0) {
+    events.push({
+      minute: 37,
+      type: 'GOAL',
+      text: `GOOOAL! ${save.player.name} ซัดประตูโชว์แมวมองในเกมคัดตัว!`,
+      isPlayerHighlight: true,
+    });
+  }
+  if (playerAssists > 0) {
+    events.push({
+      minute: 66,
+      type: 'ASSIST',
+      text: `แอสซิสต์! ${save.player.name} จ่ายบอลเฉียบคมให้เพื่อนจบสกอร์`,
+      isPlayerHighlight: true,
+    });
+  }
+  events.push({
+    minute: 90,
+    type: 'FULLTIME',
+    text: `จบเกมคัดตัว! FA Trial XI ${teamScore} - ${opponentScore} ${plan.opponent.name} (เรตติ้ง ${rating.toFixed(1)})`,
+    isPlayerHighlight: false,
+  });
+
+  return commitPreSeasonTrialMatch(save, {
+    plan,
+    teamScore,
+    opponentScore,
+    playerGoals,
+    playerAssists,
+    rating: Number(rating.toFixed(1)),
+    events,
+  });
+}
+
+export function generatePreSeasonContractOffers(save: CareerSave): TransferOffer[] {
+  const { player } = save;
+  const nat = getCountryByCode(player.nationalityCode);
+  const ps = save.preSeasonStats ?? {
+    matchesPlayed: 0,
+    goals: 0,
+    assists: 0,
+    ratings: [],
+    trainingsDone: 0,
+    agentMeetings: 0,
+    scoutScore: 45,
+  };
+  const sharpness = player.matchSharpness ?? 50;
+  const avgTrialRating =
+    ps.ratings.length > 0
+      ? ps.ratings.reduce((a, b) => a + b, 0) / ps.ratings.length
+      : 6.6;
+
+  // Build candidate pool: Tier 2 domestic -> small Tier 1 domestic (if no Tier 2) -> same continent Tier 2 -> tha_t2 fallback
+  let candidatePool: { club: Club; league: League }[] = [];
+  const domesticTier2 = LEAGUES.find((l) => l.countryCode === nat.code && l.tier === 2);
+  if (domesticTier2) {
+    const sorted = [...getClubsInLeague(domesticTier2.id)].sort((a, b) => a.prestige - b.prestige);
+    candidatePool = sorted.slice(0, Math.max(5, Math.ceil(sorted.length * 0.65))).map((club) => ({
+      club,
+      league: domesticTier2,
+    }));
+  } else {
+    const domesticTier1 = LEAGUES.find((l) => l.countryCode === nat.code);
+    if (domesticTier1) {
+      const sorted = [...getClubsInLeague(domesticTier1.id)].sort((a, b) => a.prestige - b.prestige);
+      candidatePool = sorted.slice(0, Math.min(5, Math.max(3, Math.ceil(sorted.length * 0.4)))).map((club) => ({
+        club,
+        league: domesticTier1,
+      }));
+    }
+  }
+
+  if (candidatePool.length < 2) {
+    const contTier2 = LEAGUES.filter((l) => l.continent === nat.continent && l.tier === 2);
+    const extraLeagues = contTier2.length > 0 ? contTier2 : [getLeagueById('tha_t2'), getLeagueById('eng_t2')];
+    for (const lg of extraLeagues) {
+      const sorted = [...getClubsInLeague(lg.id)].sort((a, b) => a.prestige - b.prestige);
+      for (const c of sorted.slice(0, 5)) {
+        if (!candidatePool.some((p) => p.club.id === c.id)) {
+          candidatePool.push({ club: c, league: lg });
+        }
+      }
+    }
+  }
+
+  // Decide 1 or 2 offers (strong pre-season unlocks 2 offers)
+  const wantTwoOffers =
+    ps.scoutScore >= 52 || ps.matchesPlayed >= 1 || sharpness >= 56;
+  const targetCount = wantTwoOffers && candidatePool.length >= 2 ? 2 : 1;
+
+  // Higher scoutScore allows slightly higher mid-tier Tier2 clubs within pool
+  const scoredPool = [...candidatePool].sort((a, b) => {
+    const idealPrestige = 55 + (ps.scoutScore - 45) * 0.2 + (avgTrialRating - 6.6) * 4;
+    const da = Math.abs(a.club.prestige - idealPrestige) + Math.random() * 4;
+    const db = Math.abs(b.club.prestige - idealPrestige) + Math.random() * 4;
+    return da - db;
+  });
+
+  const picked = scoredPool.slice(0, targetCount);
+  const standoutPreSeason =
+    avgTrialRating >= 7.5 && sharpness >= 75 && ps.scoutScore >= 72;
+
+  return picked.map(({ club, league }, idx) => {
+    // First pro contract is strictly Reserve or Rotation (only Rotation for standout pre-season!)
+    const initialRole: SquadRole = standoutPreSeason && idx === 0 ? 'Rotation' : 'Reserve';
+    const leagueTotalMatches = getLeagueTotalMatches(league.id);
+    const annualWageScale = Math.max(0.75, Math.min(1.0, 26 / leagueTotalMatches));
+    const perfMult = 0.85 + clamp((ps.scoutScore - 45) * 0.005, 0, 0.25);
+    const roleMult = initialRole === 'Rotation' ? 0.88 : 0.72;
+    const wageWeekly = Math.max(
+      750,
+      Math.round((league.avgWeeklyWage * club.wageBudgetTier * roleMult * annualWageScale * perfMult) / 50) * 50
+    );
+    const appearanceBonus = Math.max(100, Math.round((wageWeekly * 0.12) / 50) * 50);
+    const goalBonus = Math.max(150, Math.round((wageWeekly * 0.18) / 50) * 50);
+    const contractYears = initialRole === 'Rotation' ? 2 : 1;
+    const releaseClause = Math.max(50000, Math.round((wageWeekly * 52 * 4.0) / 1000) * 1000);
+    const signingBonus = Math.round((wageWeekly * (initialRole === 'Rotation' ? 3 : 2)) / 100) * 100;
+
+    return {
+      id: `fa_offer_${club.id}_${Date.now()}_${idx}`,
+      clubId: club.id,
+      leagueId: league.id,
+      offerType: 'transfer',
+      createdSeason: 1,
+      createdWeek: 1,
+      wageWeekly,
+      appearanceBonus,
+      goalBonus,
+      contractYears,
+      role: initialRole,
+      signingBonus,
+      releaseClause,
+      initialReleaseClause: releaseClause,
+      transferFee: 0,
+      workPermit: {
+        eligible: true,
+        statusLabel: 'สัญญาอาชีพฉบับแรก (Free Agent)',
+        reason: `เซ็นฟรีหลังจบปรีซีซั่น (ความพร้อม ${sharpness}% · คะแนนแมวมอง ${ps.scoutScore}/100)`,
+      },
+      pitchNote:
+        initialRole === 'Rotation'
+          ? `ฟอร์มคัดตัวเข้าตา! ${club.name} ยื่นบทบาทตัวหมุนเวียนให้คุณพิสูจน์ตัวเองเพื่อแย่งตำแหน่งตัวจริง`
+          : `โอกาสเซ็นสัญญาอาชีพฉบับแรกกับ ${club.name} ในฐานะตัวสำรอง — ต้องซ้อมหนักและเก็บเรตติ้งจากม้านั่งสำรองเพื่อเบียดขึ้นตัวจริง`,
+      negotiationStatus: 'initial',
+      negotiationRound: 1,
+      clubPatience: 88,
+      maxWageCeiling: Math.round((wageWeekly * 1.22) / 50) * 50,
+    };
+  });
+}
+
+export function advancePreSeasonWeek(save: CareerSave): CareerSave {
+  if (!save.isFreeAgent) return save;
+  const curPsWeek = save.preSeasonWeek ?? -3;
+  if (curPsWeek >= 0) return save;
+
+  const nextPsWeek = curPsWeek + 1; // -3 -> -2 -> -1 -> 0
+  const recoveredPlayer: PlayerProfile = {
+    ...save.player,
+    fatigue: clamp(save.player.fatigue - 10, 0, 100),
+    trainedThisWeek: false,
+    matchSharpness: clamp((save.player.matchSharpness ?? 42) + 2, 0, 100),
+  };
+
+  if (nextPsWeek >= 0) {
+    const tempSave: CareerSave = {
+      ...save,
+      preSeasonWeek: 0,
+      preSeasonRoutineDoneThisWeek: false,
+      player: recoveredPlayer,
+      transferWindowOpen: true,
+    };
+    const initialOffers = generatePreSeasonContractOffers(tempSave);
+    return {
+      ...tempSave,
+      pendingOffers: initialOffers,
+      careerLogs: [
+        {
+          id: `ps_done_${Date.now()}`,
+          season: 1,
+          week: 1,
+          type: 'TRANSFER' as const,
+          text: `จบช่วงปรีซีซั่น 3 สัปดาห์! ได้รับข้อเสนอสัญญาอาชีพฉบับแรก ${initialOffers.length} สโมสร (${initialOffers
+            .map((o) => getClubById(o.clubId).name)
+            .join(', ')})`,
+        },
+        ...save.careerLogs,
+      ].slice(0, 60),
+    };
+  }
+
+  return {
+    ...save,
+    preSeasonWeek: nextPsWeek,
+    preSeasonRoutineDoneThisWeek: false,
+    player: recoveredPlayer,
+  };
 }
 
 function tickWeeklyStaffAndAssets(
@@ -5783,10 +6931,10 @@ function tickWeeklyStaffAndAssets(
     }
   }
   const repBonus = getWeeklyAssetReputationBonus(player);
-  const nextRep = repBonus > 0 ? clamp((player.reputation ?? 40) + repBonus, 0, 99) : player.reputation;
+  const nextRep = repBonus > 0 ? clamp((player.reputation ?? 10) + repBonus, 0, 99) : player.reputation;
   const hasVillaAsset = (player.ownedAssets || []).some((a) => a.tier === 'villa');
   const nextTeammate = hasVillaAsset
-    ? clamp((player.teammateRelation ?? 75) + 1, 0, 100)
+    ? clamp((player.teammateRelation ?? 30) + 1, 0, 100)
     : player.teammateRelation;
   return {
     nextPlayer: {
@@ -7694,8 +8842,24 @@ export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEv
     picked = pickDistinctScenes(shuffledPool, count);
   }
 
+  const capRelGain = (val: number) =>
+    val > 0 ? Math.min(2, Math.max(1, Math.round(val * 0.55))) : val;
+  const capMoraleGain = (val: number) =>
+    val > 0 ? Math.min(2, Math.max(1, Math.round(val * 0.6))) : val;
+  const capBondGain = (val: number) =>
+    val > 0 ? Math.min(3, Math.max(1, Math.round(val * 0.5))) : val;
+
   return picked.map((tpl, idx) => {
     const targetMate = tpl.getTargetTeammate?.(ctx);
+    const scaledOptions = tpl.buildOptions(ctx).map((opt) => ({
+      ...opt,
+      moraleDelta: capMoraleGain(opt.moraleDelta),
+      teammateDelta: capRelGain(opt.teammateDelta),
+      managerDelta: capRelGain(opt.managerDelta),
+      boardDelta: capRelGain(opt.boardDelta),
+      reputationDelta: capRelGain(opt.reputationDelta),
+      bondDelta: typeof opt.bondDelta === 'number' ? capBondGain(opt.bondDelta) : opt.bondDelta,
+    }));
     return {
       id: `w_${save.season}_${save.week}_${idx}_${tpl.key}`,
       dayLabel: WEEKDAY_LABELS[idx] || `วันที่ ${idx + 1}`,
@@ -7703,7 +8867,7 @@ export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEv
       sceneVariant: tpl.sceneVariant,
       title: tpl.title,
       description: tpl.buildDescription(ctx),
-      options: tpl.buildOptions(ctx),
+      options: scaledOptions,
       targetTeammateId: targetMate?.id,
       targetTeammateName: targetMate?.name,
     };
@@ -7751,40 +8915,40 @@ export function resolveWeeklyOffPitchEvent(
     }
   }
 
-  const moraleDelta = opt.moraleDelta + (risk?.moraleDelta ?? 0);
+  const capOptPos = (val: number, maxPos: number) => (val > 0 ? Math.min(maxPos, val) : val);
+  const moraleDelta = capOptPos(opt.moraleDelta, 2) + (risk?.moraleDelta ?? 0);
   const fatigueDelta = opt.fatigueDelta + (risk?.fatigueDelta ?? 0);
-  const teammateDelta = opt.teammateDelta + (risk?.teammateDelta ?? 0);
-  const managerDelta = opt.managerDelta + (risk?.managerDelta ?? 0);
-  const boardDelta = opt.boardDelta + (risk?.boardDelta ?? 0);
-  const reputationDelta = opt.reputationDelta + (risk?.reputationDelta ?? 0);
+  const teammateDelta = capOptPos(opt.teammateDelta, 2) + (risk?.teammateDelta ?? 0);
+  const managerDelta = capOptPos(opt.managerDelta, 2) + (risk?.managerDelta ?? 0);
+  const boardDelta = capOptPos(opt.boardDelta, 2) + (risk?.boardDelta ?? 0);
+  const reputationDelta = capOptPos(opt.reputationDelta, 2) + (risk?.reputationDelta ?? 0);
   const moneyDelta = (opt.moneyDelta ?? 0) + (risk?.moneyDelta ?? 0);
   const injuryWeeksAdded = Math.max(0, risk?.injuryWeeksDelta ?? 0);
 
   const nextOvr = gainedStat ? calculateOvr(nextStats, player.primaryPos) : player.ovr;
   const nextMorale = clamp(player.morale + moraleDelta, 10, 100);
   const nextFatigue = clamp(player.fatigue + fatigueDelta, 0, 100);
-  const nextTeammate = clamp((player.teammateRelation ?? 75) + teammateDelta, 0, 100);
-  const nextReputation = clamp((player.reputation ?? 40) + reputationDelta, 0, 100);
-  const nextManagerRel = clamp((contract.managerRelation ?? 75) + managerDelta, 0, 100);
-  const nextBoardRel = clamp((contract.boardRelation ?? 75) + boardDelta, 0, 100);
+  const nextTeammate = clamp((player.teammateRelation ?? 30) + teammateDelta, 0, 100);
+  const nextReputation = clamp((player.reputation ?? 10) + reputationDelta, 0, 100);
+  const nextManagerRel = clamp((contract.managerRelation ?? 25) + managerDelta, 0, 100);
+  const nextBoardRel = clamp((contract.boardRelation ?? 30) + boardDelta, 0, 100);
   const nextInjuryWeeks = Math.max(0, (player.injuryWeeks ?? 0) + injuryWeeksAdded);
 
-  const baseBond = opt.bondDelta ?? (target.targetTeammateId ? opt.teammateDelta : 0);
+  const rawBaseBond = opt.bondDelta ?? (target.targetTeammateId ? opt.teammateDelta : 0);
+  const baseBond = capOptPos(rawBaseBond, 3);
   const bondDeltaApplied = baseBond + (risk?.bondDelta ?? 0);
   let nextSquad = save.clubSquad ?? [];
   if (target.targetTeammateId && bondDeltaApplied !== 0) {
     nextSquad = nextSquad.map((mate) =>
       mate.id === target.targetTeammateId
-        ? { ...mate, bond: clamp((mate.bond ?? 65) + bondDeltaApplied, 5, 100) }
+        ? { ...mate, bond: clamp((mate.bond ?? 30) + bondDeltaApplied, 5, 100) }
         : mate
     );
   } else if (teammateDelta !== 0 && nextSquad.length > 0) {
-    const starterShift = Math.round(teammateDelta * 0.5);
-    if (starterShift !== 0) {
-      nextSquad = nextSquad.map((mate) =>
-        mate.isStarter ? { ...mate, bond: clamp((mate.bond ?? 65) + starterShift, 5, 100) } : mate
-      );
-    }
+    const starterShift = teammateDelta > 0 ? 1 : -1;
+    nextSquad = nextSquad.map((mate) =>
+      mate.isStarter ? { ...mate, bond: clamp((mate.bond ?? 30) + starterShift, 5, 100) } : mate
+    );
   }
 
   const summaryText = risk?.resultText ?? opt.resultText;
@@ -7866,8 +9030,8 @@ export function processTransferRequest(
 
   const isKeyOrHotForm = contract.role === 'Key Player' || avgRating >= 7.25;
   const longContract = contract.yearsLeft >= 2;
-  const currentManagerRel = contract.managerRelation ?? 75;
-  const currentBoardRel = contract.boardRelation ?? 75;
+  const currentManagerRel = contract.managerRelation ?? 25;
+  const currentBoardRel = contract.boardRelation ?? 30;
 
   // Higher chance of rejection/high valuation when contract has 2+ years left & player is vital
   const rejectChance =
@@ -8092,15 +9256,20 @@ function buildCurrentClubRenewalOffer(save: CareerSave): TransferOffer {
   const league = getLeagueById(contract.leagueId);
   const agentDef = getPersonalAgentDef(save.personalAgent?.tier);
 
+  const curNormRole = normalizeSquadRole(contract.role);
   const recommendedRole: SquadRole =
     player.ovr >= club.prestige + 4
       ? 'Key Player'
-      : player.ovr >= club.prestige - 3
+      : player.ovr >= club.prestige
+      ? 'Starter'
+      : player.ovr >= club.prestige - 4
       ? 'Rotation'
-      : contract.role;
+      : curNormRole;
   const role: SquadRole =
-    recommendedRole === 'Key Player' || contract.role === 'Key Player'
+    recommendedRole === 'Key Player' || curNormRole === 'Key Player'
       ? 'Key Player'
+      : recommendedRole === 'Starter' || curNormRole === 'Starter'
+      ? 'Starter'
       : recommendedRole;
 
   const targetLeagueMatches = getLeagueTotalMatches(league.id);
@@ -8108,7 +9277,7 @@ function buildCurrentClubRenewalOffer(save: CareerSave): TransferOffer {
   const marketWage =
     league.avgWeeklyWage *
     club.wageBudgetTier *
-    (role === 'Key Player' ? 1.24 : role === 'Rotation' ? 0.96 : 0.75) *
+    (role === 'Key Player' ? 1.24 : role === 'Starter' ? 1.08 : role === 'Rotation' ? 0.92 : 0.75) *
     annualWageScale;
 
   const agentBump = 1 + (agentDef ? agentDef.negotiationCeilingBoostPct * 0.003 : 0);
@@ -8262,6 +9431,26 @@ export function getTransferWindowStatus(
   save: CareerSave,
   options?: { isSeasonEnd?: boolean }
 ): TransferWindowStatus {
+  if (save.isFreeAgent) {
+    const psWeek = save.preSeasonWeek ?? -3;
+    const preSeasonDone = psWeek >= 0;
+    const appsCount = save.preSeasonStats?.matchesPlayed ?? 0;
+    return {
+      isWindowOpen: preSeasonDone,
+      windowPhase: preSeasonDone ? 'summer' : 'closed',
+      windowLabelTh: preSeasonDone
+        ? 'เปิดรับข้อเสนอแรก (นักเตะไร้สังกัด)'
+        : `ปรีซีซั่นสัปดาห์ที่ ${psWeek} (W-3 ถึง W-1)`,
+      appsCount,
+      minAppsRequired: 0,
+      meetsAppsRequirement: preSeasonDone,
+      canReceiveOffers: preSeasonDone,
+      blockReasonTh: preSeasonDone
+        ? null
+        : 'อยู่ระหว่างช่วงปรีซีซั่น 3 สัปดาห์ — ฝึกซ้อมและลงอุ่นเครื่องโชว์ฟอร์มเพื่อรอข้อเสนอเมื่อจบสัปดาห์ที่ -1',
+    };
+  }
+
   const isSummer = Boolean(options?.isSeasonEnd) || (save.season > 1 && save.week <= 3);
   const isWinter = !isSummer && save.week >= 18 && save.week <= 22;
   const windowPhase: TransferWindowStatus['windowPhase'] = isSummer
@@ -8361,14 +9550,16 @@ function buildOfferForClub(save: CareerSave, club: Club, reason?: TransferReason
   const isLoan = offerType === 'loan';
 
   const role: SquadRole = isLoan
-    ? player.ovr >= club.prestige - 2
-      ? 'Key Player'
+    ? player.ovr >= club.prestige - 1
+      ? 'Starter'
       : 'Rotation'
     : player.ovr >= club.prestige + 4
     ? 'Key Player'
+    : player.ovr >= club.prestige
+    ? 'Starter'
     : player.ovr >= club.prestige - 4
     ? 'Rotation'
-    : 'Prospect';
+    : 'Reserve';
 
   const targetLeagueMatches = getLeagueTotalMatches(league.id);
   const annualWageScale = Math.max(0.75, Math.min(1.0, 26 / targetLeagueMatches));
@@ -8376,7 +9567,7 @@ function buildOfferForClub(save: CareerSave, club: Club, reason?: TransferReason
   const wageBase =
     league.avgWeeklyWage *
     club.wageBudgetTier *
-    (role === 'Key Player' ? 1.25 : role === 'Rotation' ? 0.95 : 0.72) *
+    (role === 'Key Player' ? 1.25 : role === 'Starter' ? 1.08 : role === 'Rotation' ? 0.92 : 0.72) *
     annualWageScale *
     agentWageMult;
   const reasonWageBoost = reason === 'ค่าเหนื่อยไม่พอใจ' ? 1.22 : 1.0;
@@ -8402,10 +9593,12 @@ function buildOfferForClub(save: CareerSave, club: Club, reason?: TransferReason
   const pitchNote = isLoan
     ? `ข้อเสนอยืมตัว 1 ฤดูกาล เพื่อเก็บประสบการณ์ลงสนามต่อเนื่องกับ ${club.name} (${league.name})`
     : role === 'Key Player'
-    ? `การันตีตัวจริงแกนหลักในแผนการเล่นของ ${club.name}`
+    ? `การันตีตัวหลักแกนนำในแผนการเล่นของ ${club.name}`
+    : role === 'Starter'
+    ? `ตำแหน่ง 11 ตัวจริงในทีมชุดใหญ่ของ ${club.name} (${league.name})`
     : role === 'Rotation'
-    ? `โอกาสหมุนเวียนลงสนามสม่ำเสมอใน ${league.name}`
-    : `โปรเจกต์ปั้นดาวรุ่งระยะยาวพร้อมค่าฉีกสัญญาชัดเจน`;
+    ? `โอกาสหมุนเวียนลงสนามและลุ้นสอดแทรกตัวจริงใน ${league.name}`
+    : `เริ่มต้นเป็นตัวสำรอง/ผู้ท้าชิงตำแหน่งใน ${club.name} ต้องซ้อมหนักเพื่อแย่งตัวจริง`;
 
   const ceilingPct =
     1.28 +
@@ -8866,7 +10059,10 @@ export function estimateNegotiationAcceptanceChance(
       ? Math.round(((baseClause - proposal.releaseClause) / baseClause) * 100)
       : 0;
 
-  const roleRank = (r: SquadRole) => (r === 'Key Player' ? 3 : r === 'Rotation' ? 2 : 1);
+  const roleRank = (r: SquadRole) => {
+    const n = normalizeSquadRole(r);
+    return n === 'Key Player' ? 4 : n === 'Starter' ? 3 : n === 'Rotation' ? 2 : 1;
+  };
   const roleStepsUp = Math.max(0, roleRank(proposal.role) - roleRank(offer.role));
   const roleTooGreedy = roleStepsUp > 0 && playerOvr < club.prestige - (agentTier === 'super_agent' ? 5 : 2);
   const yearsDelta = Math.abs(proposal.contractYears - offer.contractYears);
@@ -8958,7 +10154,10 @@ export function negotiateOffer(
   const effectiveCeiling = Math.max(500, Math.round(offer.maxWageCeiling * agentCeilingMult));
   const estimate = estimateNegotiationAcceptanceChance(offer, proposal, playerOvr, agentTier);
 
-  const roleRank = (r: SquadRole) => (r === 'Key Player' ? 3 : r === 'Rotation' ? 2 : 1);
+  const roleRank = (r: SquadRole) => {
+    const n = normalizeSquadRole(r);
+    return n === 'Key Player' ? 4 : n === 'Starter' ? 3 : n === 'Rotation' ? 2 : 1;
+  };
   const wageRatio = proposal.wageWeekly / effectiveCeiling;
   const bonusRatio =
     (proposal.appearanceBonus + proposal.goalBonus) /
@@ -9072,9 +10271,10 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
   const club = getClubById(offer.clubId);
   const league = getLeagueById(offer.leagueId);
   const currentClubId = resolveClubId(save.contract.clubId);
+  const wasFreeAgent = Boolean(save.isFreeAgent || currentClubId === 'free_agent');
 
   // Contract Renewal / Renegotiation with Current Club
-  if (offer.isRenewal && club.id === currentClubId) {
+  if (!wasFreeAgent && offer.isRenewal && club.id === currentClubId) {
     const renewLog: CareerLogEntry = {
       id: `renew_${Date.now()}`,
       season: save.season,
@@ -9084,8 +10284,13 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     };
     const nextPlayer: PlayerProfile = {
       ...save.player,
-      morale: clamp(save.player.morale + 10, 0, 100),
+      morale: clamp(save.player.morale + 3, 0, 100),
     };
+    const renewedTrust = clamp(
+      (save.contract.managerTrust ?? save.contract.managerRelation ?? 20) + 2,
+      0,
+      100
+    );
     const updatedSave: CareerSave = {
       ...save,
       player: nextPlayer,
@@ -9095,12 +10300,14 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
         appearanceBonus: offer.appearanceBonus,
         goalBonus: offer.goalBonus,
         yearsLeft: offer.contractYears,
-        role: offer.role,
+        role: normalizeSquadRole(offer.role),
         releaseClause: offer.releaseClause,
         transferListed: false,
         transferRequested: false,
-        managerRelation: clamp((save.contract.managerRelation ?? 75) + 8, 0, 100),
-        boardRelation: clamp((save.contract.boardRelation ?? 75) + 10, 0, 100),
+        managerTrust: renewedTrust,
+        managerRelation: clamp((save.contract.managerRelation ?? 25) + 2, 0, 100),
+        boardRelation: clamp((save.contract.boardRelation ?? 30) + 2, 0, 100),
+        tacticalFreedomUnlocked: Boolean(save.contract.tacticalFreedomUnlocked) || renewedTrust >= 100,
       },
       pendingOffers: (save.pendingOffers || []).filter((o) => o.id !== offer.id && !o.isRenewal),
       bankBalance: save.bankBalance + offer.signingBonus,
@@ -9109,29 +10316,52 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     return evaluateCareerMilestones(updatedSave);
   }
 
-  const isLoan = offer.offerType === 'loan';
+  const isLoan = !wasFreeAgent && offer.offerType === 'loan';
   const effectiveYears = isLoan ? 1 : offer.contractYears;
+  const acceptedRole = normalizeSquadRole(offer.role);
+  const acceptedRoleMeta = getSquadRoleMeta(acceptedRole);
   const newLog: CareerLogEntry = {
     id: `tr_${Date.now()}`,
-    season: save.season,
-    week: save.week,
+    season: wasFreeAgent ? 1 : save.season,
+    week: wasFreeAgent ? 1 : save.week,
     type: 'TRANSFER',
-    text: isLoan
+    text: wasFreeAgent
+      ? `เซ็นสัญญาอาชีพฉบับแรกกับ ${club.name} (${league.name}) บทบาท "${acceptedRoleMeta.shortLabelTh}" · ค่าเหนื่อย €${offer.wageWeekly.toLocaleString()}/สัปดาห์`
+      : isLoan
       ? `เซ็นสัญญายืมตัว 1 ฤดูกาลกับ ${club.name} (${league.name}) เพื่อเก็บประสบการณ์ · ค่าเหนื่อย €${offer.wageWeekly.toLocaleString()}/สัปดาห์`
       : `เซ็นสัญญาย้ายร่วมทีม ${club.name} (${league.name}) สัญญา ${effectiveYears} ปี · ค่าเหนื่อย €${offer.wageWeekly.toLocaleString()}/สัปดาห์`,
   };
 
-  const prevClubsPlayed = save.player.careerClubsPlayed ?? [currentClubId];
+  const prevClubsPlayed = wasFreeAgent
+    ? []
+    : (save.player.careerClubsPlayed ?? [currentClubId]).filter((id) => id !== 'free_agent');
   const nextClubsPlayed = prevClubsPlayed.includes(club.id)
     ? prevClubsPlayed
     : [...prevClubsPlayed, club.id];
 
+  const initialManagerTrust = wasFreeAgent
+    ? acceptedRole === 'Rotation'
+      ? 24
+      : 20
+    : acceptedRole === 'Key Player'
+    ? 58
+    : acceptedRole === 'Starter'
+    ? 48
+    : acceptedRole === 'Rotation'
+    ? 36
+    : 25;
+  const initialManagerRelation = wasFreeAgent ? 25 : 38;
+  const initialBoardRelation = wasFreeAgent ? 30 : 42;
+  const initialTeammateRelation = wasFreeAgent ? 30 : 35;
+
   const nextPlayer: PlayerProfile = {
     ...save.player,
-    morale: clamp(save.player.morale + 14, 0, 100),
+    morale: clamp(save.player.morale + 4, 0, 100),
+    teammateRelation: initialTeammateRelation,
     careerClubsPlayed: nextClubsPlayed,
     isClubCaptain: false,
     captaincyAppointedSeason: undefined,
+    trainedThisWeek: wasFreeAgent ? false : save.player.trainedThisWeek,
     avatar: {
       ...save.player.avatar,
       kitPrimary: club.primaryColor,
@@ -9139,15 +10369,26 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
       kitPattern: club.kitPattern,
     },
   };
-  const newStartingChance = calculateStartingChance(save.player.ovr, club.prestige, offer.role, 80);
+  const newStartingChance = calculateStartingChance(
+    save.player.ovr,
+    club.prestige,
+    acceptedRole,
+    initialManagerTrust,
+    nextPlayer.lateCareerAdaptation?.startingChanceBonus ?? 0,
+    nextPlayer.matchSharpness
+  );
   const newSquad = generateClubSquad(club.id, nextPlayer, newStartingChance);
   const newTotalWeeksInSeason = getLeagueTotalMatches(league.id);
-  const nextWeekClamped = Math.min(save.week, newTotalWeeksInSeason);
+  const nextWeekClamped = wasFreeAgent ? 1 : Math.min(save.week, newTotalWeeksInSeason);
+  const freshStandings = wasFreeAgent ? createInitialStandings() : save.standingsByLeague;
+  const euroState = wasFreeAgent
+    ? createEuropeanSeasonState(1, freshStandings, newTotalWeeksInSeason)
+    : save.europeanCompetitions;
 
   const euroNote =
-    save.europeanCompetitions && tournamentContainsClub(save.europeanCompetitions.championsCup, club.id)
+    euroState && tournamentContainsClub(euroState.championsCup, club.id)
       ? `${club.name} กำลังแข่งขัน European Champions Cup ในฤดูกาลนี้`
-      : save.europeanCompetitions && tournamentContainsClub(save.europeanCompetitions.europaCup, club.id)
+      : euroState && tournamentContainsClub(euroState.europaCup, club.id)
       ? `${club.name} กำลังแข่งขัน European Europa Cup ในฤดูกาลนี้`
       : null;
 
@@ -9155,7 +10396,7 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     ? [
         {
           id: `tr_euro_${Date.now()}`,
-          season: save.season,
+          season: wasFreeAgent ? 1 : save.season,
           week: nextWeekClamped,
           type: 'EURO' as const,
           text: euroNote,
@@ -9165,29 +10406,39 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
       ].slice(0, 60)
     : [newLog, ...save.careerLogs].slice(0, 60);
 
+  const nextContract: Contract = {
+    clubId: club.id,
+    leagueId: league.id,
+    wageWeekly: offer.wageWeekly,
+    appearanceBonus: offer.appearanceBonus,
+    goalBonus: offer.goalBonus,
+    yearsLeft: effectiveYears,
+    role: acceptedRole,
+    releaseClause: offer.releaseClause,
+    transferListed: false,
+    transferRequested: false,
+    managerTrust: initialManagerTrust,
+    managerRelation: initialManagerRelation,
+    boardRelation: initialBoardRelation,
+    seasonsAtCurrentClub: 0,
+    tacticalFreedomUnlocked: false,
+    preferredProposedPos: null,
+    loanFromClubId: isLoan ? (save.contract.loanFromClubId ?? currentClubId) : null,
+  };
+
   const transferredSave: CareerSave = {
     ...save,
+    season: wasFreeAgent ? 1 : save.season,
     week: nextWeekClamped,
     totalWeeksInSeason: newTotalWeeksInSeason,
+    isFreeAgent: false,
+    preSeasonWeek: undefined,
+    preSeasonRoutineDoneThisWeek: false,
+    transferWindowOpen: false,
+    standingsByLeague: freshStandings,
+    europeanCompetitions: euroState,
     player: nextPlayer,
-    contract: {
-      clubId: club.id,
-      leagueId: league.id,
-      wageWeekly: offer.wageWeekly,
-      appearanceBonus: offer.appearanceBonus,
-      goalBonus: offer.goalBonus,
-      yearsLeft: effectiveYears,
-      role: offer.role,
-      releaseClause: offer.releaseClause,
-      transferListed: false,
-      transferRequested: false,
-      managerRelation: 80,
-      boardRelation: 80,
-      seasonsAtCurrentClub: 0,
-      tacticalFreedomUnlocked: false,
-      preferredProposedPos: null,
-      loanFromClubId: isLoan ? (save.contract.loanFromClubId ?? currentClubId) : null,
-    },
+    contract: nextContract,
     pendingOffers: [],
     transferRumors: [],
     pendingInterview: null,
@@ -9198,6 +10449,9 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     careerLogs: transferLogs,
     clubSquad: newSquad,
     weeklyBondUsed: false,
+    careerRival: wasFreeAgent
+      ? generateCareerRival(nextPlayer, nextContract, 1)
+      : save.careerRival,
   };
 
   const existingDestStats = save.clubStatsByClub?.[club.id];
@@ -9206,9 +10460,9 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     [club.id]: existingDestStats
       ? {
           ...existingDestStats,
-          currentSeasonNumber: save.season,
+          currentSeasonNumber: transferredSave.season,
         }
-      : createEmptyClubCareerStats(club.id, save.season),
+      : createEmptyClubCareerStats(club.id, transferredSave.season),
   };
   const nextClubRecordsByClub: Record<string, ClubRecordBook> = {
     ...(save.clubRecordsByClub ?? {}),
@@ -9220,9 +10474,14 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     clubStatsByClub: nextClubStatsByClub,
     clubRecordsByClub: nextClubRecordsByClub,
     weeklyEvents: generateWeeklyOffPitchEvents(transferredSave),
+    miniObjective: wasFreeAgent
+      ? generateMiniObjective(transferredSave)
+      : save.miniObjective ?? generateMiniObjective(transferredSave),
   };
 
-  readySave = syncEuropeanCompetitionsToWeek(readySave, nextWeekClamped);
+  if (!wasFreeAgent) {
+    readySave = syncEuropeanCompetitionsToWeek(readySave, nextWeekClamped);
+  }
 
   return evaluateCareerMilestones(readySave);
 }
@@ -9281,13 +10540,15 @@ function createRumorForClub(
   const role: SquadRole =
     player.ovr >= club.prestige + 4
       ? 'Key Player'
+      : player.ovr >= club.prestige
+      ? 'Starter'
       : player.ovr >= club.prestige - 4
       ? 'Rotation'
-      : 'Prospect';
+      : 'Reserve';
   const wageBase =
     league.avgWeeklyWage *
     club.wageBudgetTier *
-    (role === 'Key Player' ? 1.25 : role === 'Rotation' ? 0.95 : 0.72);
+    (role === 'Key Player' ? 1.25 : role === 'Starter' ? 1.08 : role === 'Rotation' ? 0.92 : 0.72);
   const estimatedWageWeekly = Math.max(950, Math.round(wageBase / 50) * 50);
 
   const avgRating =
@@ -10055,7 +11316,7 @@ export function getTraitProgress(
   const unlockedMeta = unlockedList.find((t) => t.id === def.id);
   const alreadyUnlocked =
     Boolean(unlockedMeta) || Boolean(player.unlockedTraitIds?.includes(def.id));
-  const teammateRel = player.teammateRelation ?? 75;
+  const teammateRel = player.teammateRelation ?? 30;
 
   let requirements: TraitRequirementItem[] = [];
   switch (def.id) {
@@ -10649,14 +11910,14 @@ export function purchaseLifestyleItem(
 
   const nextFatigue = clamp(player.fatigue + (item.fatigueDelta ?? 0), 0, 100);
   const nextMorale = clamp(player.morale + (item.moraleDelta ?? 0), 10, 100);
-  const nextReputation = clamp((player.reputation ?? 40) + (item.reputationDelta ?? 0), 0, 100);
-  const nextTeammate = clamp((player.teammateRelation ?? 75) + (item.teammateDelta ?? 0), 0, 100);
+  const nextReputation = clamp((player.reputation ?? 10) + (item.reputationDelta ?? 0), 0, 100);
+  const nextTeammate = clamp((player.teammateRelation ?? 30) + (item.teammateDelta ?? 0), 0, 100);
   const nextInjuryWeeks = Math.max(0, player.injuryWeeks + (item.injuryWeeksDelta ?? 0));
 
   const fatigueDelta = nextFatigue - player.fatigue;
   const moraleDelta = nextMorale - player.morale;
-  const reputationDelta = nextReputation - (player.reputation ?? 40);
-  const teammateDelta = nextTeammate - (player.teammateRelation ?? 75);
+  const reputationDelta = nextReputation - (player.reputation ?? 10);
+  const teammateDelta = nextTeammate - (player.teammateRelation ?? 30);
   const injuryWeeksDelta = nextInjuryWeeks - player.injuryWeeks;
 
   const activatedBoost = Boolean(item.grantTrainingBoost);
@@ -10822,7 +12083,7 @@ export function resolvePostMatchInterview(
   const { player, contract } = save;
   const hasTeamLeader =
     Boolean(player.unlockedTraitIds?.includes('team_leader')) ||
-    (player.teammateRelation ?? 75) >= 95;
+    (player.teammateRelation ?? 30) >= 95;
 
   // Preserve trade-offs: team_leader softens penalties by half (never zeroing them out)
   const effectiveTeammateDelta =
@@ -10838,10 +12099,10 @@ export function resolvePostMatchInterview(
 
   const nextMorale = clamp(player.morale + chosen.moraleDelta, 10, 100);
   const nextFatigue = clamp(player.fatigue + chosen.fatigueDelta, 0, 100);
-  const nextReputation = clamp((player.reputation ?? 40) + chosen.reputationDelta, 0, 100);
-  const nextTeammate = clamp((player.teammateRelation ?? 75) + effectiveTeammateDelta, 0, 100);
-  const nextManager = clamp((contract.managerRelation ?? 75) + effectiveManagerDelta, 0, 100);
-  const nextBoard = clamp((contract.boardRelation ?? 75) + chosen.boardDelta, 0, 100);
+  const nextReputation = clamp((player.reputation ?? 10) + chosen.reputationDelta, 0, 100);
+  const nextTeammate = clamp((player.teammateRelation ?? 30) + effectiveTeammateDelta, 0, 100);
+  const nextManager = clamp((contract.managerRelation ?? 25) + effectiveManagerDelta, 0, 100);
+  const nextBoard = clamp((contract.boardRelation ?? 30) + chosen.boardDelta, 0, 100);
   const addedPressure = Boolean(chosen.addsNextMatchPressure);
   const addedBenchRisk = Boolean(chosen.addsNextMatchBenchRisk);
 
@@ -10854,10 +12115,10 @@ export function resolvePostMatchInterview(
       : chosen.responseText,
     moraleDelta: nextMorale - player.morale,
     fatigueDelta: nextFatigue - player.fatigue,
-    reputationDelta: nextReputation - (player.reputation ?? 40),
-    managerDelta: nextManager - (contract.managerRelation ?? 75),
-    boardDelta: nextBoard - (contract.boardRelation ?? 75),
-    teammateDelta: nextTeammate - (player.teammateRelation ?? 75),
+    reputationDelta: nextReputation - (player.reputation ?? 10),
+    managerDelta: nextManager - (contract.managerRelation ?? 25),
+    boardDelta: nextBoard - (contract.boardRelation ?? 30),
+    teammateDelta: nextTeammate - (player.teammateRelation ?? 30),
     addedPressure,
     addedBenchRisk,
   };
@@ -11031,11 +12292,11 @@ export function resolveBigMatchPressAnswer(
 
   const chosen = press.options.find((o) => o.id === optionId) ?? press.options[0];
   const { player, contract } = save;
-  const prevTeammate = player.teammateRelation ?? 75;
-  const prevRep = player.reputation ?? 40;
+  const prevTeammate = player.teammateRelation ?? 30;
+  const prevRep = player.reputation ?? 10;
   const prevMorale = player.morale;
-  const prevManager = contract.managerRelation ?? 75;
-  const prevBoard = contract.boardRelation ?? 75;
+  const prevManager = contract.managerRelation ?? 25;
+  const prevBoard = contract.boardRelation ?? 30;
   const prevFatigue = player.fatigue;
 
   const nextTeammate = clamp(prevTeammate + chosen.teammateDelta, 0, 100);
@@ -11211,9 +12472,15 @@ export function detectMatchSpotlight(
 ): MatchSpotlight | null {
   const club = clubOverride ?? getClubById(save.contract.clubId);
   const league = getLeagueById(save.contract.leagueId);
+  if (save.isFreeAgent || club.id === 'free_agent' || league.id === 'free_agent') {
+    return null;
+  }
   const opponent =
     opponentOverride ??
     getScheduledMatchForClub(league.id, club.id, save.season, save.week).opponent;
+  if (!opponent || opponent.id === 'free_agent') {
+    return null;
+  }
 
   const standings = save.standingsByLeague[league.id] || [];
   const clubIdx = standings.findIndex((r) => r.clubId === club.id);
@@ -11239,8 +12506,8 @@ export function detectMatchSpotlight(
       title: iconicName ?? 'ศึกดาร์บีแมตช์แห่งศักดิ์ศรี',
       subtitle: `${club.name} vs ${opponent.name} · คู่ปรับตลอดกาล`,
       expectationText: 'เป้าหมาย: ชนะ/เสมอ 7.2+ · เรตติ้ง 8.0+ รับชื่อเสียง & ขวัญ x2',
-      moraleBonus: 6,
-      reputationBonus: 5,
+      moraleBonus: 3,
+      reputationBonus: 2,
       moneyBonus: moneyUnit * 2,
       accentTone: 'rose',
     };
@@ -11254,8 +12521,8 @@ export function detectMatchSpotlight(
       title: 'นัดปิดฤดูกาลชี้ชะตา',
       subtitle: `สัปดาห์สุดท้าย ${save.week}/${save.totalWeeksInSeason} · เดิมพันอันดับปลายซีซัน`,
       expectationText: 'เป้าหมาย: ชนะ/เสมอ 7.2+ · เรตติ้ง 8.0+ รับชื่อเสียง & ขวัญ x2',
-      moraleBonus: 6,
-      reputationBonus: 4,
+      moraleBonus: 3,
+      reputationBonus: 1,
       moneyBonus: Math.round((moneyUnit * 1.8) / 100) * 100,
       accentTone: 'gold',
     };
@@ -11279,8 +12546,8 @@ export function detectMatchSpotlight(
           : 'เกมชี้ชะตาแชมป์โค้งสุดท้าย (6 แต้มสำคัญ)',
       subtitle: `อันดับ ${clubRank || '-'} ปะทะ อันดับ ${oppRank} ช่วงโค้งสุดท้ายลุ้นแชมป์`,
       expectationText: 'ปะทะทีมลุ้นแชมป์! ชนะ/เรต 7.2+ · เรตติ้ง 8.0+ รับชื่อเสียง & ขวัญ x2',
-      moraleBonus: 7,
-      reputationBonus: 5,
+      moraleBonus: 3,
+      reputationBonus: 2,
       moneyBonus: moneyUnit * 2,
       accentTone: 'gold',
     };
@@ -11294,8 +12561,8 @@ export function detectMatchSpotlight(
       title: 'บิ๊กแมตช์หัวตาราง (Top-4 Clash)',
       subtitle: `ทีมอันดับ ${clubRank} พบ อันดับ ${oppRank} · สื่อจับตาทั้งลีก`,
       expectationText: 'เป้าหมาย: ชนะ/เสมอ 7.2+ · เรตติ้ง 8.0+ รับชื่อเสียง & ขวัญ x2',
-      moraleBonus: 5,
-      reputationBonus: 4,
+      moraleBonus: 2,
+      reputationBonus: 1,
       moneyBonus: Math.round((moneyUnit * 1.5) / 100) * 100,
       accentTone: 'amber',
     };
@@ -11314,8 +12581,8 @@ export function detectMatchSpotlight(
       title: 'ศึกหนีตกชั้นเดิมพันสูง',
       subtitle: `อันดับ ${clubRank} พบ อันดับ ${oppRank} · ชี้ชะตาอยู่รอดในลีก`,
       expectationText: 'เป้าหมาย: คว้าชัยหรือเก็บแต้ม · เรตติ้ง 8.0+ รับชื่อเสียง & ขวัญ x2',
-      moraleBonus: 6,
-      reputationBonus: 3,
+      moraleBonus: 2,
+      reputationBonus: 1,
       moneyBonus: moneyUnit,
       accentTone: 'amber',
     };
@@ -11362,8 +12629,8 @@ export function createPendingInjuryEvent(
       setbackChance: setbackChancePct,
       fatigueDelta: 12,
       moraleDelta: -2,
-      managerDelta: 5,
-      reputationDelta: 2,
+      managerDelta: 2,
+      reputationDelta: 1,
     },
     {
       id: 'standard_rest',
@@ -11390,8 +12657,8 @@ export function createPendingInjuryEvent(
       resultingWeeks: Math.max(0, safeWeeks - 1),
       setbackChance: 0,
       fatigueDelta: -24,
-      moraleDelta: 5,
-      managerDelta: 2,
+      moraleDelta: 2,
+      managerDelta: 1,
       reputationDelta: 1,
     },
   ];
@@ -11433,14 +12700,14 @@ export function resolveInjuryEvent(
   const aggravated = chosen.setbackChance > 0 && Math.random() * 100 < chosen.setbackChance;
   const finalInjuryWeeks = aggravated ? ev.baseWeeks + 1 : chosen.resultingWeeks;
 
-  const moraleShift = chosen.moraleDelta + (aggravated ? -6 : chosen.id === 'play_through' ? 4 : 0);
+  const moraleShift = chosen.moraleDelta + (aggravated ? -5 : chosen.id === 'play_through' ? 2 : 0);
   const fatigueShift = chosen.fatigueDelta + (aggravated ? 5 : 0);
 
   const { player, contract } = save;
   const nextMorale = clamp(player.morale + moraleShift, 10, 100);
   const nextFatigue = clamp(player.fatigue + fatigueShift, 0, 100);
-  const nextReputation = clamp((player.reputation ?? 40) + chosen.reputationDelta, 0, 100);
-  const nextManagerRel = clamp((contract.managerRelation ?? 75) + chosen.managerDelta, 0, 100);
+  const nextReputation = clamp((player.reputation ?? 10) + chosen.reputationDelta, 0, 100);
+  const nextManagerRel = clamp((contract.managerRelation ?? 25) + chosen.managerDelta, 0, 100);
 
   const summaryText = aggravated
     ? `การฝืนลงซ้อม/เล่นทำให้อาการ "${ev.injuryName}" อักเสบซ้ำ ทีมแพทย์สั่งพักยาว ${finalInjuryWeeks} สัปดาห์ทันที`
@@ -11460,8 +12727,8 @@ export function resolveInjuryEvent(
     costPaid: chosen.cost,
     fatigueDelta: nextFatigue - player.fatigue,
     moraleDelta: nextMorale - player.morale,
-    managerDelta: nextManagerRel - (contract.managerRelation ?? 75),
-    reputationDelta: nextReputation - (player.reputation ?? 40),
+    managerDelta: nextManagerRel - (contract.managerRelation ?? 25),
+    reputationDelta: nextReputation - (player.reputation ?? 10),
     summaryText,
   };
 
@@ -11525,12 +12792,12 @@ export function interactWithTeammate(
 
   const config =
     action === 'train_together'
-      ? { bondGain: 8, teammateGain: 3, moraleGain: 2, fatigueShift: 4, label: 'ซ้อมเข้าขาร่วมกัน' }
+      ? { bondGain: 2, teammateGain: 1, moraleGain: 1, fatigueShift: 4, label: 'ซ้อมเข้าขาร่วมกัน' }
       : action === 'hangout'
-      ? { bondGain: 9, teammateGain: 4, moraleGain: 4, fatigueShift: -2, label: 'นัดทานมื้อค่ำผ่อนคลาย' }
-      : { bondGain: 11, teammateGain: 4, moraleGain: 3, fatigueShift: 0, label: 'เปิดอกเคลียร์ใจ' };
+      ? { bondGain: 3, teammateGain: 2, moraleGain: 2, fatigueShift: -2, label: 'นัดทานมื้อค่ำผ่อนคลาย' }
+      : { bondGain: 3, teammateGain: 2, moraleGain: 1, fatigueShift: 0, label: 'เปิดอกเคลียร์ใจ' };
 
-  const currentBond = target.bond ?? 65;
+  const currentBond = target.bond ?? 30;
   const nextBond = clamp(currentBond + config.bondGain, 5, 100);
   const bondDelta = nextBond - currentBond;
 
@@ -11538,7 +12805,7 @@ export function interactWithTeammate(
   const nextMorale = clamp(save.player.morale + config.moraleGain, 10, 100);
   const nextFatigue = clamp(save.player.fatigue + config.fatigueShift, 0, 100);
   const nextTeammateRel = clamp(
-    (save.player.teammateRelation ?? 75) + config.teammateGain,
+    (save.player.teammateRelation ?? 30) + config.teammateGain,
     0,
     100
   );
@@ -13221,7 +14488,7 @@ function getEuroRoundMeta(
       round: 'group',
       roundLabel: `รอบแบ่งกลุ่ม นัดที่ ${roundIndex + 1}/6${groupName ? ` (${groupName})` : ''}`,
       bonusMoney: isChamp ? 22000 : 14000,
-      reputationBonus: isChamp ? 2 : 1,
+      reputationBonus: 1,
     };
   }
   if (roundIndex === 6) {
@@ -13229,7 +14496,7 @@ function getEuroRoundMeta(
       round: 'r16',
       roundLabel: 'รอบ 16 ทีมสุดท้าย (Round of 16)',
       bonusMoney: isChamp ? 36000 : 22000,
-      reputationBonus: isChamp ? 3 : 2,
+      reputationBonus: isChamp ? 2 : 1,
     };
   }
   if (roundIndex === 7) {
@@ -13237,7 +14504,7 @@ function getEuroRoundMeta(
       round: 'qf',
       roundLabel: 'รอบ 8 ทีมสุดท้าย (Quarter-Final)',
       bonusMoney: isChamp ? 52000 : 32000,
-      reputationBonus: isChamp ? 3 : 2,
+      reputationBonus: isChamp ? 2 : 1,
     };
   }
   if (roundIndex === 8) {
@@ -13245,14 +14512,14 @@ function getEuroRoundMeta(
       round: 'sf',
       roundLabel: 'รอบรองชนะเลิศ (Semi-Final)',
       bonusMoney: isChamp ? 78000 : 48000,
-      reputationBonus: isChamp ? 4 : 3,
+      reputationBonus: 2,
     };
   }
   return {
     round: 'final',
     roundLabel: 'รอบชิงชนะเลิศ (European Final)',
     bonusMoney: isChamp ? 130000 : 85000,
-    reputationBonus: isChamp ? 6 : 5,
+    reputationBonus: 2,
   };
 }
 
@@ -13628,7 +14895,7 @@ export function prepareEuropeanLiveMatch(save: CareerSave): LiveMatchPlan | null
     effectiveProfile.effectiveOvr,
     club.prestige,
     save.contract.role,
-    save.contract.managerRelation ?? 75,
+    save.contract.managerTrust ?? save.contract.managerRelation ?? 20,
     save.player.lateCareerAdaptation?.startingChanceBonus ?? 0
   );
 
@@ -14005,11 +15272,10 @@ export function commitEuropeanMatch(
     winPrizeBonus +
     (contract.appearanceBonus ?? 0) +
     playerGoals * (contract.goalBonus ?? 0);
-  const repGain =
-    pending.reputationBonus +
-    (wonMatch ? 1 : 0) +
-    (wonEuropeanTitle ? 4 : 0) +
-    (motm ? 1 : 0);
+  const repGain = Math.min(
+    wonEuropeanTitle ? 3 : 2,
+    pending.reputationBonus + (wonEuropeanTitle ? 1 : 0)
+  );
 
   const hasPrivateJet = (player.ownedAssets || []).some((a) => a.tier === 'private_jet');
   const longevitySummary = getLongevitySummary(player);
@@ -14027,11 +15293,11 @@ export function commitEuropeanMatch(
     100
   );
   const nextMorale = clamp(
-    player.morale + (wonMatch ? 6 : teamScore === opponentScore ? 2 : -1) + (wonEuropeanTitle ? 10 : 0),
+    player.morale + (wonMatch ? 2 : teamScore === opponentScore ? 1 : -2) + (wonEuropeanTitle ? 3 : 0),
     15,
     100
   );
-  const nextReputation = clamp((player.reputation ?? 40) + repGain, 0, 100);
+  const nextReputation = clamp((player.reputation ?? 10) + repGain, 0, 100);
 
   const hasRedCard =
     Boolean(summary.hasRedCard) ||
@@ -14146,16 +15412,30 @@ export function commitEuropeanMatch(
     },
     contract: {
       ...contract,
+      managerTrust: clamp(
+        (contract.managerTrust ?? contract.managerRelation ?? 20) +
+          (finalRating >= 7.8 ? 2 : wonMatch || finalRating >= 6.8 ? 1 : 0),
+        0,
+        100
+      ),
       managerRelation: clamp(
-        (contract.managerRelation ?? 75) + (finalRating >= 7.5 ? 2 : wonMatch ? 1 : 0),
+        (contract.managerRelation ?? 25) + (wonMatch && finalRating >= 7.2 ? 1 : 0),
         0,
         100
       ),
       boardRelation: clamp(
-        (contract.boardRelation ?? 75) + (wonEuropeanTitle ? 8 : wonMatch ? 2 : 0),
+        (contract.boardRelation ?? 30) + (wonEuropeanTitle ? 3 : wonMatch ? 1 : 0),
         0,
         100
       ),
+      tacticalFreedomUnlocked:
+        Boolean(contract.tacticalFreedomUnlocked) ||
+        clamp(
+          (contract.managerTrust ?? contract.managerRelation ?? 20) +
+            (finalRating >= 7.8 ? 2 : wonMatch || finalRating >= 6.8 ? 1 : 0),
+          0,
+          100
+        ) >= 100,
     },
     bankBalance: save.bankBalance + totalEuroMoney,
     lastMatch: matchResult,
@@ -15634,9 +16914,9 @@ export interface CaptaincyCriteriaStatus {
 export function getCaptaincyCriteriaStatus(save: CareerSave): CaptaincyCriteriaStatus {
   const club = getClubById(save.contract.clubId);
   const seasonsAtClub = save.contract.seasonsAtCurrentClub ?? 0;
-  const teammateRelation = save.player.teammateRelation ?? 75;
-  const reputation = save.player.reputation ?? 40;
-  const managerRelation = save.contract.managerRelation ?? 75;
+  const teammateRelation = save.player.teammateRelation ?? 30;
+  const reputation = save.player.reputation ?? 10;
+  const managerRelation = save.contract.managerRelation ?? 25;
   const ovr = save.player.ovr;
   const coreOvrRequired = Math.max(66, club.prestige - 2);
 
@@ -15703,24 +16983,24 @@ export function resolveCaptaincyAppointment(
   responseStyle: 'proud' | 'humble'
 ): CareerSave {
   const club = getClubById(save.contract.clubId);
-  const moraleBoost = responseStyle === 'proud' ? 8 : 6;
-  const repBoost = responseStyle === 'proud' ? 5 : 3;
-  const teammateBoost = responseStyle === 'humble' ? 6 : 4;
-  const managerBoost = 5;
-  const boardBoost = 4;
+  const moraleBoost = responseStyle === 'proud' ? 3 : 2;
+  const repBoost = responseStyle === 'proud' ? 2 : 1;
+  const teammateBoost = 2;
+  const managerBoost = 2;
+  const boardBoost = 2;
 
   const nextPlayer: PlayerProfile = {
     ...save.player,
     isClubCaptain: true,
     captaincyAppointedSeason: save.season,
     morale: clamp(save.player.morale + moraleBoost, 10, 100),
-    reputation: clamp((save.player.reputation ?? 40) + repBoost, 0, 100),
-    teammateRelation: clamp((save.player.teammateRelation ?? 75) + teammateBoost, 0, 100),
+    reputation: clamp((save.player.reputation ?? 10) + repBoost, 0, 100),
+    teammateRelation: clamp((save.player.teammateRelation ?? 30) + teammateBoost, 0, 100),
   };
 
   const nextSquad = ensureSquadBonds(nextPlayer, save.clubSquad ?? []).map((tm) => ({
     ...tm,
-    bond: tm.isStarter ? clamp((tm.bond ?? 70) + 4, 5, 100) : tm.bond,
+    bond: tm.isStarter ? clamp((tm.bond ?? 30) + 2, 5, 100) : tm.bond,
   }));
 
   const speechNote =
@@ -15741,8 +17021,8 @@ export function resolveCaptaincyAppointment(
     player: nextPlayer,
     contract: {
       ...save.contract,
-      managerRelation: clamp((save.contract.managerRelation ?? 75) + managerBoost, 0, 100),
-      boardRelation: clamp((save.contract.boardRelation ?? 75) + boardBoost, 0, 100),
+      managerRelation: clamp((save.contract.managerRelation ?? 25) + managerBoost, 0, 100),
+      boardRelation: clamp((save.contract.boardRelation ?? 30) + boardBoost, 0, 100),
     },
     clubSquad: nextSquad,
     pendingCaptaincyEvent: null,
@@ -16118,6 +17398,9 @@ function recordClubMatchPerformance(
 
 function hydrateClubRecordsAndStats(save: CareerSave): CareerSave {
   const currentClubId = resolveClubId(save.contract.clubId);
+  if (save.isFreeAgent || currentClubId === 'free_agent') {
+    return save;
+  }
   const statsMap: Record<string, ClubCareerStats> = {};
 
   if (save.clubStatsByClub && Object.keys(save.clubStatsByClub).length > 0) {
