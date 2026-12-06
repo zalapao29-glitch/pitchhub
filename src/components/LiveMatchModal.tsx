@@ -6312,16 +6312,18 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       const canvas = canvasRef.current;
       if (canvas) {
         const rect = canvas.getBoundingClientRect();
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
-        const targetW = Math.max(300, Math.round(rect.width * dpr));
-        const targetH = Math.max(180, Math.round(rect.height * dpr));
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
-        }
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          drawPitch(ctx, rect.width, rect.height, dpr, now);
+        if (rect.width > 0 && rect.height > 0) {
+          const dpr = Math.min(2, window.devicePixelRatio || 1);
+          const targetW = Math.max(300, Math.round(rect.width * dpr));
+          const targetH = Math.max(180, Math.round(rect.height * dpr));
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+          }
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            drawPitch(ctx, rect.width, rect.height, dpr, now);
+          }
         }
       }
 
@@ -6356,13 +6358,69 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
   const totalPossTicks = Math.max(1, matchStats.userPossTicks + matchStats.oppPossTicks);
   const userPossPct = Math.round((matchStats.userPossTicks / totalPossTicks) * 100);
   const oppPossPct = 100 - userPossPct;
+  const latestTickerEvent = events.length > 0 ? events[events.length - 1] : null;
+
+  const renderManagerTacticsHud = (compactMobile: boolean) => (
+    <div
+      className={`bg-[#15202B] border border-sky-500/40 rounded-xl ${
+        compactMobile ? 'p-2.5 space-y-2' : 'p-3 sm:p-3.5 space-y-2.5'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 pb-1.5 sm:pb-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold text-sky-300">
+          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+          แท็กติกปัจจุบันของโค้ช (Current Manager Tactics)
+        </span>
+        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-300">
+          <Lock className="w-3 h-3 text-sky-400" />
+          AI โค้ชปรับเกมอัตโนมัติ · Read-Only
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+        <span className="font-extrabold text-white">{aiTacticalPlan.headlineTh}</span>
+        <span className="text-[11px] text-slate-300">{aiTacticalPlan.reasonTh}</span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
+        <div className="rounded-lg bg-[#0B1117] border border-slate-800 px-2 py-1.5 sm:px-2.5 sm:py-2">
+          <div className="text-[9px] sm:text-[10px] text-slate-400">Mentality</div>
+          <div
+            className={`font-extrabold mt-0.5 truncate ${
+              liveTactics.mentality === 'attacking'
+                ? 'text-rose-300'
+                : liveTactics.mentality === 'defensive'
+                ? 'text-sky-300'
+                : 'text-emerald-300'
+            }`}
+          >
+            {AI_TACTICS_DISPLAY_LABELS.mentality[liveTactics.mentality].labelTh}
+          </div>
+        </div>
+        <div className="rounded-lg bg-[#0B1117] border border-slate-800 px-2 py-1.5 sm:px-2.5 sm:py-2">
+          <div className="text-[9px] sm:text-[10px] text-slate-400">Style</div>
+          <div className="font-extrabold text-amber-300 mt-0.5 truncate">
+            {aiTacticalPlan.modeKey === 'park_the_bus_75' && liveTactics.passing === 'short'
+              ? 'ดึงจังหวะเกม'
+              : AI_TACTICS_DISPLAY_LABELS.passing[liveTactics.passing].labelTh}
+          </div>
+        </div>
+        <div className="rounded-lg bg-[#0B1117] border border-slate-800 px-2 py-1.5 sm:px-2.5 sm:py-2">
+          <div className="text-[9px] sm:text-[10px] text-slate-400">Pressing</div>
+          <div className="font-extrabold text-sky-200 mt-0.5 truncate">
+            {AI_TACTICS_DISPLAY_LABELS.pressing[liveTactics.pressing ?? 'mid_block'].labelTh}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 pb-safe">
-      <div className="bg-[#0F1720] border border-slate-700 rounded-xl max-w-5xl w-full max-h-[96dvh] overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4 shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-1.5 sm:p-4 pb-safe">
+      <div className="bg-[#0F1720] border border-slate-700 rounded-xl max-w-5xl w-full max-h-[97dvh] sm:max-h-[96dvh] overflow-y-auto p-2.5 sm:p-6 space-y-2 sm:space-y-4 shadow-2xl">
         {/* Top Broadcast Scoreboard with Team Formations & Tactics */}
         <div
-          className={`relative overflow-hidden rounded-xl p-3 sm:p-4 border ${
+          className={`relative overflow-hidden rounded-xl p-2.5 sm:p-4 border ${
             plan.isEuropeanCup
               ? 'bg-[#081331] border-blue-400/65 shadow-[0_0_28px_rgba(59,130,246,0.22)]'
               : plan.spotlight
@@ -6388,616 +6446,606 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             />
           )}
           <div className="relative z-10">
-          {(plan.spotlight || plan.isPreSeasonTrial || startsOnBenchMode || (plan.chemistryBonusPct ?? 0) !== 0) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-800/80 text-[11px]">
-              {plan.isPreSeasonTrial ? (
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <span className="font-extrabold text-amber-200">
-                    แมตช์คัดตัวปรีซีซั่น · Showcase Trial
-                  </span>
-                  <span className="text-slate-600" aria-hidden="true">·</span>
-                  <span className="text-slate-300 truncate">
-                    ฟอร์มที่ดีช่วยเพิ่มโอกาสรับสัญญาอาชีพจากสโมสรหลังจบปรีซีซั่น
-                  </span>
-                </div>
-              ) : plan.isEuropeanCup ? (
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <span className="font-extrabold text-amber-200">
-                    {plan.euroCompetitionName}
-                  </span>
-                  {plan.euroRoundLabel && (
-                    <>
-                      <span className="text-blue-400" aria-hidden="true">·</span>
-                      <span className="text-sky-100 truncate">{plan.euroRoundLabel}</span>
-                    </>
-                  )}
-                </div>
-              ) : plan.isInternational ? (
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <span className="font-extrabold text-amber-200">
-                    ทีมชาติ · {plan.intlTournamentName}
-                  </span>
-                  {plan.intlRoundLabel && (
-                    <>
-                      <span className="text-slate-600" aria-hidden="true">·</span>
-                      <span className="text-slate-200 truncate">{plan.intlRoundLabel}</span>
-                    </>
-                  )}
-                </div>
-              ) : plan.spotlight ? (
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <Sparkles
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      plan.spotlight.accentTone === 'rose'
-                        ? 'text-rose-400'
-                        : plan.spotlight.accentTone === 'gold'
-                        ? 'text-amber-300'
-                        : 'text-sky-400'
-                    }`}
-                  />
-                  <span className="font-extrabold text-white">{plan.spotlight.title}</span>
-                  <span className="text-slate-600" aria-hidden="true">·</span>
-                  <span className="text-slate-300 truncate">{plan.spotlight.expectationText}</span>
-                </div>
-              ) : (
-                <span className="text-slate-400">แมตช์ลีกประจำสัปดาห์</span>
-              )}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {startsOnBenchMode && (
-                  <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold">
-                    ตัวสำรอง · ลงสนาม น.{plan.subOnMinute}&apos;
-                  </span>
-                )}
-                {typeof plan.chemistryBonusPct === 'number' && plan.chemistryBonusPct !== 0 && (
-                  <span
-                    className={`font-mono-num font-bold shrink-0 ${
-                      plan.chemistryBonusPct > 0 ? 'text-emerald-300' : 'text-rose-300'
-                    }`}
-                  >
-                    เคมีทีม {plan.chemistryBonusPct > 0 ? `+${plan.chemistryBonusPct}%` : `${plan.chemistryBonusPct}%`} โอกาสสำเร็จ
-                    {(player.unlockedTraitIds ?? []).includes('team_leader') && (
-                      <span className="text-amber-300 ml-1">(รวมผู้นำ +5%)</span>
-                    )}
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
-            <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-5 flex-1 min-w-0">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:flex-initial">
-                <ClubBadge club={plan.club} size={34} />
-                <div className="min-w-0">
-                  <div className="text-[10px] sm:text-[11px] text-slate-400 truncate">
-                    {plan.isHome ? 'เหย้า' : 'เยือน'} ·{' '}
-                    <span className="font-mono-num text-emerald-400 font-semibold">{plan.teamFormation}</span>
-                    <span className="hidden sm:inline"> · {TACTICS_META[plan.teamTactic].shortLabel}</span>
+            {(plan.spotlight || plan.isPreSeasonTrial || startsOnBenchMode || (plan.chemistryBonusPct ?? 0) !== 0) && (
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 sm:pb-2 mb-2 sm:mb-2.5 border-b border-slate-800/80 text-[10px] sm:text-[11px]">
+                {plan.isPreSeasonTrial ? (
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="font-extrabold text-amber-200">
+                      แมตช์คัดตัวปรีซีซั่น · Showcase Trial
+                    </span>
+                    <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+                    <span className="text-slate-300 truncate hidden sm:inline">
+                      ฟอร์มที่ดีช่วยเพิ่มโอกาสรับสัญญาอาชีพจากสโมสรหลังจบปรีซีซั่น
+                    </span>
                   </div>
-                  <div className="text-xs sm:text-base font-bold text-white truncate">{plan.club.name}</div>
+                ) : plan.isEuropeanCup ? (
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+                    <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="font-extrabold text-amber-200 truncate">
+                      {plan.euroCompetitionName}
+                    </span>
+                    {plan.euroRoundLabel && (
+                      <>
+                        <span className="text-blue-400" aria-hidden="true">·</span>
+                        <span className="text-sky-100 truncate">{plan.euroRoundLabel}</span>
+                      </>
+                    )}
+                  </div>
+                ) : plan.isInternational ? (
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+                    <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="font-extrabold text-amber-200 truncate">
+                      ทีมชาติ · {plan.intlTournamentName}
+                    </span>
+                    {plan.intlRoundLabel && (
+                      <>
+                        <span className="text-slate-600" aria-hidden="true">·</span>
+                        <span className="text-slate-200 truncate">{plan.intlRoundLabel}</span>
+                      </>
+                    )}
+                  </div>
+                ) : plan.spotlight ? (
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+                    <Sparkles
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        plan.spotlight.accentTone === 'rose'
+                          ? 'text-rose-400'
+                          : plan.spotlight.accentTone === 'gold'
+                          ? 'text-amber-300'
+                          : 'text-sky-400'
+                      }`}
+                    />
+                    <span className="font-extrabold text-white">{plan.spotlight.title}</span>
+                    <span className="text-slate-600 hidden sm:inline" aria-hidden="true">·</span>
+                    <span className="text-slate-300 truncate hidden sm:inline">{plan.spotlight.expectationText}</span>
+                  </div>
+                ) : (
+                  <span className="text-slate-400">แมตช์ลีกประจำสัปดาห์</span>
+                )}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {startsOnBenchMode && (
+                    <span className="px-1.5 sm:px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold">
+                      ตัวสำรอง · น.{plan.subOnMinute}&apos;
+                    </span>
+                  )}
+                  {typeof plan.chemistryBonusPct === 'number' && plan.chemistryBonusPct !== 0 && (
+                    <span
+                      className={`font-mono-num font-bold shrink-0 ${
+                        plan.chemistryBonusPct > 0 ? 'text-emerald-300' : 'text-rose-300'
+                      }`}
+                    >
+                      เคมี {plan.chemistryBonusPct > 0 ? `+${plan.chemistryBonusPct}%` : `${plan.chemistryBonusPct}%`}
+                      {(player.unlockedTraitIds ?? []).includes('team_leader') && (
+                        <span className="text-amber-300 ml-1 hidden sm:inline">(รวมผู้นำ +5%)</span>
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
+              {/* Team vs Opponent Score Row */}
+              <div className="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-5 flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 sm:flex-initial">
+                  <div className="sm:hidden shrink-0">
+                    <ClubBadge club={plan.club} size={26} />
+                  </div>
+                  <div className="hidden sm:block shrink-0">
+                    <ClubBadge club={plan.club} size={34} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10px] sm:text-[11px] text-slate-400 leading-tight truncate">
+                      {plan.isHome ? 'เหย้า' : 'เยือน'} ·{' '}
+                      <span className="font-mono-num text-emerald-400 font-semibold">{plan.teamFormation}</span>
+                      <span className="hidden sm:inline"> · {TACTICS_META[plan.teamTactic].shortLabel}</span>
+                    </div>
+                    <div className="text-[11px] sm:text-base font-bold text-white leading-tight line-clamp-2 sm:line-clamp-none sm:truncate">
+                      {plan.club.name}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 bg-[#0B1117] border border-slate-800 rounded-lg px-2 sm:px-3.5 py-1 sm:py-2">
+                  <span className="font-mono-num text-base sm:text-2xl font-extrabold text-white">
+                    {teamScore}
+                  </span>
+                  <div className="flex flex-col items-center px-0.5 sm:px-1">
+                    <div className="flex items-center gap-1">
+                      <span className="font-mono-num text-[10px] sm:text-xs font-bold text-emerald-400">
+                        {phase === 'halftime'
+                          ? 'HT'
+                          : stoppageDisplay
+                          ? `${stoppageDisplay.baseMinute}+${Math.max(1, stoppageElapsed)}'`
+                          : `${minute}'`}
+                      </span>
+                      {stoppageDisplay && phase !== 'halftime' && phase !== 'fulltime' && (
+                        <span
+                          title={`ทดเวลาบาดเจ็บ +${stoppageDisplay.addedMinutes} นาที`}
+                          className="font-mono-num text-[9px] sm:text-[10px] font-extrabold px-1 rounded bg-black border border-emerald-500/60 text-emerald-400"
+                        >
+                          +{stoppageDisplay.addedMinutes}&apos;
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[8px] sm:text-[10px] text-slate-400 uppercase tracking-wider leading-none mt-0.5">
+                      {phase === 'fulltime'
+                        ? 'FT'
+                        : phase === 'halftime'
+                        ? 'HALF TIME'
+                        : phase === 'decision' || phase === 'staging' || phase === 'animating_outcome'
+                        ? 'EVENT'
+                        : 'LIVE'}
+                    </span>
+                  </div>
+                  <span className="font-mono-num text-base sm:text-2xl font-extrabold text-white">
+                    {opponentScore}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0 flex-1 sm:flex-initial text-right sm:text-left">
+                  <div className="min-w-0">
+                    <div className="text-[10px] sm:text-[11px] text-slate-400 leading-tight truncate">
+                      <span className="font-mono-num text-slate-200 font-semibold">{plan.opponentFormation}</span>
+                      <span className="hidden sm:inline"> · {TACTICS_META[plan.opponentTactic].shortLabel}</span>
+                    </div>
+                    <div className="text-[11px] sm:text-base font-bold text-white leading-tight line-clamp-2 sm:line-clamp-none sm:truncate">
+                      {plan.opponent.name}
+                    </div>
+                  </div>
+                  <div className="sm:hidden shrink-0">
+                    <ClubBadge club={plan.opponent} size={26} />
+                  </div>
+                  <div className="hidden sm:block shrink-0">
+                    <ClubBadge club={plan.opponent} size={34} />
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 sm:gap-3 shrink-0 bg-[#0B1117] border border-slate-800 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2">
-                <span className="font-mono-num text-lg sm:text-2xl font-extrabold text-white">
-                  {teamScore}
-                </span>
-                <div className="flex flex-col items-center px-0.5 sm:px-1">
-                  <div className="flex items-center gap-1">
-                    <span className="font-mono-num text-[11px] sm:text-xs font-bold text-emerald-400">
-                      {phase === 'halftime'
-                        ? 'HT'
-                        : stoppageDisplay
-                        ? `${stoppageDisplay.baseMinute}+${Math.max(1, stoppageElapsed)}'`
-                        : `${minute}'`}
+              {/* Player Identity, Fitness, Rating & Audio Controls */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between sm:justify-end gap-1.5 sm:gap-4 pt-1.5 sm:pt-0 border-t sm:border-t-0 border-slate-800 shrink-0 text-xs">
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div className="text-slate-300 min-w-0 flex items-center gap-1.5 flex-wrap">
+                    {plan.isClubCaptain && (
+                      <CaptainArmbandBadge size={15} className="shrink-0" />
+                    )}
+                    <span className="text-xs sm:text-xs font-bold text-white break-words">
+                      <span className="text-slate-300 font-normal">#{player.avatar.squadNumber}</span>{' '}
+                      {player.name}
                     </span>
-                    {stoppageDisplay && phase !== 'halftime' && phase !== 'fulltime' && (
-                      <span
-                        title={`ทดเวลาบาดเจ็บ +${stoppageDisplay.addedMinutes} นาที`}
-                        className="font-mono-num text-[10px] font-extrabold px-1 py-0.2 rounded bg-black border border-emerald-500/60 text-emerald-400"
-                      >
-                        +{stoppageDisplay.addedMinutes}&apos;
+                    <span className="text-slate-400 hidden sm:inline shrink-0">({plan.playerRoleLabel})</span>
+                    {player.nextMatchPressure && (
+                      <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-amber-500/20 border border-amber-400/50 text-[10px] font-bold text-amber-300 shrink-0">
+                        แรงกดดันสื่อ
+                      </span>
+                    )}
+                    {player.nextMatchBenchRisk && (
+                      <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-rose-500/20 border border-rose-400/50 text-[10px] font-bold text-rose-300 shrink-0">
+                        โค้ชจับตาหลังสัมภาษณ์
                       </span>
                     )}
                   </div>
-                  <span className="text-[9px] sm:text-[10px] text-slate-400 uppercase tracking-wider">
-                    {phase === 'fulltime'
-                      ? 'FT'
-                      : phase === 'halftime'
-                      ? 'HALF TIME'
-                      : phase === 'decision' || phase === 'staging' || phase === 'animating_outcome'
-                      ? 'EVENT'
-                      : 'LIVE'}
-                  </span>
-                </div>
-                <span className="font-mono-num text-lg sm:text-2xl font-extrabold text-white">
-                  {opponentScore}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 min-w-0 flex-1 sm:flex-initial text-right sm:text-left">
-                <div className="min-w-0">
-                  <div className="text-[10px] sm:text-[11px] text-slate-400 truncate">
-                    <span className="font-mono-num text-slate-200 font-semibold">{plan.opponentFormation}</span>
-                    <span className="hidden sm:inline"> · {TACTICS_META[plan.opponentTactic].shortLabel}</span>
+                  <div className="sm:hidden shrink-0">
+                    <AudioControlButton compact />
                   </div>
-                  <div className="text-xs sm:text-base font-bold text-white truncate">{plan.opponent.name}</div>
                 </div>
-                <ClubBadge club={plan.opponent} size={34} />
-              </div>
-            </div>
 
-            <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-800 shrink-0 text-xs">
-              {player.nextMatchPressure && (
-                <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-amber-500/20 border border-amber-400/50 text-[10px] font-bold text-amber-300 shrink-0">
-                  แรงกดดันสื่อ
-                </span>
-              )}
-              {player.nextMatchBenchRisk && (
-                <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-rose-500/20 border border-rose-400/50 text-[10px] font-bold text-rose-300 shrink-0">
-                  โค้ชจับตาหลังสัมภาษณ์
-                </span>
-              )}
-              <div className="text-slate-300 truncate min-w-0 flex items-center gap-1.5">
-                {plan.isClubCaptain && (
-                  <CaptainArmbandBadge size={16} className="shrink-0" />
-                )}
-                <span className="truncate">
-                  #{player.avatar.squadNumber} <strong className="text-white">{player.name}</strong>
-                </span>
-                <span className="text-slate-400 hidden sm:inline shrink-0">({plan.playerRoleLabel})</span>
+                <div className="flex items-center justify-between sm:justify-end gap-2.5 sm:gap-4 shrink-0">
+                  <div className="font-mono-num text-slate-300 shrink-0">
+                    <span className="text-emerald-400 font-bold">{playerGoals}G</span>
+                    <span className="text-slate-600 mx-1">·</span>
+                    <span className="text-sky-400 font-bold">{playerAssists}A</span>
+                  </div>
+                  {subbedOffMinute !== null ? (
+                    <span className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded bg-rose-500/20 border border-rose-400/50 text-rose-200 shrink-0">
+                      ออก น.{subbedOffMinute}&apos;
+                    </span>
+                  ) : (
+                    <span
+                      className={`font-mono-num text-[11px] font-bold px-2 py-0.5 rounded border shrink-0 ${
+                        userFitness < 30
+                          ? 'bg-rose-500/20 border-rose-400/60 text-rose-200'
+                          : userFitness < 55
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                          : 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
+                      }`}
+                    >
+                      ฟิต {userFitness}%
+                    </span>
+                  )}
+                  <div className="text-right shrink-0">
+                    <span className="text-slate-400 mr-1">เรตติ้ง</span>
+                    <span className="font-mono-num text-sm sm:text-base font-extrabold text-amber-400">
+                      {rating.toFixed(1)}
+                    </span>
+                  </div>
+                  <div className="hidden sm:block shrink-0">
+                    <AudioControlButton compact />
+                  </div>
+                </div>
               </div>
-              <div className="font-mono-num text-slate-300 shrink-0">
-                <span className="text-emerald-400 font-bold">{playerGoals}G</span>
-                <span className="text-slate-600 mx-1">·</span>
-                <span className="text-sky-400 font-bold">{playerAssists}A</span>
-              </div>
-              {subbedOffMinute !== null ? (
-                <span className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded bg-rose-500/20 border border-rose-400/50 text-rose-200 shrink-0">
-                  ออก น.{subbedOffMinute}&apos;
-                </span>
-              ) : (
-                <span
-                  className={`font-mono-num text-[11px] font-bold px-2 py-0.5 rounded border shrink-0 ${
-                    userFitness < 30
-                      ? 'bg-rose-500/20 border-rose-400/60 text-rose-200'
-                      : userFitness < 55
-                      ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
-                      : 'bg-emerald-500/15 border-emerald-400/45 text-emerald-300'
-                  }`}
-                >
-                  ฟิต {userFitness}%
-                </span>
-              )}
-              <div className="text-right shrink-0">
-                <span className="text-slate-400 mr-1">เรตติ้ง</span>
-                <span className="font-mono-num text-sm sm:text-base font-extrabold text-amber-400">
-                  {rating.toFixed(1)}
-                </span>
-              </div>
-              <AudioControlButton compact />
             </div>
-          </div>
           </div>
         </div>
 
         {/* Interactive 2D Pitch Stage + Decision Card */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
-          <div className="lg:col-span-8 space-y-2.5 sm:space-y-3">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 sm:gap-4 items-start">
+          <div className="lg:col-span-8 space-y-2 sm:space-y-3">
+            {/* Pitch Container (Clean 2D Canvas during play; Auto-height Half-Time Card without internal scroll at HT) */}
             <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#0B1D14]">
-              <canvas ref={canvasRef} className="w-full aspect-[5/3] block" />
+              <canvas
+                ref={canvasRef}
+                className={phase === 'halftime' ? 'hidden' : 'w-full aspect-[5/3] block'}
+              />
 
-              {/* 4th Official Stoppage Time LED Board */}
+              {/* Auto-Height Half-Time Briefing Card (No Fixed Height / No Internal Scroll) */}
               <AnimatePresence>
-                {stoppageDisplay && phase !== 'halftime' && phase !== 'fulltime' && (
+                {phase === 'halftime' && (
                   <motion.div
-                    initial={{ opacity: 0, y: -8, scale: 0.9 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -6, scale: 0.92 }}
-                    className="pointer-events-none absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 rounded-md bg-black/95 border border-slate-600 px-2.5 py-1 shadow-lg"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    className="w-full bg-[#111B27] p-3 sm:p-5 space-y-2.5 sm:space-y-3.5"
                   >
-                    <span className="text-[9px] font-bold tracking-wider text-slate-400 uppercase">ทดเวลา</span>
-                    <span className="font-mono-num text-xs font-black text-rose-500">
-                      {stoppageDisplay.baseMinute}&apos;
-                    </span>
-                    <span className="font-mono-num text-xs font-black text-emerald-400">
-                      +{stoppageDisplay.addedMinutes}&apos;
-                    </span>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-2 sm:pb-2.5">
+                      <div className="flex items-center justify-between sm:block gap-2">
+                        <div className="text-[10px] font-extrabold tracking-widest text-emerald-300 uppercase">
+                          HALF TIME · พักครึ่งเวลา
+                        </div>
+                        <div className="font-mono-num text-base sm:text-xl font-black text-white">
+                          {plan.club.shortCode} {teamScore} - {opponentScore} {plan.opponent.shortCode}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] bg-[#0B1117] border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono-num">
+                        <span className="text-emerald-400 font-bold text-right">{userPossPct}%</span>
+                        <span className="text-slate-400 text-center">ครองบอล</span>
+                        <span className="text-sky-400 font-bold">{oppPossPct}%</span>
+
+                        <span className="text-white font-bold text-right">
+                          {matchStats.userShots}({matchStats.userShotsOnTarget})
+                        </span>
+                        <span className="text-slate-400 text-center">ยิง(กรอบ)</span>
+                        <span className="text-white font-bold">
+                          {matchStats.oppShots}({matchStats.oppShotsOnTarget})
+                        </span>
+
+                        <span className="text-white font-bold text-right">
+                          {matchStats.userPassesCompleted}
+                        </span>
+                        <span className="text-slate-400 text-center">จ่าย / สกัด</span>
+                        <span className="text-white font-bold">{matchStats.userTackles}</span>
+                      </div>
+                    </div>
+
+                    {/* Read-Only Half-Time AI Coach Briefing */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] sm:text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-sky-300">
+                          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                          แผนแก้เกมครึ่งหลังโดย AI โค้ช
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-300">
+                          <Lock className="w-3 h-3 text-sky-400" />
+                          ปรับแผนอัตโนมัติ · Read-Only
+                        </span>
+                      </div>
+
+                      <div className="rounded-xl border border-sky-400/40 bg-[#0B1117] p-2.5 sm:p-3 space-y-2">
+                        <div className="text-xs sm:text-sm font-extrabold text-white">
+                          {aiTacticalPlan.headlineTh}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
+                          <div className="rounded-lg bg-[#121D29] border border-slate-800 px-2 py-1.5 sm:px-2.5 sm:py-2">
+                            <div className="text-[9px] sm:text-[10px] text-slate-400">Mentality</div>
+                            <div className="font-extrabold text-emerald-300 mt-0.5 truncate">
+                              {AI_TACTICS_DISPLAY_LABELS.mentality[aiTacticalPlan.liveTactics.mentality].labelTh}
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-[#121D29] border border-slate-800 px-2 py-1.5 sm:px-2.5 sm:py-2">
+                            <div className="text-[9px] sm:text-[10px] text-slate-400">Style</div>
+                            <div className="font-extrabold text-amber-300 mt-0.5 truncate">
+                              {AI_TACTICS_DISPLAY_LABELS.passing[aiTacticalPlan.liveTactics.passing].labelTh}
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-[#121D29] border border-slate-800 px-2 py-1.5 sm:px-2.5 sm:py-2">
+                            <div className="text-[9px] sm:text-[10px] text-slate-400">Pressing</div>
+                            <div className="font-extrabold text-sky-200 mt-0.5 truncate">
+                              {
+                                AI_TACTICS_DISPLAY_LABELS.pressing[
+                                  aiTacticalPlan.liveTactics.pressing ?? 'mid_block'
+                                ].labelTh
+                              }
+                            </div>
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-300 leading-snug sm:leading-relaxed">
+                          {aiTacticalPlan.reasonTh}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleStartSecondHalf}
+                      className="w-full min-h-[42px] sm:min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs sm:text-sm cursor-pointer transition-colors"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      เริ่มครึ่งหลังตามแผนโค้ช
+                    </button>
                   </motion.div>
                 )}
               </AnimatePresence>
 
-              {/* Half-Time Break Banner, 1st Half Stats & Tactical Adjustment */}
-              <AnimatePresence>
-                {phase === 'halftime' && (
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.94 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.96 }}
-                    className="absolute inset-0 z-30 bg-[#070E15]/92 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
-                  >
-                    <div className="w-full max-w-xl max-h-full overflow-y-auto rounded-xl bg-[#111B27] border-2 border-emerald-400/70 p-3.5 sm:p-4 space-y-3 shadow-2xl my-auto">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-                        <div className="space-y-0.5">
-                          <div className="text-[10px] font-extrabold tracking-widest text-emerald-300 uppercase">
-                            HALF TIME · พักครึ่งเวลา
-                          </div>
-                          <div className="font-mono-num text-lg sm:text-xl font-black text-white">
-                            {plan.club.shortCode} {teamScore} - {opponentScore} {plan.opponent.shortCode}
-                          </div>
+              {/* Compact Event Ticker Below 2D Pitch Canvas (Zero Overlays Blocking the 22 Players) */}
+              {phase !== 'halftime' && (
+                <div className="border-t border-slate-800 bg-[#081018]/95 px-2.5 sm:px-3 py-1.5 space-y-1">
+                  <AnimatePresence initial={false}>
+                    {liveBanner && (
+                      <motion.div
+                        key={liveBanner.id}
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 4 }}
+                        transition={{ duration: 0.18 }}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-white/15 bg-[#0F1B26] px-2.5 py-1.5"
+                        style={{ borderLeftWidth: '4px', borderLeftColor: liveBanner.accentColor }}
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="text-[11px] sm:text-xs font-black text-white uppercase truncate shrink-0">
+                            {liveBanner.title}
+                          </span>
+                          <span className="text-[10px] sm:text-[11px] text-slate-300 truncate">
+                            {liveBanner.subtitle}
+                          </span>
                         </div>
-                        <div className="grid grid-cols-3 gap-x-3 gap-y-0.5 text-[11px] bg-[#0B1117] border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono-num">
-                          <span className="text-emerald-400 font-bold text-right">{userPossPct}%</span>
-                          <span className="text-slate-400 text-center">ครองบอล</span>
-                          <span className="text-sky-400 font-bold">{oppPossPct}%</span>
+                        {stoppageDisplay && phase !== 'fulltime' && (
+                          <span className="font-mono-num text-[10px] font-black text-emerald-400 shrink-0">
+                            +{stoppageDisplay.addedMinutes}&apos;
+                          </span>
+                        )}
+                      </motion.div>
+                    )}
 
-                          <span className="text-white font-bold text-right">
-                            {matchStats.userShots}({matchStats.userShotsOnTarget})
+                    {activeSubBoard && phase !== 'fulltime' && (
+                      <motion.div
+                        key={activeSubBoard.id}
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: 4 }}
+                        transition={{ duration: 0.18 }}
+                        className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-0.5 rounded-lg border border-slate-700/80 bg-[#0C1620] px-2.5 py-1 text-[10px] sm:text-[11px]"
+                      >
+                        <div className="flex items-center gap-1.5 font-extrabold text-slate-200 shrink-0">
+                          <span
+                            className="w-2 h-2 rounded-full inline-block shrink-0"
+                            style={{ backgroundColor: activeSubBoard.teamColor }}
+                          />
+                          <span>
+                            เปลี่ยนตัว {activeSubBoard.teamShortCode} {activeSubBoard.minute}&apos;
                           </span>
-                          <span className="text-slate-400 text-center">ยิง(กรอบ)</span>
-                          <span className="text-white font-bold">
-                            {matchStats.oppShots}({matchStats.oppShotsOnTarget})
-                          </span>
-
-                          <span className="text-white font-bold text-right">
-                            {matchStats.userPassesCompleted}
-                          </span>
-                          <span className="text-slate-400 text-center">จ่าย / สกัด</span>
-                          <span className="text-white font-bold">{matchStats.userTackles}</span>
                         </div>
+                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                          <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
+                            <ArrowUp className="w-3 h-3 text-emerald-400 shrink-0" />
+                            #{activeSubBoard.inJersey} {activeSubBoard.inLabel}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-rose-300 font-semibold">
+                            <ArrowDown className="w-3 h-3 text-rose-400 shrink-0" />
+                            #{activeSubBoard.outJersey} {activeSubBoard.outLabel}
+                          </span>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {subbedOffMinute !== null && phase !== 'fulltime' ? (
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-rose-500/45 bg-rose-950/35 px-2.5 py-1 text-[10px] sm:text-[11px] text-rose-200 font-semibold">
+                      <span className="truncate">
+                        ถูกเปลี่ยนตัวออก น.{subbedOffMinute}&apos; — กำลังจำลองเวลาที่เหลือจนจบเกม ({speed}x)
+                      </span>
+                    </div>
+                  ) : isWaitingOnBench && phase === 'playing' ? (
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-amber-400/45 bg-amber-950/35 px-2.5 py-1 text-[10px] sm:text-[11px] text-amber-200 font-semibold">
+                      <span className="truncate">
+                        นั่งรอโอกาสที่ม้านั่งสำรอง · คาดว่าจะถูกส่งลงสนาม น.{plan.subOnMinute}&apos;
+                      </span>
+                    </div>
+                  ) : stoppageDisplay && phase !== 'fulltime' && !liveBanner ? (
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/40 bg-emerald-950/30 px-2.5 py-1 text-[10px] sm:text-[11px]">
+                      <span className="font-bold text-emerald-300">
+                        ผู้ตัดสินที่ 4 ทดเวลาบาดเจ็บ +{stoppageDisplay.addedMinutes} นาที
+                      </span>
+                      <span className="font-mono-num font-black text-rose-400 shrink-0">
+                        {stoppageDisplay.baseMinute}&apos; +{Math.max(1, stoppageElapsed)}&apos;
+                      </span>
+                    </div>
+                  ) : !liveBanner && !activeSubBoard && latestTickerEvent ? (
+                    <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] text-slate-300">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono-num font-bold text-emerald-400 shrink-0">
+                          {latestTickerEvent.minute}&apos;
+                        </span>
+                        <span className="truncate">{latestTickerEvent.text}</span>
                       </div>
+                      <span className="font-mono-num text-[10px] text-slate-500 shrink-0">
+                        จังหวะ {Math.min(stateRef.current.nextDecisionIdx, plan.decisions.length)}/{plan.decisions.length}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              )}
 
-                      {/* Read-Only Half-Time AI Coach Briefing */}
-                      <div className="space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="inline-flex items-center gap-1.5 font-bold text-sky-300">
-                            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                            แผนแก้เกมครึ่งหลังโดย AI โค้ช (Read-Only)
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-300">
-                            <Lock className="w-3 h-3 text-sky-400" />
-                            โค้ชปรับแผนอัตโนมัติตามรูปเกม
-                          </span>
+              {/* Compact Pitch Legend & Live Stats Bar */}
+              {phase !== 'halftime' && (
+                <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-2.5 sm:px-3 py-1.5 bg-[#0B1117]/95 border-t border-slate-800/80 text-[10px] sm:text-[11px] text-slate-300">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm border border-amber-400 inline-block shrink-0"
+                        style={{ backgroundColor: userKit }}
+                      />
+                      <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+                        {plan.isClubCaptain && <CaptainArmbandBadge size={12} className="shrink-0" />}
+                        คุณ (#{player.avatar.squadNumber} · {effMatchPos.primary}
+                        {plan.isClubCaptain ? ' · C' : ''})
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm border border-white/60 inline-block shrink-0"
+                        style={{ backgroundColor: userKit }}
+                      />
+                      <span>
+                        {plan.club.shortCode} {plan.teamFormation}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm border border-white/60 inline-block shrink-0"
+                        style={{ backgroundColor: oppKit }}
+                      />
+                      <span>
+                        {plan.opponent.shortCode} {plan.opponentFormation}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 font-mono-num text-slate-400">
+                    <span className="text-emerald-300/90">
+                      {secondHalfSwapped
+                        ? `◀ ${plan.club.shortCode} (${AI_TACTICS_DISPLAY_LABELS.mentality[liveTactics.mentality].shortTh})`
+                        : `${plan.club.shortCode} ▶`}
+                    </span>
+                    <span className="text-slate-600" aria-hidden="true">|</span>
+                    <span>
+                      ครองบอล {userPossPct}-{oppPossPct}% · ยิง {matchStats.userShots}-{matchStats.oppShots} · จ่าย {matchStats.userPassesCompleted}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Single-Row Match Controls */}
+            {phase !== 'halftime' && (
+              <div className="bg-[#15202B] border border-slate-800 rounded-xl px-2 sm:px-3.5 py-1.5 sm:py-2.5 space-y-1.5 sm:space-y-0">
+                {phase !== 'fulltime' ? (
+                  <>
+                    <div className="flex items-center justify-between gap-1 sm:gap-2 flex-nowrap">
+                      <div className="flex items-center gap-1 sm:gap-2 flex-nowrap shrink-0">
+                        {phase !== 'decision' && phase !== 'animating_outcome' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sfx.playTap();
+                              setPaused((p) => !p);
+                            }}
+                            className="inline-flex items-center justify-center gap-1 h-9 sm:min-h-[44px] px-2 sm:px-3.5 rounded-lg bg-[#1C2A38] hover:bg-[#243647] border border-slate-700 text-[11px] sm:text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            {paused ? <Play className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current" /> : <Pause className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
+                            <span>{paused ? 'เล่นต่อ' : 'พักเกม'}</span>
+                          </button>
+                        )}
+
+                        <div className="flex items-center gap-0.5 sm:gap-1 bg-[#0B1117] border border-slate-800 rounded-lg p-0.5 sm:p-1 shrink-0">
+                          {([1, 2, 4] as SpeedOption[]).map((spd) => (
+                            <button
+                              key={spd}
+                              type="button"
+                              onClick={() => {
+                                sfx.playTap();
+                                setSpeed(spd);
+                              }}
+                              className={`h-8 sm:min-h-[36px] min-w-[32px] sm:min-w-[44px] px-2 sm:px-3 rounded-md font-mono-num text-[11px] sm:text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                                speed === spd ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              {spd}x
+                            </button>
+                          ))}
                         </div>
 
-                        <div className="rounded-xl border border-sky-400/40 bg-[#0B1117] p-3 space-y-2.5">
-                          <div className="text-sm font-extrabold text-white">
-                            {aiTacticalPlan.headlineTh}
-                          </div>
-                          <div className="grid grid-cols-3 gap-2 text-xs">
-                            <div className="rounded-lg bg-[#121D29] border border-slate-800 px-2.5 py-2">
-                              <div className="text-[10px] text-slate-400">Mentality</div>
-                              <div className="font-extrabold text-emerald-300 mt-0.5">
-                                {AI_TACTICS_DISPLAY_LABELS.mentality[aiTacticalPlan.liveTactics.mentality].labelTh}
-                              </div>
-                            </div>
-                            <div className="rounded-lg bg-[#121D29] border border-slate-800 px-2.5 py-2">
-                              <div className="text-[10px] text-slate-400">Style</div>
-                              <div className="font-extrabold text-amber-300 mt-0.5">
-                                {AI_TACTICS_DISPLAY_LABELS.passing[aiTacticalPlan.liveTactics.passing].labelTh}
-                              </div>
-                            </div>
-                            <div className="rounded-lg bg-[#121D29] border border-slate-800 px-2.5 py-2">
-                              <div className="text-[10px] text-slate-400">Pressing</div>
-                              <div className="font-extrabold text-sky-200 mt-0.5">
-                                {
-                                  AI_TACTICS_DISPLAY_LABELS.pressing[
-                                    aiTacticalPlan.liveTactics.pressing ?? 'mid_block'
-                                  ].labelTh
-                                }
-                              </div>
-                            </div>
-                          </div>
-                          <p className="text-[11px] text-slate-300 leading-relaxed">
-                            {aiTacticalPlan.reasonTh}
-                          </p>
-                        </div>
+                        {plan.isClubCaptain && (
+                          <button
+                            type="button"
+                            disabled={captainShoutUsed || paused || (phase !== 'playing' && phase !== 'decision')}
+                            onClick={handleTriggerCaptainShout}
+                            title="สกิลกัปตันทีม: ปลุกใจทั้งทีม 15 นาที (ใช้ได้ 1 ครั้ง/นัด)"
+                            className={`hidden sm:inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-lg border text-xs font-extrabold whitespace-nowrap shrink-0 transition-all ${
+                              captainShoutRemainingMin > 0
+                                ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 border-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+                                : captainShoutUsed
+                                ? 'bg-[#121922] text-slate-500 border-slate-800 cursor-not-allowed'
+                                : 'bg-amber-500/18 hover:bg-amber-500/30 text-amber-200 border-amber-400/75 cursor-pointer'
+                            } disabled:opacity-70`}
+                          >
+                            <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                            {captainShoutRemainingMin > 0 ? (
+                              <span className="font-mono-num">ปลุกใจทำงาน · {captainShoutRemainingMin}&apos;</span>
+                            ) : captainShoutUsed ? (
+                              <span>ปลุกใจเพื่อนร่วมทีม (ใช้แล้ว)</span>
+                            ) : (
+                              <span>ปลุกใจเพื่อนร่วมทีม (C)</span>
+                            )}
+                          </button>
+                        )}
                       </div>
 
                       <button
                         type="button"
-                        onClick={handleStartSecondHalf}
-                        className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer transition-colors"
+                        onClick={handleSkipToFullTime}
+                        className="inline-flex items-center justify-center gap-1 h-9 sm:min-h-[44px] px-2 sm:px-3.5 rounded-lg bg-[#1C2A38] hover:bg-[#243647] border border-slate-700 text-[11px] sm:text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        <Play className="w-4 h-4 fill-current" />
-                        เริ่มครึ่งหลังตามแผนโค้ช
+                        <FastForward className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                        <span>ข้ามไปจบเกม</span>
                       </button>
                     </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
 
-              {/* Non-blocking Broadcast Event Flare (GOAL / Big Match Spotlight) */}
-              <AnimatePresence>
-                {liveBanner && (
-                  <motion.div
-                    key={liveBanner.id}
-                    initial={{ opacity: 0, y: -14, scale: 0.9 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -10, scale: 0.94 }}
-                    transition={{ type: 'spring', stiffness: 420, damping: 26 }}
-                    className="pointer-events-none absolute top-3 inset-x-4 z-20 flex justify-center"
-                  >
-                    <div
-                      className="relative overflow-hidden rounded-xl border border-white/25 bg-[#08111A]/90 backdrop-blur-md px-4 py-2 shadow-[0_12px_30px_rgba(0,0,0,0.6)] flex items-center gap-2.5 max-w-md"
-                      style={{
-                        boxShadow: `0 12px 30px rgba(0,0,0,0.6), 0 0 24px ${liveBanner.accentColor}40`,
-                      }}
-                    >
-                      <motion.div
-                        aria-hidden="true"
-                        initial={{ x: '-120%', opacity: 0.9 }}
-                        animate={{ x: '220%', opacity: 0 }}
-                        transition={{ duration: 0.65, ease: 'easeOut' }}
-                        className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-white/25 to-transparent"
-                      />
-                      <span
-                        className="w-2 h-7 rounded-full shrink-0"
-                        style={{ backgroundColor: liveBanner.accentColor }}
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs sm:text-sm font-black tracking-wide text-white uppercase truncate">
-                          {liveBanner.title}
-                        </div>
-                        <div className="text-[11px] text-slate-300 truncate">{liveBanner.subtitle}</div>
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Touchline Substitution Board Graphic (Green IN / Red OUT) */}
-              <AnimatePresence>
-                {activeSubBoard && phase !== 'halftime' && phase !== 'fulltime' && (
-                  <motion.div
-                    key={activeSubBoard.id}
-                    initial={{ opacity: 0, x: -18, scale: 0.94 }}
-                    animate={{ opacity: 1, x: 0, scale: 1 }}
-                    exit={{ opacity: 0, x: -16, scale: 0.94 }}
-                    transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                    className="pointer-events-none absolute bottom-12 left-2.5 z-25 max-w-[260px] rounded-xl border border-slate-600/80 bg-[#070E16]/95 backdrop-blur-md px-3 py-2 shadow-2xl"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold text-slate-300 border-b border-slate-800 pb-1 mb-1.5">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span
-                          className="w-2 h-2 rounded-full inline-block"
-                          style={{ backgroundColor: activeSubBoard.teamColor }}
-                        />
-                        <span>เปลี่ยนตัว · {activeSubBoard.teamShortCode}</span>
-                      </span>
-                      <span className="font-mono-num text-amber-300">{activeSubBoard.minute}&apos;</span>
-                    </div>
-                    <div className="space-y-1 text-[11px]">
-                      <div className="flex items-center gap-1.5 text-emerald-300 font-bold">
-                        <ArrowUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span className="font-mono-num text-[10px] px-1 rounded bg-emerald-500/20 border border-emerald-500/40">
-                          #{activeSubBoard.inJersey}
-                        </span>
-                        <span className="truncate">{activeSubBoard.inLabel}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 text-rose-300 font-semibold">
-                        <ArrowDown className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                        <span className="font-mono-num text-[10px] px-1 rounded bg-rose-500/20 border border-rose-500/40">
-                          #{activeSubBoard.outJersey}
-                        </span>
-                        <span className="truncate">{activeSubBoard.outLabel}</span>
-                      </div>
-                    </div>
-                    <div className="text-[10px] text-slate-400 mt-1 truncate">{activeSubBoard.reasonTh}</div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Bench Warm-Up Indicator while waiting to be subbed on */}
-              {isWaitingOnBench && phase === 'playing' && (
-                <div className="pointer-events-none absolute bottom-11 inset-x-3 z-20 flex justify-center">
-                  <div className="rounded-lg border border-amber-400/60 bg-[#0B1117]/92 px-3 py-1.5 text-[11px] text-amber-200 font-semibold shadow-lg">
-                    นั่งรอโอกาสที่ม้านั่งสำรอง · คาดว่าจะถูกส่งลงสนาม น.{plan.subOnMinute}&apos;
-                  </div>
-                </div>
-              )}
-
-              {/* Subbed-off Fast Simulation Banner */}
-              {subbedOffMinute !== null && phase !== 'fulltime' && (
-                <div className="pointer-events-none absolute bottom-11 inset-x-3 z-20 flex justify-center">
-                  <div className="rounded-lg border border-rose-400/60 bg-[#0B1117]/94 px-3 py-1.5 text-[11px] text-rose-200 font-semibold shadow-lg">
-                    ถูกเปลี่ยนตัวออก น.{subbedOffMinute}&apos; — กำลังจำลองเวลาที่เหลือจนจบเกม ({speed}x)
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2.5 sm:px-3 py-2 bg-[#0B1117]/90 border-t border-slate-800 text-[10px] sm:text-[11px] text-slate-300">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-sm border border-amber-400 inline-block"
-                      style={{ backgroundColor: userKit }}
-                    />
-                    <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
-                      {plan.isClubCaptain && <CaptainArmbandBadge size={13} className="shrink-0" />}
-                      คุณ (#{player.avatar.squadNumber} · {effMatchPos.primary}
-                      {plan.isClubCaptain ? ' · กัปตัน' : ''})
-                    </span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-sm border border-white/60 inline-block"
-                      style={{ backgroundColor: userKit }}
-                    />
-                    <span>
-                      {plan.club.shortCode} {plan.teamFormation}
-                    </span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-sm border border-white/60 inline-block"
-                      style={{ backgroundColor: oppKit }}
-                    />
-                    <span>
-                      {plan.opponent.shortCode} {plan.opponentFormation}
-                    </span>
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-2.5 font-mono-num text-slate-400">
-                  <span className="text-emerald-300/90">
-                    {secondHalfSwapped
-                      ? `ครึ่งหลัง: ◀ ${plan.club.shortCode} (${AI_TACTICS_DISPLAY_LABELS.mentality[liveTactics.mentality].shortTh})`
-                      : `ครึ่งแรก: ${plan.club.shortCode} ▶`}
-                  </span>
-                  <span className="text-slate-600" aria-hidden="true">|</span>
-                  <span>
-                    ครองบอล {userPossPct}-{oppPossPct}% · ยิง {matchStats.userShots}-{matchStats.oppShots} · จ่าย {matchStats.userPassesCompleted}
-                  </span>
-                  <span className="text-slate-600" aria-hidden="true">|</span>
-                  <span>
-                    จังหวะ {Math.min(stateRef.current.nextDecisionIdx, plan.decisions.length)}/{plan.decisions.length}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#15202B] border border-slate-800 rounded-xl px-2.5 sm:px-3.5 py-2 sm:py-2.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                {phase !== 'fulltime' && phase !== 'halftime' && phase !== 'decision' && phase !== 'animating_outcome' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      sfx.playTap();
-                      setPaused((p) => !p);
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-lg bg-[#1C2A38] hover:bg-[#243647] border border-slate-700 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {paused ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5" />}
-                    {paused ? 'เล่นต่อ' : 'พักเกม'}
-                  </button>
-                )}
-
-                <div className="flex items-center gap-1 bg-[#0B1117] border border-slate-800 rounded-lg p-1">
-                  {([1, 2, 4] as SpeedOption[]).map((spd) => (
-                    <button
-                      key={spd}
-                      type="button"
-                      onClick={() => {
-                        sfx.playTap();
-                        setSpeed(spd);
-                      }}
-                      className={`min-h-[44px] min-w-[44px] px-3 rounded-md font-mono-num text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                        speed === spd ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {spd}x
-                    </button>
-                  ))}
-                </div>
-
-                {plan.isClubCaptain && phase !== 'fulltime' && (
-                  <button
-                    type="button"
-                    disabled={captainShoutUsed || paused || (phase !== 'playing' && phase !== 'decision')}
-                    onClick={handleTriggerCaptainShout}
-                    title="สกิลกัปตันทีม: ปลุกใจทั้งทีม 15 นาที (ใช้ได้ 1 ครั้ง/นัด)"
-                    className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-lg border text-xs font-extrabold whitespace-nowrap shrink-0 transition-all ${
-                      captainShoutRemainingMin > 0
-                        ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 border-amber-200 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
-                        : captainShoutUsed
-                        ? 'bg-[#121922] text-slate-500 border-slate-800 cursor-not-allowed'
-                        : 'bg-amber-500/18 hover:bg-amber-500/30 text-amber-200 border-amber-400/75 cursor-pointer'
-                    } disabled:opacity-70`}
-                  >
-                    <Megaphone className="w-3.5 h-3.5 shrink-0" />
-                    {captainShoutRemainingMin > 0 ? (
-                      <span className="font-mono-num">ปลุกใจทำงาน · {captainShoutRemainingMin}&apos;</span>
-                    ) : captainShoutUsed ? (
-                      <span>ปลุกใจเพื่อนร่วมทีม (ใช้แล้ว)</span>
-                    ) : (
-                      <span>ปลุกใจเพื่อนร่วมทีม (C)</span>
+                    {plan.isClubCaptain && (
+                      <button
+                        type="button"
+                        disabled={captainShoutUsed || paused || (phase !== 'playing' && phase !== 'decision')}
+                        onClick={handleTriggerCaptainShout}
+                        className={`sm:hidden w-full inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg border text-[11px] font-extrabold whitespace-nowrap transition-all ${
+                          captainShoutRemainingMin > 0
+                            ? 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 border-amber-200'
+                            : captainShoutUsed
+                            ? 'bg-[#121922] text-slate-500 border-slate-800 cursor-not-allowed'
+                            : 'bg-amber-500/18 hover:bg-amber-500/30 text-amber-200 border-amber-400/75 cursor-pointer'
+                        } disabled:opacity-70`}
+                      >
+                        <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                        {captainShoutRemainingMin > 0 ? (
+                          <span className="font-mono-num">กัปตันปลุกใจทำงาน · {captainShoutRemainingMin}&apos;</span>
+                        ) : captainShoutUsed ? (
+                          <span>ปลุกใจเพื่อนร่วมทีม (ใช้แล้ว)</span>
+                        ) : (
+                          <span>กัปตันปลุกใจเพื่อนร่วมทีม (C)</span>
+                        )}
+                      </button>
                     )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleConfirmResult}
+                    className="inline-flex items-center justify-center gap-2 min-h-[46px] sm:min-h-[48px] w-full sm:w-auto px-5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Trophy className="w-4 h-4" />
+                    ยืนยันผลและรับเรตติ้ง
                   </button>
                 )}
               </div>
+            )}
 
-              {phase !== 'fulltime' ? (
-                <button
-                  type="button"
-                  onClick={handleSkipToFullTime}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-lg bg-[#1C2A38] hover:bg-[#243647] border border-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <FastForward className="w-3.5 h-3.5" />
-                  ข้ามไปจบเกม
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleConfirmResult}
-                  className="inline-flex items-center justify-center gap-2 min-h-[48px] w-full sm:w-auto px-5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Trophy className="w-4 h-4" />
-                  ยืนยันผลและรับเรตติ้ง
-                </button>
-              )}
-            </div>
-
-            {/* Read-Only Current Manager Tactics HUD */}
-            {phase !== 'fulltime' && (
-              <div className="bg-[#15202B] border border-sky-500/40 rounded-xl p-3 sm:p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-sky-300">
-                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                    แท็กติกปัจจุบันของโค้ช (Current Manager Tactics)
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-300">
-                    <Lock className="w-3 h-3 text-sky-400" />
-                    AI โค้ชปรับเกมอัตโนมัติ · Read-Only
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-extrabold text-white">{aiTacticalPlan.headlineTh}</span>
-                  <span className="text-[11px] text-slate-300">{aiTacticalPlan.reasonTh}</span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div className="rounded-lg bg-[#0B1117] border border-slate-800 px-2.5 py-2">
-                    <div className="text-[10px] text-slate-400">Mentality</div>
-                    <div
-                      className={`font-extrabold mt-0.5 ${
-                        liveTactics.mentality === 'attacking'
-                          ? 'text-rose-300'
-                          : liveTactics.mentality === 'defensive'
-                          ? 'text-sky-300'
-                          : 'text-emerald-300'
-                      }`}
-                    >
-                      {AI_TACTICS_DISPLAY_LABELS.mentality[liveTactics.mentality].labelTh}
-                    </div>
-                  </div>
-                  <div className="rounded-lg bg-[#0B1117] border border-slate-800 px-2.5 py-2">
-                    <div className="text-[10px] text-slate-400">Style</div>
-                    <div className="font-extrabold text-amber-300 mt-0.5">
-                      {aiTacticalPlan.modeKey === 'park_the_bus_75' && liveTactics.passing === 'short'
-                        ? 'ดึงจังหวะเกม'
-                        : AI_TACTICS_DISPLAY_LABELS.passing[liveTactics.passing].labelTh}
-                    </div>
-                  </div>
-                  <div className="rounded-lg bg-[#0B1117] border border-slate-800 px-2.5 py-2">
-                    <div className="text-[10px] text-slate-400">Pressing</div>
-                    <div className="font-extrabold text-sky-200 mt-0.5">
-                      {
-                        AI_TACTICS_DISPLAY_LABELS.pressing[liveTactics.pressing ?? 'mid_block']
-                          .labelTh
-                      }
-                    </div>
-                  </div>
-                </div>
-              </div>
+            {/* Desktop Read-Only Current Manager Tactics HUD (Kept in Left Column on Desktop; Placed Below Touchline Instruction on Mobile) */}
+            {phase !== 'fulltime' && phase !== 'halftime' && (
+              <div className="hidden lg:block">{renderManagerTacticsHud(false)}</div>
             )}
           </div>
 
-          <div className="lg:col-span-4 space-y-3">
+          <div className="lg:col-span-4 space-y-2.5 sm:space-y-3">
             {phase === 'halftime' && (
-              <div className="bg-[#15202B] border border-sky-400/60 rounded-xl p-4 space-y-2.5">
+              <div className="hidden lg:block bg-[#15202B] border border-sky-400/60 rounded-xl p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-extrabold text-sky-300">พักครึ่งเวลา (HALF TIME)</span>
                   <span className="font-mono-num text-slate-300">45&apos;</span>
@@ -7020,21 +7068,21 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             )}
 
             {phase === 'staging' && (
-              <div className="bg-[#15202B] border border-amber-400/50 rounded-xl p-4 text-xs text-amber-300 flex items-center gap-2.5">
+              <div className="bg-[#15202B] border border-amber-400/50 rounded-xl p-3 sm:p-4 text-xs text-amber-300 flex items-center gap-2.5">
                 <Sparkles className="w-4 h-4 shrink-0" />
                 <span>กำลังเข้าสู่ตำแหน่งจังหวะสำคัญ นาทีที่ {minute}&apos;...</span>
               </div>
             )}
 
             {phase === 'animating_outcome' && (
-              <div className="bg-[#15202B] border border-sky-400/60 rounded-xl p-4 text-xs text-sky-200 flex items-center gap-2.5">
+              <div className="bg-[#15202B] border border-sky-400/60 rounded-xl p-3 sm:p-4 text-xs text-sky-200 flex items-center gap-2.5">
                 <Sparkles className="w-4 h-4 text-sky-400 shrink-0" />
                 <span>กำลังเล่นจังหวะในสนาม นาทีที่ {minute}&apos;...</span>
               </div>
             )}
 
             {phase === 'decision' && activeDecision && (
-              <div className="bg-[#15202B] border-2 border-amber-400/80 rounded-xl p-4 space-y-3.5 shadow-lg">
+              <div className="bg-[#15202B] border-2 border-amber-400/80 rounded-xl p-3 sm:p-4 space-y-2.5 sm:space-y-3.5 shadow-lg">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-400">
                     <Sparkles className="w-4 h-4" />
@@ -7044,11 +7092,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 </div>
 
                 <div>
-                  <h4 className="text-base font-bold text-white">{activeDecision.title}</h4>
+                  <h4 className="text-sm sm:text-base font-bold text-white">{activeDecision.title}</h4>
                   <p className="text-xs text-slate-300 leading-relaxed mt-1">{activeDecision.situation}</p>
                 </div>
 
-                <div className="space-y-2.5">
+                <div className="space-y-2 sm:space-y-2.5">
                   {activeDecision.options.map((opt, idx) => {
                     const probEval = evaluateDecisionOptionProb(save, plan, activeDecision, opt, {
                       captainShoutActive: captainShoutRemainingMin > 0,
@@ -7065,7 +7113,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                         onFocus={() => setHoveredOptionId(opt.id)}
                         onBlur={() => setHoveredOptionId(null)}
                         onClick={() => handleChooseOption(opt.id)}
-                        className={`w-full text-left min-h-[60px] p-3.5 rounded-lg border transition-colors space-y-1.5 cursor-pointer ${
+                        className={`w-full text-left min-h-[56px] sm:min-h-[60px] p-3 sm:p-3.5 rounded-lg border transition-colors space-y-1.5 cursor-pointer ${
                           hoveredOptionId === opt.id
                             ? 'bg-emerald-500/15 border-emerald-400'
                             : hasTrait
@@ -7077,7 +7125,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                           <span className="font-mono-num text-xs font-bold text-amber-300 shrink-0 mt-0.5">
                             {idx + 1}.
                           </span>
-                          <span className="text-sm font-bold text-white leading-snug">{opt.label}</span>
+                          <span className="text-xs sm:text-sm font-bold text-white leading-snug">{opt.label}</span>
                         </div>
 
                         {hasTrait && (
@@ -7161,7 +7209,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
             {phase === 'outcome' && latestOutcome && (
               <div
-                className={`rounded-xl p-4 space-y-3 border ${
+                className={`rounded-xl p-3 sm:p-4 space-y-2.5 sm:space-y-3 border ${
                   latestOutcome.success
                     ? 'bg-emerald-950/40 border-emerald-500/70'
                     : 'bg-rose-950/35 border-rose-500/60'
@@ -7183,13 +7231,13 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   </span>
                 </div>
                 <div>
-                  <h4 className="text-base font-bold text-white">{latestOutcome.headline}</h4>
+                  <h4 className="text-sm sm:text-base font-bold text-white">{latestOutcome.headline}</h4>
                   <p className="text-xs text-slate-200 leading-relaxed mt-1">{latestOutcome.detail}</p>
                 </div>
                 <button
                   type="button"
                   onClick={resumeFromOutcome}
-                  className="w-full min-h-[48px] rounded-lg bg-slate-100 hover:bg-white text-slate-950 font-bold text-sm cursor-pointer"
+                  className="w-full min-h-[44px] sm:min-h-[48px] rounded-lg bg-slate-100 hover:bg-white text-slate-950 font-bold text-sm cursor-pointer"
                 >
                   เล่นต่อทันที
                 </button>
@@ -7197,7 +7245,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             )}
 
             {phase === 'fulltime' && (
-              <div className="bg-[#15202B] border border-emerald-500/60 rounded-xl p-4 space-y-3">
+              <div className="bg-[#15202B] border border-emerald-500/60 rounded-xl p-3.5 sm:p-4 space-y-2.5 sm:space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-emerald-400">
                     {plan.isPreSeasonTrial
@@ -7220,14 +7268,15 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 <button
                   type="button"
                   onClick={handleConfirmResult}
-                  className="w-full min-h-[48px] rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm cursor-pointer"
+                  className="w-full min-h-[46px] sm:min-h-[48px] rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm cursor-pointer"
                 >
                   บันทึกผลการแข่งขัน
                 </button>
               </div>
             )}
 
-            {activeInstruction && (() => {
+            {/* Touchline Instruction Card (Directly beneath Single-Row Controls on Mobile so both Pitch & Card are visible) */}
+            {phase !== 'halftime' && activeInstruction && (() => {
               const inst = activeInstruction;
               const st = stateRef.current;
               const liveEval = evaluateManagerInstructionProgress(inst, {
@@ -7270,7 +7319,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   : 'คุมทรงเกม';
               return (
                 <div
-                  className={`rounded-xl border p-3.5 space-y-1.5 text-xs ${
+                  className={`rounded-xl border p-2.5 sm:p-3.5 space-y-1 sm:space-y-1.5 text-xs ${
                     subbedOffMinute
                       ? 'bg-rose-950/35 border-rose-500/60'
                       : liveDone
@@ -7280,9 +7329,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                       : 'bg-[#15202B] border-slate-800'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <span
-                      className={`inline-flex items-center gap-1.5 font-bold ${
+                      className={`inline-flex items-center gap-1.5 font-bold text-[11px] sm:text-xs ${
                         subbedOffMinute
                           ? 'text-rose-300'
                           : liveDone
@@ -7296,7 +7345,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                       คำสั่งโค้ชข้างสนาม · {ctxTag}
                     </span>
                     <span
-                      className={`font-mono-num font-bold text-[11px] ${
+                      className={`font-mono-num font-bold text-[10px] sm:text-[11px] ${
                         subbedOffMinute
                           ? 'text-rose-300'
                           : liveDone
@@ -7311,8 +7360,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                         : `+${inst.trustReward} Trust · +${(inst.ratingReward ?? 0.3).toFixed(1)}`}
                     </span>
                   </div>
-                  <div className="font-bold text-white">{inst.titleTh}</div>
-                  <div className="text-[11px] text-slate-300">{inst.conditionLabelTh}</div>
+                  <div className="font-bold text-white text-xs leading-snug">{inst.titleTh}</div>
+                  <div className="text-[11px] text-slate-300 leading-snug">{inst.conditionLabelTh}</div>
                   <div className="font-mono-num text-[11px] text-sky-300 pt-0.5">
                     {liveEval.progressSummaryTh}
                   </div>
@@ -7325,14 +7374,19 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               );
             })()}
 
-            <div className="bg-[#15202B] border border-slate-800 rounded-xl p-3.5 sm:p-4 space-y-2.5">
+            {/* Mobile Read-Only Manager Tactics HUD (Shown below Touchline Instruction on Mobile Only) */}
+            {phase !== 'fulltime' && phase !== 'halftime' && (
+              <div className="lg:hidden">{renderManagerTacticsHud(true)}</div>
+            )}
+
+            <div className="bg-[#15202B] border border-slate-800 rounded-xl p-3 sm:p-4 space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-white">รายงานสดข้างสนาม</span>
                 {phase === 'playing' && (
                   <span className="text-slate-400 font-mono-num">{minute}&apos; / 90&apos;</span>
                 )}
               </div>
-              <div className="divide-y divide-slate-800/70 max-h-44 sm:max-h-56 overflow-y-auto pr-1">
+              <div className="divide-y divide-slate-800/70 max-h-40 sm:max-h-56 overflow-y-auto pr-1">
                 {[...events].reverse().map((ev, idx) => (
                   <div
                     key={`${ev.minute}_${idx}`}

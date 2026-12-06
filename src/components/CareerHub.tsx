@@ -2281,8 +2281,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       <main
         className={
           activeTab === 'matchday'
-            ? 'relative flex-1 flex flex-col overflow-hidden pb-16 md:pb-0'
-            : 'flex-1 max-w-7xl w-full mx-auto px-3 sm:px-8 py-2 sm:py-3 pb-16 md:pb-3'
+            ? 'relative flex-1 flex flex-col overflow-x-hidden pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-0'
+            : 'flex-1 max-w-7xl w-full mx-auto px-3 sm:px-8 py-2 sm:py-3 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-4'
         }
       >
         {/* TAB 1: MATCHDAY & TRAINING (Modern Broadcast Hero-Stage Lobby) */}
@@ -2485,7 +2485,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               </div>
 
                               {/* 4-Step Timeline */}
-                              <div className="grid grid-cols-4 gap-1.5">
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                                 {[
                                   { week: -3, label: 'W-3 · เรียกความฟิต' },
                                   { week: -2, label: 'W-2 · โชว์ฟอร์มคัดตัว' },
@@ -3184,7 +3184,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                           type="button"
                           onClick={handleSimulateMatch}
                           disabled={isSimulating || Boolean(activeLiveMatch)}
-                          className={`w-full min-h-[50px] inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl active:translate-y-[1px] disabled:opacity-50 font-black text-sm sm:text-base transition-all whitespace-nowrap cursor-pointer ${
+                          className={`w-full min-h-[50px] inline-flex items-center justify-center gap-2 px-4 sm:px-6 py-3 rounded-xl active:translate-y-[1px] disabled:opacity-50 font-black text-sm sm:text-base transition-all text-center leading-tight sm:whitespace-nowrap cursor-pointer ${
                             isIntlStage
                               ? 'text-slate-950 bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 shadow-[0_12px_32px_rgba(245,158,11,0.42),inset_0_1px_0_rgba(255,255,255,0.52)]'
                               : isEuroStage
@@ -3210,17 +3210,17 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                           </span>
                         </button>
 
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                           <button
                             type="button"
                             onClick={() => {
                               sfx.playTap();
                               setShowTacticsModal(true);
                             }}
-                            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#0D1926]/85 hover:bg-[#15273B] border border-slate-500/55 hover:border-emerald-400/70 text-[11px] sm:text-xs font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all whitespace-nowrap cursor-pointer"
+                            className="min-h-[40px] inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-2 rounded-xl bg-[#0D1926]/85 hover:bg-[#15273B] border border-slate-500/55 hover:border-emerald-400/70 text-[10px] sm:text-xs font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all whitespace-nowrap cursor-pointer"
                           >
                             <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                            <span className="truncate">ดูแผนโค้ช ({teamFormation})</span>
+                            <span className="truncate">แผนโค้ช ({teamFormation})</span>
                           </button>
 
                           <button
@@ -3229,7 +3229,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               sfx.playTap();
                               setActiveTab('squad');
                             }}
-                            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#0D1926]/85 hover:bg-[#15273B] border border-slate-500/55 hover:border-sky-400/70 text-[11px] sm:text-xs font-bold text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all whitespace-nowrap cursor-pointer"
+                            className="min-h-[40px] inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-2 rounded-xl bg-[#0D1926]/85 hover:bg-[#15273B] border border-slate-500/55 hover:border-sky-400/70 text-[10px] sm:text-xs font-bold text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all whitespace-nowrap cursor-pointer"
                           >
                             <Users className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                             <span>11 ตัวจริง</span>
@@ -3242,11 +3242,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               setShopInitialCategory('equipment');
                               setShowShopModal(true);
                             }}
-                            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#0D1926]/85 hover:bg-[#15273B] border border-amber-400/45 hover:border-amber-300 text-[11px] sm:text-xs font-bold text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all whitespace-nowrap cursor-pointer"
+                            className="min-h-[40px] inline-flex items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-2 rounded-xl bg-[#0D1926]/85 hover:bg-[#15273B] border border-amber-400/45 hover:border-amber-300 text-[10px] sm:text-xs font-bold text-amber-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all whitespace-nowrap cursor-pointer"
                           >
                             <ShoppingBag className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                             <span className="truncate font-mono-num">
-                              ไลฟ์สไตล์ · €{save.bankBalance.toLocaleString()}
+                              <span className="hidden sm:inline font-sans">ไลฟ์สไตล์ · </span>€{save.bankBalance.toLocaleString()}
                             </span>
                           </button>
                         </div>
