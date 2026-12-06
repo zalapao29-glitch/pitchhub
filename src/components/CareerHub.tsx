@@ -79,6 +79,7 @@ import {
 import { sfx } from '../utils/audio';
 import { AudioControlButton } from './AudioControlButton';
 import {
+  AI_TACTICS_DISPLAY_LABELS,
   CAREER_MILESTONES,
   PERSONAL_AGENTS,
   PLAYER_TRAITS,
@@ -118,6 +119,7 @@ import {
   formatMarketValueEur,
   generateClubSquad,
   getAgeCurveProfile,
+  getAiManagerPreMatchTactics,
   getAvailableLateCareerAdaptations,
   getCaptaincyCriteriaStatus,
   getClubReputationLabel,
@@ -154,7 +156,6 @@ import {
   preparePreSeasonTrialMatch,
   previewLateCareerAdaptationOvr,
   processTransferRequest,
-  proposeCoachTactics,
   purchaseLifestyleItem,
   requestScoutWatchOrDirectOffer,
   resolveBigMatchPressAnswer,
@@ -369,6 +370,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     : null;
   const preMatchInstruction = useMemo(
     () => getPreMatchManagerInstruction(save, activeEuroOppClub ?? nextOpponent),
+    [save, activeEuroOppClub, nextOpponent]
+  );
+  const preMatchAiTactics = useMemo(
+    () => getAiManagerPreMatchTactics(save, activeEuroOppClub ?? nextOpponent),
     [save, activeEuroOppClub, nextOpponent]
   );
   const nextOppTactics = useMemo(() => getOpponentClubTactics(nextOpponent), [nextOpponent]);
@@ -3092,24 +3097,6 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                                   {managerTrust}/100
                                 </strong>
                               </span>
-                              {(Boolean(contract.tacticalFreedomUnlocked) ||
-                                managerTrust >= 100) && (
-                                <>
-                                  <span className="text-slate-600" aria-hidden="true">
-                                    ·
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      sfx.playTap();
-                                      setShowTacticsModal(true);
-                                    }}
-                                    className="font-bold text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
-                                  >
-                                    เสนอแผนให้โค้ช
-                                  </button>
-                                </>
-                              )}
                             </div>
                           </div>
                           <div className="text-[11px] sm:text-xs text-slate-200 flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -3122,6 +3109,59 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             <span className="text-slate-300">
                               {preMatchInstruction.managerReasonTh}
                             </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Read-Only Current Manager Tactics Display */}
+                      {!isIntlStage && (
+                        <div className="relative z-10 rounded-xl border border-sky-400/30 bg-[#0A1624]/85 backdrop-blur-md px-3.5 py-2.5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 font-bold text-sky-300">
+                              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                              แท็กติกปัจจุบันของโค้ช (Current Manager Tactics)
+                            </span>
+                            <span className="font-mono-num text-[10px] font-bold text-slate-300">
+                              AI โค้ชคุมแผนอัตโนมัติ · Read-Only
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
+                            <div className="rounded-lg bg-[#0D1A29] border border-slate-800/90 px-2.5 py-1.5">
+                              <div className="text-[10px] text-slate-400">Formation</div>
+                              <div className="font-mono-num font-extrabold text-emerald-300">
+                                {teamFormation}
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-[#0D1A29] border border-slate-800/90 px-2.5 py-1.5">
+                              <div className="text-[10px] text-slate-400">Mentality</div>
+                              <div className="font-bold text-white truncate">
+                                {
+                                  AI_TACTICS_DISPLAY_LABELS.mentality[
+                                    preMatchAiTactics.plan.liveTactics.mentality
+                                  ].labelTh
+                                }
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-[#0D1A29] border border-slate-800/90 px-2.5 py-1.5">
+                              <div className="text-[10px] text-slate-400">Style</div>
+                              <div className="font-bold text-amber-300 truncate">
+                                {
+                                  AI_TACTICS_DISPLAY_LABELS.passing[
+                                    preMatchAiTactics.plan.liveTactics.passing
+                                  ].labelTh
+                                }
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-[#0D1A29] border border-slate-800/90 px-2.5 py-1.5">
+                              <div className="text-[10px] text-slate-400">Pressing</div>
+                              <div className="font-bold text-sky-200 truncate">
+                                {
+                                  AI_TACTICS_DISPLAY_LABELS.pressing[
+                                    preMatchAiTactics.plan.liveTactics.pressing ?? 'mid_block'
+                                  ].labelTh
+                                }
+                              </div>
+                            </div>
                           </div>
                         </div>
                       )}
@@ -3179,8 +3219,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             }}
                             className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#0D1926]/85 hover:bg-[#15273B] border border-slate-500/55 hover:border-emerald-400/70 text-[11px] sm:text-xs font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all whitespace-nowrap cursor-pointer"
                           >
-                            <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                            <span className="truncate">แท็กติก ({teamFormation})</span>
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                            <span className="truncate">ดูแผนโค้ช ({teamFormation})</span>
                           </button>
 
                           <button
@@ -5302,21 +5342,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                   <div className="text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
                     <span>
                       {Boolean(contract.tacticalFreedomUnlocked) || managerTrust >= 100
-                        ? 'ความไว้ใจเต็ม 100%! ปลดล็อกสิทธิ์เสนอแผน ระบบการเล่น และตำแหน่งต่อโค้ชแล้ว'
-                        : 'เกณฑ์บทบาท: 38+ หมุนเวียน · 58+ ตัวจริง · 78+ ตัวหลัก · 100 เสนอแผน'}
+                        ? 'ความไว้ใจเต็ม 100%! โค้ชยกให้คุณเป็นแกนหลักในแผนการเล่นของสโมสร'
+                        : 'เกณฑ์บทบาท: 38+ หมุนเวียน · 58+ ตัวจริง · 78+ ตัวหลัก · 100 แกนหลักของทีม'}
                     </span>
-                    {(Boolean(contract.tacticalFreedomUnlocked) || managerTrust >= 100) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          sfx.playTap();
-                          setShowTacticsModal(true);
-                        }}
-                        className="text-emerald-400 hover:text-emerald-300 font-bold underline cursor-pointer shrink-0"
-                      >
-                        เปิดกระดานเสนอแผน
-                      </button>
-                    )}
                   </div>
                 </div>
 
@@ -7146,11 +7174,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           </div>
         </div>
       )}
-      {/* Tactics Board Modal */}
+      {/* Read-Only AI Manager Tactics Board Modal */}
       {showTacticsModal && (
         <TacticsModal
           formation={teamFormation}
           tactic={teamTactic}
+          aiPlan={preMatchAiTactics.plan}
           playerSlotIndex={playerRoleFit.slotIndex}
           playerRoleTitleTh={playerRoleFit.slot.roleTitleTh}
           squadNumber={player.avatar.squadNumber}
@@ -7165,29 +7194,6 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           }
           preferredProposedPos={contract.preferredProposedPos ?? null}
           playerPrimaryPos={player.primaryPos}
-          onChangeFormation={(fmt) => {
-            sfx.playTap();
-            onUpdateSave({ ...save, teamFormation: fmt });
-          }}
-          onChangeTactic={(tac) => {
-            sfx.playTap();
-            onUpdateSave({ ...save, teamTactic: tac });
-          }}
-          onProposeCoachTactics={(proposal) => {
-            sfx.playObjectiveComplete();
-            const nextSave = proposeCoachTactics(save, proposal);
-            onUpdateSave(nextSave);
-            pushFeedback({
-              kind: 'objective',
-              title: 'โค้ชอนุมัติแผนและบทบาทใหม่ของคุณ!',
-              chips: [
-                { label: `ระบบ ${proposal.formation}`, tone: 'emerald' },
-                { label: TACTICS_META[proposal.tactic].label, tone: 'sky' },
-                { label: `ตำแหน่ง ${proposal.preferredPos}`, tone: 'gold' },
-              ],
-            });
-            setShowTacticsModal(false);
-          }}
           onClose={() => setShowTacticsModal(false)}
         />
       )}

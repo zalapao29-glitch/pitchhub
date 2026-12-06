@@ -19,11 +19,16 @@ export type TacticalStyle = 'high_press' | 'possession' | 'counter';
 export type LiveMatchMentality = 'defensive' | 'balanced' | 'attacking';
 export type LiveMatchTackling = 'safe' | 'normal' | 'aggressive';
 export type LiveMatchPassing = 'short' | 'balanced' | 'long_counter';
+export type LiveMatchPressing = 'high_press' | 'mid_block' | 'low_block';
 
 export interface LiveMatchTactics {
   mentality: LiveMatchMentality;
   tackling: LiveMatchTackling;
   passing: LiveMatchPassing;
+  pressing?: LiveMatchPressing;
+  modeKey?: string;
+  headlineTh?: string;
+  reasonTh?: string;
 }
 
 export type SubbedOffReason = 'neglect' | 'fatigue' | 'card_risk' | 'poor_form' | 'injury';

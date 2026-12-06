@@ -46,6 +46,8 @@ import {
 } from '../types/game';
 import { getClubById } from '../data/worldData';
 import {
+  AI_TACTICS_DISPLAY_LABELS,
+  AiManagerTacticalPlan,
   HALF_TIME_TACTIC_META,
   SQUAD_ROLE_TIERS,
   TACTICS_META,
@@ -572,6 +574,7 @@ export const MiniObjectiveStrip: React.FC<MiniObjectiveStripProps> = ({
 interface TacticsModalProps {
   formation: FormationType;
   tactic: TacticalStyle;
+  aiPlan?: AiManagerTacticalPlan;
   playerSlotIndex: number;
   playerRoleTitleTh: string;
   squadNumber: number;
@@ -584,21 +587,13 @@ interface TacticsModalProps {
   tacticalFreedomUnlocked?: boolean;
   preferredProposedPos?: Position | null;
   playerPrimaryPos?: Position;
-  onChangeFormation: (fmt: FormationType) => void;
-  onChangeTactic: (tac: TacticalStyle) => void;
-  onProposeCoachTactics?: (proposal: {
-    formation: FormationType;
-    tactic: TacticalStyle;
-    preferredPos: Position;
-  }) => void;
   onClose: () => void;
 }
-
-const ALL_POSITIONS: Position[] = ['ST', 'LW', 'RW', 'CAM', 'CM', 'CDM', 'LB', 'CB', 'RB', 'GK'];
 
 export const TacticsModal: React.FC<TacticsModalProps> = ({
   formation,
   tactic,
+  aiPlan,
   playerSlotIndex,
   playerRoleTitleTh,
   squadNumber,
@@ -609,44 +604,40 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
   tacticsMeta,
   managerTrust = 75,
   tacticalFreedomUnlocked = false,
-  preferredProposedPos = null,
-  playerPrimaryPos = 'ST',
-  onChangeFormation,
-  onChangeTactic,
-  onProposeCoachTactics,
   onClose,
 }) => {
   const trustUnlocked = Boolean(tacticalFreedomUnlocked) || managerTrust >= 100;
-  const [draftPos, setDraftPos] = React.useState<Position>(
-    preferredProposedPos ?? playerPrimaryPos
-  );
-  const [proposalSavedNote, setProposalSavedNote] = React.useState(false);
-
-  const previewRoleFit = React.useMemo(
-    () =>
-      trustUnlocked
-        ? resolvePlayerSlotInFormation(formation, draftPos, playerPrimaryPos)
-        : null,
-    [trustUnlocked, formation, draftPos, playerPrimaryPos]
-  );
-
-  const shownSlotIndex = previewRoleFit ? previewRoleFit.slotIndex : playerSlotIndex;
-  const shownRoleTitle = previewRoleFit ? previewRoleFit.slot.roleTitleTh : playerRoleTitleTh;
+  const liveTac = aiPlan?.liveTactics;
+  const mentalityMeta =
+    AI_TACTICS_DISPLAY_LABELS.mentality[
+      liveTac?.mentality ??
+        (tactic === 'high_press' ? 'attacking' : tactic === 'counter' ? 'defensive' : 'balanced')
+    ];
+  const passingMeta =
+    AI_TACTICS_DISPLAY_LABELS.passing[
+      liveTac?.passing ??
+        (tactic === 'possession' ? 'short' : tactic === 'counter' ? 'long_counter' : 'balanced')
+    ];
+  const pressingMeta =
+    AI_TACTICS_DISPLAY_LABELS.pressing[
+      liveTac?.pressing ??
+        (tactic === 'high_press' ? 'high_press' : tactic === 'counter' ? 'low_block' : 'mid_block')
+    ];
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="bg-[#101822] border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-5 my-auto shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3.5">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 text-xs text-emerald-400 font-semibold">
+            <div className="inline-flex items-center gap-2 text-xs text-sky-400 font-semibold">
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              บอร์ดวางแผนก่อนลงสนาม
+              แท็กติกปัจจุบันของโค้ช (Current Manager Tactics · AI อัตโนมัติ)
             </div>
             <h3 className="text-lg font-extrabold text-white">
-              แท็กติก &amp; ตำแหน่งของคุณ: #{squadNumber} {shownRoleTitle}
+              บทบาทในแผนโค้ช: #{squadNumber} {playerRoleTitleTh}
             </h3>
             <p className="text-xs text-slate-400">
-              คาดการณ์คู่แข่ง: <strong className="font-mono-num text-slate-200">{oppFormation}</strong> ·{' '}
+              คู่แข่งนัดถัดไป: <strong className="font-mono-num text-slate-200">{oppFormation}</strong> ·{' '}
               <span className="text-slate-200">{tacticsMeta[oppTactic].shortLabel}</span>
             </p>
           </div>
@@ -661,58 +652,69 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_205px] gap-5 items-center">
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-300">ระบบทีม (Formation)</label>
-              <div className="grid grid-cols-4 gap-2">
-                {(['4-3-3', '4-2-3-1', '3-5-2', '4-4-2'] as FormationType[]).map((fmt) => (
-                  <button
-                    key={fmt}
-                    type="button"
-                    onClick={() => {
-                      setProposalSavedNote(false);
-                      onChangeFormation(fmt);
-                    }}
-                    className={`min-h-[44px] rounded-lg font-mono-num text-xs font-bold border transition-all cursor-pointer whitespace-nowrap ${
-                      formation === fmt
-                        ? 'bg-gradient-to-b from-emerald-400 to-emerald-500 border-emerald-300 text-slate-950 shadow-[0_4px_14px_rgba(16,185,129,0.28)]'
-                        : 'bg-[#0B1117] border-slate-700/80 text-slate-300 hover:border-slate-500'
+          <div className="space-y-3.5">
+            {/* Read-Only Formation & Plan Headline */}
+            <div className="rounded-xl bg-[#0B1117] border border-slate-800 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    ระบบ &amp; แนวทางเกมวันนี้
+                  </div>
+                  <div className="text-sm font-extrabold text-white mt-0.5">
+                    <span className="font-mono-num text-emerald-400 mr-1.5">{formation}</span>
+                    {aiPlan?.headlineTh ?? tacticsMeta[tactic].label}
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1 rounded px-2 py-0.5 bg-sky-500/15 border border-sky-400/40 text-[10px] font-bold text-sky-300">
+                  <Lock className="w-3 h-3" />
+                  AI โค้ชกำหนดแผนอัตโนมัติ
+                </span>
+              </div>
+
+              {/* 3 Read-Only Tactical Status Pillars */}
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <div className="rounded-lg bg-[#121C27] border border-slate-800 px-2.5 py-2">
+                  <div className="text-[10px] text-slate-400">Mentality</div>
+                  <div
+                    className={`text-xs font-extrabold mt-0.5 ${
+                      mentalityMeta.tone === 'rose'
+                        ? 'text-rose-300'
+                        : mentalityMeta.tone === 'sky'
+                        ? 'text-sky-300'
+                        : 'text-emerald-300'
                     }`}
                   >
-                    {fmt}
-                  </button>
-                ))}
+                    {mentalityMeta.labelTh}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#121C27] border border-slate-800 px-2.5 py-2">
+                  <div className="text-[10px] text-slate-400">Style</div>
+                  <div className="text-xs font-extrabold text-amber-300 mt-0.5">
+                    {passingMeta.labelTh}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#121C27] border border-slate-800 px-2.5 py-2">
+                  <div className="text-[10px] text-slate-400">Pressing</div>
+                  <div className="text-xs font-extrabold text-sky-200 mt-0.5">
+                    {pressingMeta.labelTh}
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-300">สไตล์การเล่น (Playstyle)</label>
-              <div className="grid grid-cols-3 gap-2">
-                {(['high_press', 'possession', 'counter'] as TacticalStyle[]).map((tac) => (
-                  <button
-                    key={tac}
-                    type="button"
-                    onClick={() => {
-                      setProposalSavedNote(false);
-                      onChangeTactic(tac);
-                    }}
-                    className={`min-h-[44px] px-2 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap ${
-                      tactic === tac
-                        ? 'bg-gradient-to-b from-amber-300 to-amber-400 border-amber-200 text-slate-950 shadow-[0_4px_14px_rgba(245,158,11,0.25)]'
-                        : 'bg-[#0B1117] border-slate-700/80 text-slate-300 hover:border-slate-500'
-                    }`}
-                  >
-                    {tacticsMeta[tac].shortLabel}
-                  </button>
-                ))}
+            <div className="bg-[#0B1117] border border-slate-800 rounded-xl p-3 space-y-1.5 text-xs">
+              <div className="text-[11px] font-bold text-emerald-300">
+                การวิเคราะห์ของ AI ผู้จัดการทีม
               </div>
-            </div>
-
-            <div className="bg-[#0B1117] border border-slate-800 rounded-xl p-3 space-y-1 text-xs">
-              <div className="text-slate-200 leading-relaxed">{tacticsMeta[tactic].summary}</div>
-              {!isExactFit && !trustUnlocked && (
-                <div className="text-amber-400 font-medium">
-                  หมายเหตุ: ตำแหน่งในแผนนี้ต่างจากตำแหน่งถนัดหลักของคุณเล็กน้อย
+              <div className="text-slate-200 leading-relaxed">
+                {aiPlan?.reasonTh ?? tacticsMeta[tactic].summary}
+              </div>
+              <div className="text-[11px] text-slate-400 pt-1">
+                ระหว่างแข่งขัน AI โค้ชจะแก้เกมอัตโนมัติตามสกอร์ เวลา ความฟิตทีม และใบแดง พร้อมสั่งภารกิจข้างสนามให้คุณปฏิบัติตามแบบเรียลไทม์
+              </div>
+              {!isExactFit && (
+                <div className="text-amber-400 font-medium pt-0.5">
+                  หมายเหตุ: โค้ชจัดให้คุณยืนตำแหน่งนี้ตามความเหมาะสมของระบบทีม
                 </div>
               )}
             </div>
@@ -721,16 +723,16 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
           <div className="max-w-[210px] sm:max-w-none mx-auto w-full">
             <TacticalMiniPitch
               formation={formation}
-              playerSlotIndex={shownSlotIndex}
+              playerSlotIndex={playerSlotIndex}
               squadNumber={squadNumber}
               primaryColor={primaryColor}
             />
           </div>
         </div>
 
-        {/* 100% Manager Trust Tactical Proposal Section */}
+        {/* Read-Only Coach Trust & Squad Status Strip */}
         <div
-          className={`rounded-xl border p-3.5 space-y-3 ${
+          className={`rounded-xl border p-3.5 space-y-2.5 ${
             trustUnlocked
               ? 'bg-emerald-950/25 border-emerald-500/45'
               : 'bg-[#0B1117] border-slate-800'
@@ -741,12 +743,12 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
               {trustUnlocked ? (
                 <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
               ) : (
-                <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
               )}
-              เสนอแผนการเล่น &amp; ตำแหน่งให้โค้ช
+              ความเชื่อมั่นจากผู้จัดการทีม (Coach Trust)
             </span>
             <span className="font-mono-num font-bold text-emerald-400">
-              Coach Trust {managerTrust}/100
+              {managerTrust}/100
             </span>
           </div>
 
@@ -759,66 +761,11 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
             />
           </div>
 
-          {trustUnlocked ? (
-            <div className="space-y-2.5">
-              <p className="text-[11px] text-emerald-200/95">
-                ความไว้ใจจากโค้ชเต็ม 100% แล้ว! คุณสามารถเลือกตำแหน่งที่ต้องการลงเล่นและเสนอแผนการเล่นให้โค้ชปรับใช้จริงในสนามได้
-              </p>
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold text-slate-300">
-                  เลือกตำแหน่งลงเล่นที่ต้องการเสนอ ({draftPos})
-                </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {ALL_POSITIONS.map((pos) => (
-                    <button
-                      key={pos}
-                      type="button"
-                      onClick={() => {
-                        setDraftPos(pos);
-                        setProposalSavedNote(false);
-                      }}
-                      className={`min-h-[38px] rounded-lg font-mono-num text-xs font-bold border cursor-pointer transition-colors ${
-                        draftPos === pos
-                          ? 'bg-amber-400 border-amber-200 text-slate-950'
-                          : 'bg-[#101822] border-slate-700 text-slate-300 hover:border-slate-500'
-                      }`}
-                    >
-                      {pos}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {onProposeCoachTactics && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onProposeCoachTactics({
-                      formation,
-                      tactic,
-                      preferredPos: draftPos,
-                    });
-                    setProposalSavedNote(true);
-                  }}
-                  className="w-full min-h-[44px] py-2 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs transition-colors cursor-pointer"
-                >
-                  เสนอแผน {formation} ({tacticsMeta[tactic].shortLabel}) &amp; ตำแหน่ง {draftPos} ให้โค้ชอนุมัติ
-                </button>
-              )}
-
-              {proposalSavedNote && (
-                <div className="flex items-center gap-1.5 text-[11px] text-emerald-300 font-semibold">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>โค้ชอนุมัติแผนและตำแหน่ง {draftPos} ของคุณแล้ว!</span>
-                </div>
-              )}
-            </div>
-          ) : (
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              ทำตามคำสั่งแท็กติกจากโค้ชก่อนเกมให้สำเร็จเพื่อสะสม Coach Trust ให้ครบ{' '}
-              <strong className="font-mono-num text-slate-200">100/100</strong> แล้วคุณจะปลดล็อกสิทธิ์ขอปรับระบบทีม สไตล์การเล่น และเลือกตำแหน่งที่ถนัดให้โค้ชใช้งานได้ทันที
-            </p>
-          )}
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            {trustUnlocked
+              ? 'คุณได้รับความไว้วางใจสูงสุดจากผู้จัดการทีม (100/100) — เป็นแกนหลักที่โค้ชวางแผนหมุนเวียนแท็กติกรอบตัวคุณเสมอ'
+              : 'ปฏิบัติตามคำสั่งแท็กติกและภารกิจข้างสนามจากโค้ชระหว่างเกมให้สำเร็จ เพื่อเพิ่มโอกาสลงตัวจริงและบทบาทสำคัญในแผนของทีม'}
+          </p>
         </div>
 
         <button
@@ -826,7 +773,7 @@ export const TacticsModal: React.FC<TacticsModalProps> = ({
           onClick={onClose}
           className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
         >
-          ยืนยันแผนการเล่น
+          รับทราบแผนการเล่นของโค้ช
         </button>
       </div>
     </div>

@@ -60,7 +60,11 @@ import {
   LegacyTier,
   LifestyleAssetTier,
   LifestyleShopItem,
+  LiveMatchMentality,
+  LiveMatchPassing,
   LiveMatchPlan,
+  LiveMatchPressing,
+  LiveMatchTackling,
   LiveMatchTactics,
   ManagerInstruction,
   ManagerInstructionContext,
@@ -332,6 +336,441 @@ export const HALF_TIME_TACTIC_META: Record<
     tone: 'sky',
   },
 };
+
+export const AI_TACTICS_DISPLAY_LABELS = {
+  mentality: {
+    defensive: { labelTh: 'ตั้งรับรัดกุม', shortTh: 'รับรัดกุม', tone: 'sky' as const },
+    balanced: { labelTh: 'สมดุล', shortTh: 'สมดุล', tone: 'emerald' as const },
+    attacking: { labelTh: 'บุกเต็มสูบ', shortTh: 'บุกเต็มสูบ', tone: 'rose' as const },
+  },
+  passing: {
+    short: { labelTh: 'ต่อบอลสั้น', shortTh: 'ต่อบอลสั้น' },
+    balanced: { labelTh: 'ต่อบอลทำเกม', shortTh: 'ต่อบอลทำเกม' },
+    long_counter: { labelTh: 'สวนกลับเร็ว', shortTh: 'สวนกลับเร็ว' },
+  },
+  pressing: {
+    high_press: { labelTh: 'เพรสซิ่งแดนบน', shortTh: 'เพรสซิ่งสูง' },
+    mid_block: { labelTh: 'คุมโซนแดนกลาง', shortTh: 'คุมโซน' },
+    low_block: { labelTh: 'คุมโซนรับต่ำ', shortTh: 'รับต่ำ' },
+  },
+  tackling: {
+    safe: { labelTh: 'เข้าบอลระวังตัว' },
+    normal: { labelTh: 'เข้าปะทะปกติ' },
+    aggressive: { labelTh: 'เข้าหนักดุดัน' },
+  },
+} as const;
+
+export interface AiManagerTacticalPlan {
+  modeKey: string;
+  liveTactics: LiveMatchTactics;
+  halfTimeTactic: HalfTimeTacticId;
+  headlineTh: string;
+  bannerTitleTh: string;
+  reasonTh: string;
+  targetInstructionContext: ManagerInstructionContext;
+  preferredInstructionIds: ManagerInstructionId[];
+  accentTone: 'rose' | 'emerald' | 'sky' | 'amber';
+}
+
+export function evaluateAiManagerLiveTactics(params: {
+  baseTactic: TacticalStyle;
+  minute: number;
+  teamScore: number;
+  opponentScore: number;
+  avgTeamFitness: number;
+  userRedCards: number;
+  oppRedCards: number;
+  clubPrestige: number;
+  opponentPrestige: number;
+  isSecondHalf?: boolean;
+}): AiManagerTacticalPlan {
+  const {
+    baseTactic,
+    minute,
+    teamScore,
+    opponentScore,
+    avgTeamFitness,
+    userRedCards,
+    oppRedCards,
+    clubPrestige,
+    opponentPrestige,
+    isSecondHalf = minute >= 46,
+  } = params;
+  const goalDiff = teamScore - opponentScore;
+  const oppStronger = opponentPrestige >= clubPrestige + 7;
+
+  // 1. Red card disadvantage -> immediately tighten up & counter
+  if (userRedCards > oppRedCards && userRedCards > 0) {
+    const chasingLate = goalDiff < 0 && minute >= 75;
+    if (chasingLate) {
+      return {
+        modeKey: 'red_card_10_men_chase',
+        liveTactics: {
+          mentality: 'balanced',
+          tackling: 'safe',
+          passing: 'long_counter',
+          pressing: 'mid_block',
+          modeKey: 'red_card_10_men_chase',
+          headlineTh: 'เหลือ 10 คน · รอจังหวะโต้กลับเร็ว',
+          reasonTh: 'ทีมเสียใบแดงและตามหลังช่วงท้าย โค้ชสั่งวางบอลยาวโต้กลับเร็วและเลี่ยงใบแดงเพิ่ม',
+        },
+        halfTimeTactic: 'counter_attack',
+        headlineTh: 'เหลือ 10 คน · โต้กลับเร็ว',
+        bannerTitleTh: 'โค้ชสั่งปรับแผน: โต้กลับเร็ว (เหลือ 10 คน)!',
+        reasonTh: 'เหลือผู้เล่นน้อยกว่าช่วงท้ายเกม · เน้นวางบอลยาวสวนกลับและระวังฟาวล์',
+        targetInstructionContext: 'trailing',
+        preferredInstructionIds: [
+          'win_ball_fast_transition',
+          'all_out_vertical_pass',
+          'overlap_attack_cross',
+          'shoot_on_sight',
+        ],
+        accentTone: 'amber',
+      };
+    }
+
+    return {
+      modeKey: 'red_card_10_men',
+      liveTactics: {
+        mentality: 'defensive',
+        tackling: 'safe',
+        passing: 'long_counter',
+        pressing: 'low_block',
+        modeKey: 'red_card_10_men',
+        headlineTh: 'รับแน่นรอสวนกลับ (เหลือ 10 คน)',
+        reasonTh: 'ทีมโดนใบแดงเหลือผู้เล่นน้อยกว่า โค้ชสั่งถอยแนวรับคุมโซนต่ำและรอสวนกลับทันที',
+      },
+      halfTimeTactic: 'counter_attack',
+      headlineTh: 'ตั้งรับรัดกุม & รอสวนกลับ (10 คน)',
+      bannerTitleTh: 'โค้ชสั่งปรับแผน: เน้นรับรอสวนกลับ (10 คน)!',
+      reasonTh: 'ทีมเหลือ 10 คน · ถอยแพ็กโซนรับต่ำและรอจังหวะสวนกลับเร็ว',
+      targetInstructionContext: 'leading_late',
+      preferredInstructionIds: [
+        'defend_deep_block',
+        'compact_wing_cover',
+        'midfield_tackle_cautious',
+        'counter_outlet_hold',
+        'hold_possession_tempo',
+      ],
+      accentTone: 'sky',
+    };
+  }
+
+  // 2. Leading narrowly (or leading late) at minute 75+ -> Park the Bus & slow tempo
+  if (minute >= 75 && ((goalDiff === 1) || (minute >= 81 && goalDiff >= 1 && goalDiff <= 2))) {
+    const useLongOut = oppStronger || avgTeamFitness < 50;
+    return {
+      modeKey: 'park_the_bus_75',
+      liveTactics: {
+        mentality: 'defensive',
+        tackling: 'safe',
+        passing: useLongOut ? 'long_counter' : 'short',
+        pressing: 'low_block',
+        modeKey: 'park_the_bus_75',
+        headlineTh: 'ตั้งรับรัดกุม (Park the Bus) & ดึงจังหวะเกม',
+        reasonTh: `ทีมนำอยู่ ${teamScore}-${opponentScore} ช่วงท้ายเกม (น.${Math.round(minute)}') โค้ชสั่งแพ็กเกมรับและดึงจังหวะปิดเกม`,
+      },
+      halfTimeTactic: 'counter_attack',
+      headlineTh: 'ตั้งรับรัดกุม & ดึงจังหวะเกม',
+      bannerTitleTh: 'โค้ชสั่งปรับแผน: ตั้งรับรัดกุม & ดึงจังหวะเกม!',
+      reasonTh: `รักษาสกอร์นำ ${teamScore}-${opponentScore} ช่วงท้ายเกม · ถอยคุมโซนต่ำและไม่เสียบอลสุ่มเสี่ยง`,
+      targetInstructionContext: 'leading_late',
+      preferredInstructionIds: [
+        'defend_deep_block',
+        'hold_possession_tempo',
+        'compact_wing_cover',
+        'midfield_tackle_cautious',
+        'counter_outlet_hold',
+      ],
+      accentTone: 'sky',
+    };
+  }
+
+  // 3. Trailing in 2nd half (minute 60+) -> All-Out Attack & High Press
+  if (minute >= 60 && goalDiff < 0) {
+    const tiredTeam = avgTeamFitness < 42;
+    return {
+      modeKey: 'all_out_attack_60',
+      liveTactics: {
+        mentality: 'attacking',
+        tackling: minute >= 74 ? 'aggressive' : 'normal',
+        passing: tiredTeam || oppStronger ? 'long_counter' : 'balanced',
+        pressing: tiredTeam ? 'mid_block' : 'high_press',
+        modeKey: 'all_out_attack_60',
+        headlineTh: 'เปิดเกมรุกเต็มสูบ (All-Out Attack) & เพรสซิ่งสูง',
+        reasonTh: `กำลังตามหลัง ${teamScore}-${opponentScore} ช่วงครึ่งหลัง โค้ชสั่งดันไลน์สูงไล่บีบเพรสซิ่งทวงประตูคืน`,
+      },
+      halfTimeTactic: 'all_out_attack',
+      headlineTh: 'เปิดเกมรุกเต็มสูบ & เพรสซิ่งสูง',
+      bannerTitleTh: 'โค้ชสั่งปรับแผน: เปิดเกมรุกเต็มสูบ!',
+      reasonTh: `ตามหลัง ${teamScore}-${opponentScore} ช่วงท้าย · ดันแนวรับสูง เพรสซิ่งแดนบนและเร่งทำประตู`,
+      targetInstructionContext: 'trailing',
+      preferredInstructionIds: [
+        'high_press_front',
+        'crash_penalty_box',
+        'shoot_on_sight',
+        'all_out_vertical_pass',
+        'overlap_attack_cross',
+        'win_ball_fast_transition',
+      ],
+      accentTone: 'rose',
+    };
+  }
+
+  // 4. Trailing at Half-Time / Early 2nd Half (46-59) or down by 2+ goals
+  if ((isSecondHalf && minute >= 46 && goalDiff < 0) || goalDiff <= -2) {
+    return {
+      modeKey: 'chase_goal_push',
+      liveTactics: {
+        mentality: 'attacking',
+        tackling: 'normal',
+        passing: baseTactic === 'possession' ? 'short' : 'balanced',
+        pressing: 'high_press',
+        modeKey: 'chase_goal_push',
+        headlineTh: 'เดินเกมรุกกดดัน & เพรสซิ่งแดนบน',
+        reasonTh: `สกอร์ตามหลัง ${teamScore}-${opponentScore} โค้ชสั่งเร่งเกมรุกและบีบแดนบนเพื่อไล่ตีเสมอ`,
+      },
+      halfTimeTactic: 'all_out_attack',
+      headlineTh: 'เดินเกมรุกกดดัน & เพรสซิ่งสูง',
+      bannerTitleTh: 'โค้ชสั่งปรับแผน: เดินเกมรุกกดดัน!',
+      reasonTh: `ตามหลัง ${teamScore}-${opponentScore} · เพิ่มสปีดเกมรุกและไล่บีบคู่แข่งตั้งแต่แดนบน`,
+      targetInstructionContext: 'trailing',
+      preferredInstructionIds: [
+        'crash_penalty_box',
+        'high_press_front',
+        'all_out_vertical_pass',
+        'overlap_attack_cross',
+        'shoot_on_sight',
+      ],
+      accentTone: 'rose',
+    };
+  }
+
+  // 5. Opponent down to 10 men -> exploit numerical advantage
+  if (oppRedCards > userRedCards && oppRedCards > 0 && goalDiff <= 1) {
+    return {
+      modeKey: 'exploit_opp_red',
+      liveTactics: {
+        mentality: 'attacking',
+        tackling: 'normal',
+        passing: 'short',
+        pressing: 'high_press',
+        modeKey: 'exploit_opp_red',
+        headlineTh: 'โหมบุกคุมเกม (ได้เปรียบตัวผู้เล่น)',
+        reasonTh: 'คู่แข่งโดนใบแดงเหลือผู้เล่นน้อยกว่า โค้ชสั่งดันสูงต่อบอลบุกขยี้ทันที',
+      },
+      halfTimeTactic: 'all_out_attack',
+      headlineTh: 'บุกกดดันได้เปรียบตัวผู้เล่น',
+      bannerTitleTh: 'โค้ชสั่งปรับแผน: บุกกดดันได้เปรียบตัวผู้เล่น!',
+      reasonTh: 'คู่แข่งเหลือ 10 คน · ดันไลน์สูงต่อบอลเข้าทำต่อเนื่อง',
+      targetInstructionContext: 'drawing',
+      preferredInstructionIds: [
+        'half_space_finish',
+        'through_ball_playmaker',
+        'draw_markers_space',
+        'press_trap_sideline',
+      ],
+      accentTone: 'emerald',
+    };
+  }
+
+  // 6. Team fatigue conservation (minute 62+, fitness low, not trailing)
+  if (minute >= 62 && avgTeamFitness < 48 && goalDiff >= 0) {
+    return {
+      modeKey: 'fatigue_conserve',
+      liveTactics: {
+        mentality: goalDiff > 0 ? 'defensive' : 'balanced',
+        tackling: 'safe',
+        passing: 'short',
+        pressing: 'low_block',
+        modeKey: 'fatigue_conserve',
+        headlineTh: 'คุมโซนผ่อนจังหวะถนอมความฟิต',
+        reasonTh: `ความฟิตเฉลี่ยทีมลดลงเหลือ ${Math.round(avgTeamFitness)}% โค้ชสั่งคุมโซนและต่อบอลสั้นรักษาแรง`,
+      },
+      halfTimeTactic: goalDiff > 0 ? 'counter_attack' : 'balanced',
+      headlineTh: 'คุมโซน & ต่อบอลถนอมความฟิต',
+      bannerTitleTh: 'โค้ชสั่งปรับแผน: คุมโซนถนอมความฟิต!',
+      reasonTh: `ความฟิตทีมเหลือ ${Math.round(avgTeamFitness)}% · ลดการเพรสซิ่งหนักและเน้นต่อบอลชัวร์`,
+      targetInstructionContext: goalDiff > 0 ? 'leading_late' : 'drawing',
+      preferredInstructionIds: [
+        'hold_possession_tempo',
+        'midfield_tempo',
+        'disciplined_play',
+        'defend_deep_block',
+      ],
+      accentTone: 'amber',
+    };
+  }
+
+  // 7. Big underdog respect early when drawing or protecting 1-goal cushion before 75'
+  if (oppStronger && goalDiff === 0 && minute < 65 && baseTactic !== 'high_press') {
+    return {
+      modeKey: 'underdog_compact',
+      liveTactics: {
+        mentality: 'defensive',
+        tackling: 'normal',
+        passing: 'long_counter',
+        pressing: 'low_block',
+        modeKey: 'underdog_compact',
+        headlineTh: 'คุมโซนรับเหนียวแน่น & รอสวนกลับเร็ว',
+        reasonTh: 'คู่แข่งมีศักยภาพเหนือกว่า โค้ชวางหมากให้คุมโซนรับแน่นแล้วค่อยโต้กลับเร็ว',
+      },
+      halfTimeTactic: 'counter_attack',
+      headlineTh: 'คุมโซนรับแน่น & สวนกลับเร็ว',
+      bannerTitleTh: 'โค้ชสั่งปรับแผน: คุมโซนรับแน่นรอสวนกลับ!',
+      reasonTh: 'รับมือคู่แข่งที่แข็งแกร่งกว่าด้วยการคุมโซนรัดกุมและสวนกลับเร็ว',
+      targetInstructionContext: 'drawing',
+      preferredInstructionIds: [
+        'win_aerial_duels_box',
+        'disciplined_play',
+        'box_to_box_support',
+        'through_ball_playmaker',
+      ],
+      accentTone: 'sky',
+    };
+  }
+
+  // 8. Leading by 2+ comfortably or leading 65-74 -> steady tactical control
+  if (goalDiff >= 1 && minute >= 65 && minute < 75) {
+    return {
+      modeKey: 'steady_lead_control',
+      liveTactics: {
+        mentality: 'balanced',
+        tackling: 'safe',
+        passing: 'short',
+        pressing: 'mid_block',
+        modeKey: 'steady_lead_control',
+        headlineTh: 'คุมทรงเกมรัดกุม & รักษาสมดุล',
+        reasonTh: `ทีมนำอยู่ ${teamScore}-${opponentScore} โค้ชสั่งคุมโซนแดนกลางและต่อบอลปลอดภัย`,
+      },
+      halfTimeTactic: 'balanced',
+      headlineTh: 'สมดุล · คุมโซนแดนกลาง',
+      bannerTitleTh: 'โค้ชสั่งปรับแผน: คุมทรงเกมรักษาความได้เปรียบ!',
+      reasonTh: `นำอยู่ ${teamScore}-${opponentScore} · เล่นรัดกุม ต่อบอลปลอดภัยไม่ประมาท`,
+      targetInstructionContext: 'leading_late',
+      preferredInstructionIds: [
+        'hold_possession_tempo',
+        'midfield_tackle_cautious',
+        'compact_wing_cover',
+        'defend_deep_block',
+      ],
+      accentTone: 'emerald',
+    };
+  }
+
+  // 9. Default: Club's primary tactical philosophy
+  if (baseTactic === 'high_press') {
+    return {
+      modeKey: 'base_high_press',
+      liveTactics: {
+        mentality: 'attacking',
+        tackling: 'normal',
+        passing: 'balanced',
+        pressing: 'high_press',
+        modeKey: 'base_high_press',
+        headlineTh: 'แผนหลักสโมสร · เกมรุกเพรสซิ่งแดนบน',
+        reasonTh: 'โค้ชใช้แผนหลักของสโมสร: ดันไลน์สูง ไล่เพรสซิ่งแดนบน และเร่งจังหวะบุก',
+      },
+      halfTimeTactic: 'balanced',
+      headlineTh: 'แผนหลักสโมสร · เพรสซิ่งแดนบน',
+      bannerTitleTh: 'โค้ชสั่งกลับสู่แผนหลัก: เพรสซิ่งแดนบน!',
+      reasonTh: 'เล่นตามแผนหลักของสโมสร: บุกกดดันและไล่เพรสซิ่งแดนบน',
+      targetInstructionContext: 'drawing',
+      preferredInstructionIds: [
+        'press_trap_sideline',
+        'half_space_finish',
+        'draw_markers_space',
+        'through_ball_playmaker',
+      ],
+      accentTone: 'emerald',
+    };
+  }
+
+  if (baseTactic === 'counter') {
+    return {
+      modeKey: 'base_counter',
+      liveTactics: {
+        mentality: 'defensive',
+        tackling: 'normal',
+        passing: 'long_counter',
+        pressing: 'low_block',
+        modeKey: 'base_counter',
+        headlineTh: 'แผนหลักสโมสร · คุมโซนรับ & สวนกลับเร็ว',
+        reasonTh: 'โค้ชใช้แผนหลักของสโมสร: คุมโซนรับเหนียวแน่นแล้วออกบอลสวนกลับเร็ว',
+      },
+      halfTimeTactic: 'counter_attack',
+      headlineTh: 'แผนหลักสโมสร · คุมโซนสวนกลับเร็ว',
+      bannerTitleTh: 'โค้ชสั่งกลับสู่แผนหลัก: คุมโซนสวนกลับเร็ว!',
+      reasonTh: 'เล่นตามแผนหลักของสโมสร: ยืนคุมโซนรัดกุมและรอสวนกลับเร็ว',
+      targetInstructionContext: 'drawing',
+      preferredInstructionIds: [
+        'win_aerial_duels_box',
+        'disciplined_play',
+        'through_ball_playmaker',
+        'box_to_box_support',
+      ],
+      accentTone: 'sky',
+    };
+  }
+
+  return {
+    modeKey: 'base_possession',
+    liveTactics: {
+      mentality: 'balanced',
+      tackling: 'normal',
+      passing: 'short',
+      pressing: 'mid_block',
+      modeKey: 'base_possession',
+      headlineTh: 'แผนหลักสโมสร · สมดุล & ต่อบอลทำเกม',
+      reasonTh: 'โค้ชใช้แผนหลักของสโมสร: รักษาสมดุลรุก-รับ ต่อบอลสั้นคุมจังหวะแดนกลาง',
+    },
+    halfTimeTactic: 'balanced',
+    headlineTh: 'แผนหลักสโมสร · สมดุลต่อบอลสั้น',
+    bannerTitleTh: 'โค้ชสั่งกลับสู่แผนหลัก: สมดุลต่อบอลทำเกม!',
+    reasonTh: 'เล่นตามแผนหลักของสโมสร: ต่อบอลสั้นคุมจังหวะเกมและคุมโซนแดนกลาง',
+    targetInstructionContext: 'drawing',
+    preferredInstructionIds: [
+      'midfield_tempo',
+      'through_ball_playmaker',
+      'box_to_box_support',
+      'half_space_finish',
+      'disciplined_play',
+    ],
+    accentTone: 'emerald',
+  };
+}
+
+export function getAiManagerPreMatchTactics(
+  save: CareerSave,
+  customOpponent?: Club | null
+): {
+  formation: FormationType;
+  baseTactic: TacticalStyle;
+  plan: AiManagerTacticalPlan;
+} {
+  const club = getClubById(save.contract.clubId);
+  const league = getLeagueById(save.contract.leagueId);
+  const opponent =
+    customOpponent ??
+    getScheduledMatchForClub(league.id, club.id, save.season, save.week).opponent ??
+    FREE_AGENT_CLUB;
+  const formation: FormationType = save.teamFormation ?? getOpponentClubTactics(club).formation;
+  const baseTactic: TacticalStyle = save.teamTactic ?? getOpponentClubTactics(club).tactic;
+  const avgTeamFitness = Math.max(45, Math.min(100, 100 - Math.round(save.player.fatigue * 0.4)));
+  const plan = evaluateAiManagerLiveTactics({
+    baseTactic,
+    minute: 1,
+    teamScore: 0,
+    opponentScore: 0,
+    avgTeamFitness,
+    userRedCards: 0,
+    oppRedCards: 0,
+    clubPrestige: club.prestige,
+    opponentPrestige: opponent.prestige,
+    isSecondHalf: false,
+  });
+  return { formation, baseTactic, plan };
+}
 
 export function getEffectiveMatchPosition(save: CareerSave): {
   primary: Position;
@@ -905,6 +1344,7 @@ function selectInstructionTemplate(params: {
   position: Position;
   excludeIds?: (ManagerInstructionId | null | undefined)[];
   recentIds?: ManagerInstructionId[];
+  preferredIds?: ManagerInstructionId[];
   seed: number;
 }): ManagerInstructionTemplate {
   const posGroup = getInstructionPosGroup(params.position);
@@ -916,6 +1356,27 @@ function selectInstructionTemplate(params: {
   const matchesPosition = (t: ManagerInstructionTemplate) =>
     t.posGroups.includes(posGroup) &&
     (!t.exactPositions || t.exactPositions.includes(params.position));
+
+  if (params.preferredIds && params.preferredIds.length > 0) {
+    for (const prefId of params.preferredIds) {
+      const exactPref = MANAGER_INSTRUCTIONS_CATALOG.find(
+        (t) => t.id === prefId && matchesPosition(t) && !excludeSet.has(t.id)
+      );
+      if (exactPref) return exactPref;
+    }
+    for (const prefId of params.preferredIds) {
+      const groupPref = MANAGER_INSTRUCTIONS_CATALOG.find(
+        (t) => t.id === prefId && t.posGroups.includes(posGroup) && !excludeSet.has(t.id)
+      );
+      if (groupPref) return groupPref;
+    }
+    for (const prefId of params.preferredIds) {
+      const anyPref = MANAGER_INSTRUCTIONS_CATALOG.find(
+        (t) => t.id === prefId && matchesPosition(t)
+      );
+      if (anyPref) return anyPref;
+    }
+  }
 
   let pool = MANAGER_INSTRUCTIONS_CATALOG.filter(
     (t) => t.context === params.context && matchesPosition(t) && !excludeSet.has(t.id)
@@ -960,6 +1421,7 @@ export function getPreMatchManagerInstruction(
     getScheduledMatchForClub(league.id, club.id, save.season, save.week).opponent ??
     FREE_AGENT_CLUB;
   const { primary: effPos } = getEffectiveMatchPosition(save);
+  const preAi = getAiManagerPreMatchTactics(save, opponent);
 
   const seed = Math.abs(
     save.season * 37 +
@@ -969,10 +1431,11 @@ export function getPreMatchManagerInstruction(
   );
 
   const chosen = selectInstructionTemplate({
-    context: 'drawing',
+    context: preAi.plan.targetInstructionContext,
     position: effPos,
     excludeIds: [save.lastManagerInstructionId],
     recentIds: save.recentManagerInstructionIds,
+    preferredIds: preAi.plan.preferredInstructionIds,
     seed,
   });
 
@@ -987,15 +1450,18 @@ export function getDynamicTouchlineInstruction(
     opponentScore: number;
     excludeIds?: (ManagerInstructionId | null | undefined)[];
     opponent?: Club | null;
+    overrideContext?: ManagerInstructionContext;
+    preferredInstructionIds?: ManagerInstructionId[];
   }
 ): ManagerInstruction | null {
   const { primary: effPos } = getEffectiveMatchPosition(save);
   const context: ManagerInstructionContext =
-    params.teamScore > params.opponentScore && params.minute >= 65
+    params.overrideContext ??
+    (params.teamScore > params.opponentScore && params.minute >= 65
       ? 'leading_late'
       : params.teamScore < params.opponentScore
       ? 'trailing'
-      : 'drawing';
+      : 'drawing');
 
   const seed = Math.abs(
     save.season * 43 +
@@ -1010,6 +1476,7 @@ export function getDynamicTouchlineInstruction(
     position: effPos,
     excludeIds: [save.lastManagerInstructionId, ...(params.excludeIds ?? [])],
     recentIds: save.recentManagerInstructionIds,
+    preferredIds: params.preferredInstructionIds,
     seed,
   });
 
@@ -1191,39 +1658,6 @@ export function evaluateManagerInstructionProgress(
           ? `0 เหลือง · 0 แดง · เสียบอล ${turnovers}/2`
           : `โดนคาดโทษ (${playerYellows} เหลือง · ${playerReds} แดง)`;
       break;
-    }
-  }
-
-  if (matchContext?.liveTactics) {
-    const lt = matchContext.liveTactics;
-    if (lt.mentality === 'attacking') {
-      if (option.actionKind === 'shoot' || option.actionKind === 'dribble' || option.actionKind === 'pass') {
-        halfTimeTacticBonusPct += 4;
-      } else if (prompt.category === 'DEFEND_DUEL' || prompt.category === 'GK_SAVE') {
-        halfTimeTacticBonusPct -= 4;
-      }
-    } else if (lt.mentality === 'defensive') {
-      if (
-        prompt.category === 'DEFEND_DUEL' ||
-        prompt.category === 'GK_SAVE' ||
-        option.actionKind === 'tackle' ||
-        option.actionKind === 'intercept' ||
-        option.actionKind === 'save'
-      ) {
-        halfTimeTacticBonusPct += 5;
-      } else if (option.actionKind === 'shoot') {
-        halfTimeTacticBonusPct -= 3;
-      }
-    }
-    if (lt.tackling === 'aggressive' && (option.actionKind === 'tackle' || option.actionKind === 'intercept')) {
-      halfTimeTacticBonusPct += 5;
-    } else if (lt.tackling === 'safe' && option.actionKind === 'tackle') {
-      halfTimeTacticBonusPct -= 3;
-    }
-    if (lt.passing === 'short' && option.actionKind === 'pass') {
-      halfTimeTacticBonusPct += 4;
-    } else if (lt.passing === 'long_counter' && (prompt.category === 'FINAL_PASS' || option.actionKind === 'dribble')) {
-      halfTimeTacticBonusPct += 3;
     }
   }
 
@@ -5834,6 +6268,44 @@ export function evaluateDecisionOptionProb(
       } else if (option.actionKind === 'shoot') {
         halfTimeTacticBonusPct = -2;
       }
+    }
+  }
+
+  if (matchContext?.liveTactics) {
+    const lt = matchContext.liveTactics;
+    if (lt.mentality === 'attacking') {
+      if (option.actionKind === 'shoot' || option.actionKind === 'dribble' || option.actionKind === 'pass') {
+        halfTimeTacticBonusPct += 4;
+      } else if (prompt.category === 'DEFEND_DUEL' || prompt.category === 'GK_SAVE') {
+        halfTimeTacticBonusPct -= 4;
+      }
+    } else if (lt.mentality === 'defensive') {
+      if (
+        prompt.category === 'DEFEND_DUEL' ||
+        prompt.category === 'GK_SAVE' ||
+        option.actionKind === 'tackle' ||
+        option.actionKind === 'intercept' ||
+        option.actionKind === 'save'
+      ) {
+        halfTimeTacticBonusPct += 5;
+      } else if (option.actionKind === 'shoot') {
+        halfTimeTacticBonusPct -= 3;
+      }
+    }
+    if (lt.tackling === 'aggressive' && (option.actionKind === 'tackle' || option.actionKind === 'intercept')) {
+      halfTimeTacticBonusPct += 5;
+    } else if (lt.tackling === 'safe' && option.actionKind === 'tackle') {
+      halfTimeTacticBonusPct -= 3;
+    }
+    if (lt.passing === 'short' && option.actionKind === 'pass') {
+      halfTimeTacticBonusPct += 4;
+    } else if (lt.passing === 'long_counter' && (prompt.category === 'FINAL_PASS' || option.actionKind === 'dribble')) {
+      halfTimeTacticBonusPct += 3;
+    }
+    if (lt.pressing === 'high_press' && (option.actionKind === 'tackle' || option.actionKind === 'intercept')) {
+      halfTimeTacticBonusPct += 3;
+    } else if (lt.pressing === 'low_block' && (prompt.category === 'DEFEND_DUEL' || prompt.category === 'GK_SAVE')) {
+      halfTimeTacticBonusPct += 3;
     }
   }
 
