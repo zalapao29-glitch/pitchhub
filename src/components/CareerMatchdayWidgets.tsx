@@ -1433,53 +1433,92 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
             </div>
           )}
 
-        {match.managerInstructionResult && (
-          <div
-            className={`rounded-xl border p-3.5 space-y-2 text-xs ${
-              match.managerInstructionResult.completed
-                ? 'bg-emerald-950/30 border-emerald-500/45 text-emerald-100'
-                : 'bg-[#0E151D] border-slate-800 text-slate-300'
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-bold text-emerald-300">
-                <Target className="w-4 h-4 shrink-0" />
-                คำสั่งแท็กติกจากโค้ช: {match.managerInstructionResult.instruction.titleTh}
-              </span>
-              <span
-                className={`font-mono-num font-bold ${
-                  match.managerInstructionResult.completed ? 'text-emerald-300' : 'text-slate-400'
-                }`}
-              >
-                {match.managerInstructionResult.completed
-                  ? `สำเร็จ · Coach Trust ${match.managerInstructionResult.trustAfter}/100${
-                      match.managerInstructionResult.trustDelta > 0
-                        ? ` (+${match.managerInstructionResult.trustDelta})`
-                        : ''
-                    }`
-                  : `ไม่ผ่านเงื่อนไข · Trust ${match.managerInstructionResult.trustAfter}/100`}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
-              <span>ผลที่ทำได้: {match.managerInstructionResult.progressSummaryTh}</span>
-              {match.halfTimeTacticUsed && (
-                <span className="text-sky-300 font-semibold">
-                  แท็กติกครึ่งหลัง: {HALF_TIME_TACTIC_META[match.halfTimeTacticUsed].shortLabelTh}
+        {match.managerInstructionResult && (() => {
+          const mir = match.managerInstructionResult;
+          const isViolated = Boolean(mir.violated);
+          return (
+            <div
+              className={`rounded-xl border p-3.5 space-y-2 text-xs ${
+                mir.completed
+                  ? 'bg-emerald-950/30 border-emerald-500/45 text-emerald-100'
+                  : isViolated
+                  ? 'bg-rose-950/30 border-rose-500/50 text-rose-100'
+                  : 'bg-[#0E151D] border-slate-800 text-slate-300'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 font-bold ${
+                    mir.completed
+                      ? 'text-emerald-300'
+                      : isViolated
+                      ? 'text-rose-300'
+                      : 'text-slate-200'
+                  }`}
+                >
+                  <Target className="w-4 h-4 shrink-0" />
+                  คำสั่งแท็กติกจากโค้ช: {mir.instruction.titleTh}
                 </span>
-              )}
-            </div>
-
-            {match.managerInstructionResult.unlockedTacticalProposalNow && (
-              <div className="rounded-lg bg-amber-500/15 border border-amber-400/50 px-3 py-2 text-[11px] font-bold text-amber-200 flex items-center gap-2">
-                <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span>
-                  Coach Trust เต็ม 100%! ปลดล็อกสิทธิ์เสนอแผนการเล่น &amp; ตำแหน่งที่ถนัดในกระดานแท็กติกแล้ว
+                <span
+                  className={`font-mono-num font-bold ${
+                    mir.completed
+                      ? 'text-emerald-300'
+                      : isViolated
+                      ? 'text-rose-300'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {mir.completed
+                    ? `สำเร็จ · Trust ${mir.trustAfter}/100${
+                        mir.trustDelta > 0 ? ` (+${mir.trustDelta})` : ''
+                      }${mir.ratingDelta ? ` · เรตติ้ง +${mir.ratingDelta.toFixed(1)}` : ''}`
+                    : isViolated
+                    ? `โค้ชตำหนิ · Trust ${mir.trustAfter}/100 (${mir.trustDelta})`
+                    : `ไม่ผ่านเงื่อนไข · Trust ${mir.trustAfter}/100`}
                 </span>
               </div>
-            )}
-          </div>
-        )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
+                <span>ผลที่ทำได้: {mir.progressSummaryTh}</span>
+                {match.halfTimeTacticUsed && (
+                  <span className="text-sky-300 font-semibold">
+                    แท็กติกครึ่งหลัง: {HALF_TIME_TACTIC_META[match.halfTimeTacticUsed].shortLabelTh}
+                  </span>
+                )}
+              </div>
+
+              {(mir.violationReasonTh || mir.subbedOffMinute || (isViolated && mir.captainProtected)) && (
+                <div className="rounded-lg bg-rose-950/45 border border-rose-500/40 px-3 py-2 text-[11px] text-rose-200 flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <span>{mir.violationReasonTh ?? 'ละเลยแท็กติกที่โค้ชสั่งข้างสนาม'}</span>
+                  </span>
+                  <div className="flex items-center gap-2 font-mono-num">
+                    {mir.subbedOffMinute && (
+                      <span className="text-amber-300 font-bold">
+                        เปลี่ยนตัวออก น.{mir.subbedOffMinute}&apos;
+                      </span>
+                    )}
+                    {mir.captainProtected && (
+                      <span className="text-amber-200 font-semibold">
+                        (ผ่อนปรนโทษสถานะกัปตัน)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {mir.unlockedTacticalProposalNow && (
+                <div className="rounded-lg bg-amber-500/15 border border-amber-400/50 px-3 py-2 text-[11px] font-bold text-amber-200 flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>
+                    Coach Trust เต็ม 100%! ปลดล็อกสิทธิ์เสนอแผนการเล่น &amp; ตำแหน่งที่ถนัดในกระดานแท็กติกแล้ว
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Important Match Journalist Question Box */}
         {press && (
@@ -1519,19 +1558,27 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
                     type="button"
                     disabled={!onAnswerPressQuestion}
                     onClick={() => onAnswerPressQuestion?.(opt.id)}
-                    className="w-full text-left rounded-xl bg-[#0B121B] hover:bg-[#152233] border border-slate-700/85 hover:border-amber-400/70 p-3 transition-all cursor-pointer space-y-1 disabled:opacity-60"
+                    className={`w-full text-left rounded-xl bg-[#0B121B] hover:bg-[#152233] border p-3 transition-all cursor-pointer space-y-1 disabled:opacity-60 ${
+                      opt.addsNextMatchBenchRisk
+                        ? 'border-rose-500/45 hover:border-rose-400'
+                        : 'border-slate-700/85 hover:border-amber-400/70'
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2 text-xs font-extrabold text-white">
-                        {PRESS_STYLE_ICON[opt.id]}
+                        {opt.addsNextMatchBenchRisk ? (
+                          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                        ) : (
+                          PRESS_STYLE_ICON[opt.id]
+                        )}
                         <span>{opt.styleLabel}</span>
                       </span>
                       <span
                         className={`font-mono-num text-[11px] font-bold shrink-0 ${
-                          opt.addsNextMatchPressure
+                          opt.addsNextMatchBenchRisk
+                            ? 'text-rose-300'
+                            : opt.addsNextMatchPressure
                             ? 'text-amber-300'
-                            : opt.teammateDelta > 0 || (opt.managerDelta ?? 0) > 0
-                            ? 'text-emerald-400'
                             : 'text-sky-300'
                         }`}
                       >
@@ -1545,20 +1592,44 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="rounded-xl bg-emerald-950/30 border border-emerald-500/45 p-3.5 space-y-2">
+              <div
+                className={`rounded-xl border p-3.5 space-y-2 ${
+                  chosenPressOption.addsNextMatchBenchRisk
+                    ? 'bg-rose-950/30 border-rose-500/45'
+                    : chosenPressOption.addsNextMatchPressure
+                    ? 'bg-amber-950/25 border-amber-500/45'
+                    : 'bg-emerald-950/30 border-emerald-500/45'
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-300">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${
+                      chosenPressOption.addsNextMatchBenchRisk
+                        ? 'text-rose-300'
+                        : chosenPressOption.addsNextMatchPressure
+                        ? 'text-amber-300'
+                        : 'text-emerald-300'
+                    }`}
+                  >
+                    {chosenPressOption.addsNextMatchBenchRisk ? (
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    )}
                     <span>ตอบสัมภาษณ์แล้ว · {chosenPressOption.styleLabel}</span>
                   </span>
-                  <span className="font-mono-num text-[11px] font-bold text-amber-300">
+                  <span
+                    className={`font-mono-num text-[11px] font-bold ${
+                      chosenPressOption.addsNextMatchBenchRisk ? 'text-rose-300' : 'text-amber-300'
+                    }`}
+                  >
                     {chosenPressOption.effectHint}
                   </span>
                 </div>
                 <p className="text-xs text-slate-200 italic leading-relaxed">
                   &ldquo;{chosenPressOption.quote}&rdquo;
                 </p>
-                <div className="text-xs text-emerald-100/90 leading-relaxed pt-1.5 border-t border-emerald-500/20">
+                <div className="text-xs text-slate-100/90 leading-relaxed pt-1.5 border-t border-white/10">
                   {press.answerSummaryText ?? chosenPressOption.responseText}
                 </div>
               </div>

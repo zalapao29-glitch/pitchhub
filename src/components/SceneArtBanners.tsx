@@ -1,5 +1,10 @@
 import React, { useId } from 'react';
-import { CareerMilestoneDef, PostMatchInterview } from '../types/game';
+import {
+  CareerMilestoneDef,
+  OffPitchEventCategory,
+  OffPitchSceneVariant,
+  PostMatchInterview,
+} from '../types/game';
 
 interface PreMatchAtmosphereBannerProps {
   homeColor: string;
@@ -708,3 +713,343 @@ export const EuropeanNightBanner: React.FC<EuropeanNightBannerProps> = ({
   );
 };
 
+export function resolveOffPitchSceneVariant(
+  category?: OffPitchEventCategory,
+  sceneVariant?: OffPitchSceneVariant
+): OffPitchSceneVariant {
+  if (sceneVariant) return sceneVariant;
+  switch (category) {
+    case 'COACH':
+      return 'tactics_room';
+    case 'TEAMMATE':
+      return 'locker_room';
+    case 'FITNESS':
+      return 'physio_lab';
+    case 'LIFESTYLE':
+      return 'nightclub';
+    case 'MEDIA':
+    case 'FANS':
+      return 'press_social';
+    default:
+      return 'locker_room';
+  }
+}
+
+export const OffPitchSceneArt: React.FC<{
+  category?: OffPitchEventCategory;
+  sceneVariant?: OffPitchSceneVariant;
+  className?: string;
+}> = ({ category = 'TEAMMATE', sceneVariant, className = 'h-12' }) => {
+  const uid = useId().replace(/:/g, '');
+  const resolvedScene = resolveOffPitchSceneVariant(category, sceneVariant);
+
+  return (
+    <svg
+      viewBox="0 0 420 112"
+      preserveAspectRatio="xMidYMid slice"
+      className={`w-full rounded-lg border border-slate-700/60 bg-[#0A1118] block select-none pointer-events-none ${className}`}
+      aria-hidden="true"
+    >
+      {resolvedScene === 'tactics_room' && (
+        <>
+          <defs>
+            <linearGradient id={`tac-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#09151C" />
+              <stop offset="55%" stopColor="#0D1D24" />
+              <stop offset="100%" stopColor="#081116" />
+            </linearGradient>
+            <linearGradient id={`tac-beam-${uid}`} x1="0.5" y1="0" x2="0.5" y2="1">
+              <stop offset="0%" stopColor="#34D399" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#34D399" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <rect width="420" height="112" fill={`url(#tac-bg-${uid})`} />
+          <polygon points="150,0 270,0 326,90 94,90" fill={`url(#tac-beam-${uid})`} />
+          {/* Main Tactical Display Wall */}
+          <rect x="78" y="12" width="264" height="72" rx="5" fill="#0B2219" stroke="#2B4B3E" strokeWidth="1.5" />
+          <rect x="86" y="18" width="184" height="54" rx="3" fill="#0F3323" stroke="#1E5C40" strokeWidth="1" />
+          {/* Pitch Markings on Monitor */}
+          <line x1="178" y1="18" x2="178" y2="72" stroke="#6EE7B7" strokeOpacity="0.28" strokeWidth="1" />
+          <circle cx="178" cy="45" r="13" fill="none" stroke="#6EE7B7" strokeOpacity="0.28" strokeWidth="1" />
+          <rect x="86" y="31" width="18" height="28" fill="none" stroke="#6EE7B7" strokeOpacity="0.24" strokeWidth="1" />
+          <rect x="252" y="31" width="18" height="28" fill="none" stroke="#6EE7B7" strokeOpacity="0.24" strokeWidth="1" />
+          {/* Tactical Formation Nodes & Run Arrows */}
+          <circle cx="122" cy="34" r="3.6" fill="#34D399" />
+          <circle cx="136" cy="54" r="3.6" fill="#34D399" />
+          <circle cx="168" cy="30" r="3.6" fill="#34D399" />
+          <circle cx="204" cy="46" r="3.8" fill="#FBBF24" />
+          <circle cx="234" cy="33" r="3.4" fill="#F8FAFC" fillOpacity="0.85" />
+          <circle cx="236" cy="57" r="3.4" fill="#F8FAFC" fillOpacity="0.85" />
+          <path d="M172 30 Q188 22 202 42" fill="none" stroke="#FBBF24" strokeWidth="1.5" strokeDasharray="3 2" />
+          <path d="M140 54 Q172 62 200 48" fill="none" stroke="#34D399" strokeWidth="1.4" strokeDasharray="3 2" />
+          {/* Video Scrubber Side Panel */}
+          <rect x="276" y="18" width="58" height="54" rx="2.5" fill="#0A191F" stroke="#1E3A44" strokeWidth="1" />
+          <rect x="281" y="24" width="48" height="6" rx="1.5" fill="#10B981" fillOpacity="0.35" />
+          <rect x="281" y="34" width="38" height="4" rx="1" fill="#334155" />
+          <rect x="281" y="42" width="44" height="4" rx="1" fill="#334155" />
+          <rect x="281" y="50" width="30" height="4" rx="1" fill="#FBBF24" fillOpacity="0.55" />
+          <rect x="281" y="61" width="48" height="3" rx="1.5" fill="#1E293B" />
+          <rect x="281" y="61" width="29" height="3" rx="1.5" fill="#34D399" />
+          {/* Briefing Desk & Coach Silhouette Edge */}
+          <rect x="28" y="92" width="364" height="20" rx="3" fill="#0F1822" stroke="#223142" strokeWidth="1" />
+          <rect x="172" y="88" width="76" height="5" rx="2" fill="#1E293B" />
+          <rect x="196" y="85" width="28" height="3" rx="1" fill="#34D399" fillOpacity="0.6" />
+        </>
+      )}
+
+      {resolvedScene === 'locker_room' && (
+        <>
+          <defs>
+            <linearGradient id={`loc-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#121E2D" />
+              <stop offset="60%" stopColor="#0C1520" />
+              <stop offset="100%" stopColor="#080E16" />
+            </linearGradient>
+            <radialGradient id={`loc-glow-${uid}`} cx="50%" cy="32%" r="48%">
+              <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.24" />
+              <stop offset="100%" stopColor="#38BDF8" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <rect width="420" height="112" fill={`url(#loc-bg-${uid})`} />
+          <rect width="420" height="112" fill={`url(#loc-glow-${uid})`} />
+          {/* Ceiling Light Strip */}
+          <rect x="44" y="6" width="332" height="3" rx="1.5" fill="#38BDF8" fillOpacity="0.55" />
+          {/* Locker Bays */}
+          {[32, 98, 164, 230, 296].map((x, idx) => {
+            const isHero = idx === 2;
+            const jerseyColor = isHero ? '#38BDF8' : idx % 2 === 0 ? '#1E3A5F' : '#26394E';
+            return (
+              <g key={x}>
+                <rect
+                  x={x}
+                  y="14"
+                  width="58"
+                  height="74"
+                  rx="3"
+                  fill={isHero ? '#132436' : '#0F1B27'}
+                  stroke={isHero ? '#38BDF8' : '#243547'}
+                  strokeWidth={isHero ? 1.5 : 1}
+                />
+                <rect x={x + 6} y="19" width="46" height="5" rx="1" fill="#1C2C3D" />
+                <path
+                  d={`M${x + 18} 32 L${x + 29} 27 L${x + 40} 32 L${x + 45} 43 L${x + 38} 46 L${x + 38} 68 H${x + 20} V46 L${x + 13} 43 Z`}
+                  fill={jerseyColor}
+                  fillOpacity={isHero ? 0.92 : 0.72}
+                />
+                {isHero && (
+                  <rect x={x + 24} y="48" width="10" height="4" rx="1" fill="#FBBF24" fillOpacity="0.85" />
+                )}
+              </g>
+            );
+          })}
+          {/* Wooden Dressing Bench & Props */}
+          <rect x="18" y="88" width="384" height="9" rx="2" fill="#2A2420" stroke="#44382F" strokeWidth="1" />
+          <rect x="48" y="97" width="8" height="15" fill="#191614" />
+          <rect x="364" y="97" width="8" height="15" fill="#191614" />
+          {/* Football & Armband on Bench */}
+          <circle cx="322" cy="80" r="8.5" fill="#F8FAFC" stroke="#0F172A" strokeWidth="1.2" />
+          <polygon points="322,75.5 326,78.5 324.5,83 319.5,83 318,78.5" fill="#0F172A" />
+          <rect x="104" y="84" width="14" height="4" rx="1" fill="#F59E0B" />
+        </>
+      )}
+
+      {resolvedScene === 'training_pitch' && (
+        <>
+          <defs>
+            <linearGradient id={`tr-sky-${uid}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#09131F" />
+              <stop offset="48%" stopColor="#0D221D" />
+              <stop offset="100%" stopColor="#123D28" />
+            </linearGradient>
+            <linearGradient id={`tr-beam-${uid}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#E0F2FE" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <rect width="420" height="112" fill={`url(#tr-sky-${uid})`} />
+          {/* Floodlights */}
+          <line x1="52" y1="54" x2="52" y2="14" stroke="#334155" strokeWidth="2.5" />
+          <rect x="42" y="10" width="20" height="7" rx="1.5" fill="#E2E8F0" />
+          <polygon points="50,17 62,17 175,112 75,112" fill={`url(#tr-beam-${uid})`} />
+          <line x1="368" y1="54" x2="368" y2="14" stroke="#334155" strokeWidth="2.5" />
+          <rect x="358" y="10" width="20" height="7" rx="1.5" fill="#E2E8F0" />
+          {/* Mowed Pitch Stripes */}
+          <rect x="0" y="58" width="420" height="54" fill="#103824" />
+          {[0, 70, 140, 210, 280, 350].map((sx, idx) => (
+            <rect
+              key={sx}
+              x={sx}
+              y="58"
+              width="35"
+              height="54"
+              fill={idx % 2 === 0 ? '#14442C' : '#0E3120'}
+              fillOpacity="0.7"
+            />
+          ))}
+          <line x1="0" y1="58" x2="420" y2="58" stroke="#34D399" strokeOpacity="0.45" strokeWidth="1.2" />
+          {/* Training Goal Net */}
+          <rect x="296" y="34" width="76" height="34" fill="#0B2217" fillOpacity="0.45" stroke="#E2E8F0" strokeWidth="1.8" />
+          <line x1="315" y1="34" x2="315" y2="68" stroke="#94A3B8" strokeOpacity="0.3" strokeWidth="0.8" />
+          <line x1="334" y1="34" x2="334" y2="68" stroke="#94A3B8" strokeOpacity="0.3" strokeWidth="0.8" />
+          <line x1="353" y1="34" x2="353" y2="68" stroke="#94A3B8" strokeOpacity="0.3" strokeWidth="0.8" />
+          {/* Cones & Agility Arc */}
+          {[96, 134, 172].map((cx) => (
+            <polygon key={cx} points={`${cx},94 ${cx - 6},102 ${cx + 6},102`} fill="#F97316" />
+          ))}
+          <path d="M198 92 Q256 38 326 48" fill="none" stroke="#FBBF24" strokeWidth="1.8" strokeDasharray="4 3" />
+          <circle cx="196" cy="94" r="6" fill="#F8FAFC" stroke="#0F172A" strokeWidth="1.2" />
+          <circle cx="328" cy="48" r="4" fill="#FBBF24" />
+        </>
+      )}
+
+      {resolvedScene === 'nightclub' && (
+        <>
+          <defs>
+            <linearGradient id={`nc-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#1A0B2E" />
+              <stop offset="55%" stopColor="#100A22" />
+              <stop offset="100%" stopColor="#090B16" />
+            </linearGradient>
+            <linearGradient id={`nc-spot1-${uid}`} x1="0.2" y1="0" x2="0.5" y2="1">
+              <stop offset="0%" stopColor="#E879F9" stopOpacity="0.3" />
+              <stop offset="100%" stopColor="#E879F9" stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id={`nc-spot2-${uid}`} x1="0.8" y1="0" x2="0.5" y2="1">
+              <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.24" />
+              <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
+            </linearGradient>
+            <radialGradient id={`nc-flash-${uid}`} cx="84%" cy="24%" r="22%">
+              <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.65" />
+              <stop offset="40%" stopColor="#FDE68A" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#FDE68A" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <rect width="420" height="112" fill={`url(#nc-bg-${uid})`} />
+          {/* City Skyline Silhouette Behind Lounge Glass */}
+          <rect x="24" y="34" width="28" height="58" fill="#171230" />
+          <rect x="58" y="22" width="34" height="70" fill="#1B1538" />
+          <rect x="98" y="42" width="26" height="50" fill="#15102C" />
+          <rect x="266" y="28" width="32" height="64" fill="#1A1336" />
+          <rect x="304" y="18" width="38" height="74" fill="#1E173D" />
+          <rect x="348" y="38" width="30" height="54" fill="#15102C" />
+          {/* Neon Spotlights */}
+          <polygon points="75,0 112,0 210,112 122,112" fill={`url(#nc-spot1-${uid})`} />
+          <polygon points="310,0 345,0 265,112 185,112" fill={`url(#nc-spot2-${uid})`} />
+          {/* VIP Lounge Sofa & Neon Bar Counter */}
+          <rect x="22" y="76" width="136" height="36" rx="4" fill="#1D122E" stroke="#581C87" strokeWidth="1" />
+          <rect x="32" y="84" width="116" height="4" rx="2" fill="#C084FC" fillOpacity="0.55" />
+          <rect x="190" y="74" width="144" height="28" rx="6" fill="#231233" stroke="#7E22CE" strokeOpacity="0.7" strokeWidth="1.2" />
+          <rect x="206" y="84" width="112" height="12" rx="3" fill="#3B0764" />
+          {/* Cocktail Glasses */}
+          <polygon points="236,72 248,72 242,80" fill="#F472B6" fillOpacity="0.85" />
+          <line x1="242" y1="80" x2="242" y2="85" stroke="#FBCFE8" strokeWidth="1.2" />
+          <polygon points="274,72 286,72 280,80" fill="#FBBF24" fillOpacity="0.85" />
+          <line x1="280" y1="80" x2="280" y2="85" stroke="#FDE68A" strokeWidth="1.2" />
+          {/* Subtle Paparazzi Camera Flash Glint */}
+          <rect width="420" height="112" fill={`url(#nc-flash-${uid})`} />
+          <line x1="344" y1="27" x2="364" y2="27" stroke="#FEF3C7" strokeWidth="1.4" strokeOpacity="0.8" />
+          <line x1="354" y1="17" x2="354" y2="37" stroke="#FEF3C7" strokeWidth="1.4" strokeOpacity="0.8" />
+          <circle cx="354" cy="27" r="2.8" fill="#FFFFFF" />
+        </>
+      )}
+
+      {resolvedScene === 'press_social' && (
+        <>
+          <defs>
+            <linearGradient id={`pr-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#141824" />
+              <stop offset="55%" stopColor="#0E1420" />
+              <stop offset="100%" stopColor="#090D16" />
+            </linearGradient>
+            <radialGradient id={`pr-glow-${uid}`} cx="32%" cy="38%" r="48%">
+              <stop offset="0%" stopColor="#FBBF24" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#FBBF24" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <rect width="420" height="112" fill={`url(#pr-bg-${uid})`} />
+          <rect width="420" height="112" fill={`url(#pr-glow-${uid})`} />
+          {/* Sponsor Backdrop Grid */}
+          {[28, 72, 116, 160, 204].map((bx) => (
+            <g key={bx}>
+              <rect x={bx} y="16" width="32" height="14" rx="2" fill="#182232" stroke="#263348" strokeWidth="0.8" />
+              <rect x={bx} y="38" width="32" height="14" rx="2" fill="#151E2D" stroke="#263348" strokeWidth="0.8" />
+            </g>
+          ))}
+          {/* Press Conference Desk & Microphones */}
+          <rect x="26" y="76" width="214" height="36" rx="4" fill="#16202F" stroke="#334155" strokeWidth="1.2" />
+          <rect x="26" y="76" width="214" height="5" fill="#F59E0B" fillOpacity="0.65" />
+          {[78, 132, 186].map((mx, idx) => (
+            <g key={mx}>
+              <line x1={mx} y1="76" x2={mx + (idx === 0 ? 4 : idx === 2 ? -4 : 0)} y2="60" stroke="#94A3B8" strokeWidth="2" />
+              <ellipse
+                cx={mx + (idx === 0 ? 4 : idx === 2 ? -4 : 0)}
+                cy="58"
+                rx="5"
+                ry="6.5"
+                fill={idx === 1 ? '#F59E0B' : '#38BDF8'}
+              />
+            </g>
+          ))}
+          {/* Floating Social Feed / Viral Cards */}
+          <rect x="256" y="14" width="142" height="38" rx="5" fill="#111A27" stroke="#F59E0B" strokeOpacity="0.6" strokeWidth="1.2" />
+          <circle cx="272" cy="27" r="6" fill="#F59E0B" fillOpacity="0.85" />
+          <rect x="284" y="22" width="66" height="4.5" rx="1.5" fill="#E2E8F0" fillOpacity="0.85" />
+          <rect x="284" y="30" width="96" height="3.5" rx="1" fill="#64748B" />
+          <rect x="284" y="38" width="46" height="3.5" rx="1" fill="#F43F5E" fillOpacity="0.7" />
+
+          <rect x="268" y="60" width="134" height="38" rx="5" fill="#111A27" stroke="#38BDF8" strokeOpacity="0.55" strokeWidth="1.2" />
+          <circle cx="284" cy="73" r="6" fill="#38BDF8" fillOpacity="0.85" />
+          <rect x="296" y="68" width="58" height="4.5" rx="1.5" fill="#E2E8F0" fillOpacity="0.85" />
+          <rect x="296" y="76" width="90" height="3.5" rx="1" fill="#64748B" />
+          <rect x="296" y="84" width="52" height="3.5" rx="1" fill="#34D399" fillOpacity="0.7" />
+        </>
+      )}
+
+      {resolvedScene === 'physio_lab' && (
+        <>
+          <defs>
+            <linearGradient id={`ph-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#091620" />
+              <stop offset="55%" stopColor="#0D1D29" />
+              <stop offset="100%" stopColor="#071018" />
+            </linearGradient>
+            <radialGradient id={`ph-cryo-${uid}`} cx="20%" cy="52%" r="36%">
+              <stop offset="0%" stopColor="#22D3EE" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#22D3EE" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <rect width="420" height="112" fill={`url(#ph-bg-${uid})`} />
+          <rect width="420" height="112" fill={`url(#ph-cryo-${uid})`} />
+          {/* Cryo Recovery Chamber */}
+          <rect x="28" y="14" width="66" height="84" rx="10" fill="#0B2230" stroke="#22D3EE" strokeOpacity="0.65" strokeWidth="1.5" />
+          <rect x="38" y="22" width="46" height="68" rx="6" fill="#0F3347" fillOpacity="0.75" stroke="#67E8F9" strokeOpacity="0.35" strokeWidth="1" />
+          <line x1="46" y1="36" x2="76" y2="36" stroke="#67E8F9" strokeOpacity="0.4" strokeWidth="1.2" />
+          <line x1="46" y1="54" x2="76" y2="54" stroke="#67E8F9" strokeOpacity="0.4" strokeWidth="1.2" />
+          <line x1="46" y1="72" x2="76" y2="72" stroke="#67E8F9" strokeOpacity="0.4" strokeWidth="1.2" />
+          {/* Sports Science Biometric Telemetry Screen */}
+          <rect x="118" y="16" width="152" height="54" rx="4" fill="#0B1822" stroke="#284257" strokeWidth="1.2" />
+          <line x1="126" y1="46" x2="262" y2="46" stroke="#1E3446" strokeWidth="1" />
+          <polyline
+            points="126,46 146,46 154,30 162,56 170,22 178,52 186,46 210,46 218,35 225,52 232,46 262,46"
+            fill="none"
+            stroke="#FB7185"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <rect x="126" y="23" width="44" height="4" rx="1.5" fill="#22D3EE" fillOpacity="0.7" />
+          <rect x="228" y="23" width="32" height="4" rx="1.5" fill="#34D399" fillOpacity="0.75" />
+          {/* Treatment Physio Table */}
+          <rect x="132" y="84" width="246" height="10" rx="4" fill="#1E293B" stroke="#334155" strokeWidth="1" />
+          <rect x="132" y="80" width="44" height="6" rx="3" fill="#334155" />
+          <rect x="164" y="94" width="8" height="18" fill="#16202C" />
+          <rect x="336" y="94" width="8" height="18" fill="#16202C" />
+          {/* Medical Cross Accent */}
+          <rect x="318" y="24" width="48" height="40" rx="5" fill="#111C28" stroke="#FB7185" strokeOpacity="0.45" strokeWidth="1.2" />
+          <rect x="338" y="33" width="8" height="22" rx="1.5" fill="#FB7185" />
+          <rect x="331" y="40" width="22" height="8" rx="1.5" fill="#FB7185" />
+        </>
+      )}
+    </svg>
+  );
+};

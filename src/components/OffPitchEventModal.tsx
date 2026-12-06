@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  AlertTriangle,
   ArrowRight,
   CalendarDays,
   CheckCircle2,
@@ -103,11 +104,25 @@ function formatDeltaItems(outcome: OffPitchOutcome): { label: string; value: str
       positive: outcome.reputationDelta > 0,
     });
   }
+  if (outcome.bondDelta && outcome.bondDelta !== 0) {
+    items.push({
+      label: outcome.targetTeammateName ? `ความสนิท (${outcome.targetTeammateName})` : 'ความสนิท',
+      value: `${outcome.bondDelta > 0 ? '+' : ''}${outcome.bondDelta}`,
+      positive: outcome.bondDelta > 0,
+    });
+  }
   if (outcome.moneyDelta !== 0) {
     items.push({
-      label: 'รายได้',
+      label: outcome.moneyDelta > 0 ? 'รายได้' : 'ค่าใช้จ่าย/ปรับ',
       value: `${outcome.moneyDelta > 0 ? '+' : '-'}€${Math.abs(outcome.moneyDelta).toLocaleString()}`,
       positive: outcome.moneyDelta > 0,
+    });
+  }
+  if (outcome.injuryWeeksAdded && outcome.injuryWeeksAdded > 0) {
+    items.push({
+      label: 'บาดเจ็บ',
+      value: `+${outcome.injuryWeeksAdded} สัปดาห์`,
+      positive: false,
     });
   }
   if (outcome.gainedStat) {
@@ -229,7 +244,11 @@ export const OffPitchEventModal: React.FC<OffPitchEventModalProps> = ({
 
         {/* Active Day Event Card */}
         <div className="bg-[#16202A] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-3.5">
-          <OffPitchSceneArt category={currentEvent.category} />
+          <OffPitchSceneArt
+            category={currentEvent.category}
+            sceneVariant={currentEvent.sceneVariant}
+            className="h-28 sm:h-32 rounded-xl"
+          />
 
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className={`inline-flex items-center gap-1.5 font-semibold ${catMeta.accentClass}`}>
@@ -254,10 +273,10 @@ export const OffPitchEventModal: React.FC<OffPitchEventModalProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => handleSelectOption(opt.id)}
-                  className="w-full text-left min-h-[56px] p-3.5 sm:p-4 rounded-lg bg-[#0E151D] hover:bg-emerald-500/15 active:scale-[0.99] border border-slate-700 hover:border-emerald-400 transition-all space-y-1 cursor-pointer"
+                  className="w-full text-left min-h-[56px] p-3.5 sm:p-4 rounded-lg bg-[#0E151D] hover:bg-emerald-500/15 active:scale-[0.99] border border-slate-700 hover:border-emerald-400 transition-all space-y-1.5 cursor-pointer"
                 >
                   <div className="text-sm font-semibold text-white leading-snug">{opt.label}</div>
-                  <div className="text-[11px] font-mono-num text-emerald-400">{opt.effectHint}</div>
+                  <div className="text-xs text-slate-400 leading-relaxed">{opt.effectHint}</div>
                 </button>
               ))}
             </div>
@@ -267,12 +286,26 @@ export const OffPitchEventModal: React.FC<OffPitchEventModalProps> = ({
               initial={{ opacity: 0, y: 10, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ type: 'spring', stiffness: 400, damping: 26 }}
-              className="bg-[#0E151D] border border-emerald-500/50 rounded-lg p-4 space-y-3"
+              className={`bg-[#0E151D] rounded-lg p-4 space-y-3 border ${
+                outcome.triggeredRisk ? 'border-rose-500/60' : 'border-emerald-500/50'
+              }`}
             >
+              {outcome.triggeredRisk && (
+                <div className="flex items-center gap-1.5 text-xs font-bold text-rose-400">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>เกิดเหตุไม่คาดคิดระหว่างวัน!</span>
+                </div>
+              )}
               <div className="text-xs text-slate-400">
                 สิ่งที่คุณเลือก: <strong className="text-white">{outcome.chosenLabel}</strong>
               </div>
-              <p className="text-xs sm:text-sm text-emerald-200 leading-relaxed">{outcome.summaryText}</p>
+              <p
+                className={`text-xs sm:text-sm leading-relaxed ${
+                  outcome.triggeredRisk ? 'text-rose-200' : 'text-emerald-200'
+                }`}
+              >
+                {outcome.summaryText}
+              </p>
 
               {deltas.length > 0 && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">

@@ -722,16 +722,29 @@ function formatPressEffectHint(opt: {
   boardDelta?: number;
   fatigueDelta?: number;
   addsNextMatchPressure?: boolean;
+  addsNextMatchBenchRisk?: boolean;
 }): string {
   const parts: string[] = [];
-  if (opt.teammateDelta !== 0) parts.push(`เพื่อน ${opt.teammateDelta > 0 ? '+' : ''}${opt.teammateDelta}`);
   if (opt.reputationDelta !== 0) parts.push(`ชื่อเสียง ${opt.reputationDelta > 0 ? '+' : ''}${opt.reputationDelta}`);
   if (opt.moraleDelta !== 0) parts.push(`ขวัญ ${opt.moraleDelta > 0 ? '+' : ''}${opt.moraleDelta}%`);
+  if (opt.teammateDelta !== 0) parts.push(`เพื่อน ${opt.teammateDelta > 0 ? '+' : ''}${opt.teammateDelta}`);
   if (opt.managerDelta) parts.push(`ผจก. ${opt.managerDelta > 0 ? '+' : ''}${opt.managerDelta}`);
   if (opt.boardDelta) parts.push(`บอร์ด ${opt.boardDelta > 0 ? '+' : ''}${opt.boardDelta}`);
   if (opt.fatigueDelta) parts.push(`ล้า ${opt.fatigueDelta > 0 ? '+' : ''}${opt.fatigueDelta}%`);
-  if (opt.addsNextMatchPressure) parts.push('ความกดดันนัดถัดไป +');
-  return parts.join(' · ') || 'รักษาสมดุล';
+  if (opt.addsNextMatchPressure) parts.push('กดดันนัดหน้า +');
+  if (opt.addsNextMatchBenchRisk) parts.push('เสี่ยงโดนดรอปสำรอง!');
+  return parts.join(' · ') || 'สมดุล';
+}
+
+interface PressOptionStats {
+  teammateDelta: number;
+  reputationDelta: number;
+  moraleDelta: number;
+  managerDelta: number;
+  boardDelta: number;
+  fatigueDelta: number;
+  addsNextMatchPressure: boolean;
+  addsNextMatchBenchRisk: boolean;
 }
 
 export function buildBigMatchPressQuestion(
@@ -753,7 +766,6 @@ export function buildBigMatchPressQuestion(
   const isDerby = Boolean(ctx?.isDerby ?? match.isDerby);
   const isBigMatch = Boolean(ctx?.isBigMatch);
   const isGoalBlitz = match.playerGoals >= 2 || (sig.won && sig.goalDiff >= 4);
-  const isDisciplineCrisis = sig.hasRedCard || sig.isSevereSlump;
   const isTransferRumor = Boolean(ctx?.rumorClubName);
   const isNextDerby = Boolean(ctx?.isNextMatchDerby && ctx?.nextDerbyOpponentName);
   const isTitleRace = isLateSeason && clubRank > 0 && clubRank <= 3;
@@ -762,11 +774,16 @@ export function buildBigMatchPressQuestion(
   const isPlaymaker = match.playerAssists >= 2;
   const isGkWall = sig.isGk && sig.cleanSheet && match.rating >= 7.7;
 
-  // Pick a matching situational trigger (prioritized by drama, with variety on overlapping triggers)
   let triggerReason: BigMatchPressTrigger | null = null;
   let triggerBadgeLabel = 'บิ๊กแมตช์สำคัญ';
 
-  if (sig.isSuperHatTrick || sig.isHatTrick) {
+  if (sig.hasRedCard) {
+    triggerReason = 'DISCIPLINE_CRISIS';
+    triggerBadgeLabel = 'ดราม่าใบแดงหลังเกม';
+  } else if (sig.isSevereSlump) {
+    triggerReason = 'POOR_PERFORMANCE';
+    triggerBadgeLabel = `ฟอร์มต่ำกว่ามาตรฐาน (${match.rating.toFixed(1)})`;
+  } else if (sig.isSuperHatTrick || sig.isHatTrick) {
     triggerReason = 'HAT_TRICK';
     triggerBadgeLabel = sig.isSuperHatTrick
       ? `ซูเปอร์แฮตทริก (${match.playerGoals} ประตู)`
@@ -776,16 +793,16 @@ export function buildBigMatchPressQuestion(
     triggerBadgeLabel = `ประตูชัยนาทีบาป (${sig.lastPlayerGoalMin}')`;
   } else if (isInternational) {
     triggerReason = 'NATIONAL';
-    triggerBadgeLabel = 'ศึกทีมชาติ';
+    triggerBadgeLabel = sig.lost ? 'ความพ่ายแพ้ศึกทีมชาติ' : 'ศึกทีมชาติ';
   } else if (isEuropeanCup) {
     triggerReason = 'EUROPEAN';
-    triggerBadgeLabel = 'ฟุตบอลถ้วยยุโรป';
+    triggerBadgeLabel = sig.lost ? 'พ่ายแพ้เวทียุโรป' : 'ฟุตบอลถ้วยยุโรป';
   } else if (isDerby) {
     triggerReason = 'DERBY';
-    triggerBadgeLabel = 'ศึกดาร์บี้แมตช์';
-  } else if (isDisciplineCrisis) {
-    triggerReason = 'DISCIPLINE_CRISIS';
-    triggerBadgeLabel = sig.hasRedCard ? 'ดราม่าใบแดงหลังเกม' : 'คำถามเรื่องฟอร์มตก';
+    triggerBadgeLabel = sig.lost ? 'พ่ายศึกดาร์บี้แมตช์' : 'ศึกดาร์บี้แมตช์';
+  } else if (sig.lost) {
+    triggerReason = 'LOSS_PRESSURE';
+    triggerBadgeLabel = sig.goalDiff <= -2 ? 'ความพ่ายแพ้ยับเยิน' : 'กดดันหนักหลังพ่ายแพ้';
   } else if (isPressureResponse) {
     triggerReason = 'PRESSURE_RESPONSE';
     triggerBadgeLabel = 'บทพิสูจน์หลังท้าทายสื่อ';
@@ -822,246 +839,420 @@ export function buildBigMatchPressQuestion(
   const stageName = ctx?.competitionLabel ?? match.spotlightTitle ?? club.name;
   const scoreStr = `${club.name} ${match.teamScore}-${match.opponentScore} ${opp.name}`;
   const ratingStr = match.rating.toFixed(1);
+  const isNegativeMatch = sig.lost || sig.isSevereSlump || sig.hasRedCard;
 
   let question = '';
   let humbleQuote = '';
   let confidentQuote = '';
   let profQuote = '';
 
-  let humbleStats = { teammateDelta: 5, reputationDelta: 0, moraleDelta: 0, managerDelta: 2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false };
-  let confidentStats = { teammateDelta: 0, reputationDelta: 3, moraleDelta: 1, managerDelta: 0, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: true };
-  let profStats = { teammateDelta: 1, reputationDelta: 1, moraleDelta: 4, managerDelta: 2, boardDelta: 2, fatigueDelta: -1, addsNextMatchPressure: false };
+  // Strict balanced trade-off defaults across ALL cases (slow growth: +1 to +3 max)
+  let humbleStats: PressOptionStats = isNegativeMatch
+    ? {
+        teammateDelta: 2,
+        reputationDelta: -1,
+        moraleDelta: -3,
+        managerDelta: 3,
+        boardDelta: 0,
+        fatigueDelta: 0,
+        addsNextMatchPressure: false,
+        addsNextMatchBenchRisk: false,
+      }
+    : {
+        teammateDelta: 3,
+        reputationDelta: -1,
+        moraleDelta: 0,
+        managerDelta: 2,
+        boardDelta: 0,
+        fatigueDelta: 0,
+        addsNextMatchPressure: false,
+        addsNextMatchBenchRisk: false,
+      };
 
-  let humbleStyle = 'ตอบแบบถ่อมตัวและยกเครดิตให้ทีม';
-  let confidentStyle = 'ตอบแบบมั่นใจและท้าทายคู่แข่ง';
-  let profStyle = 'ตอบแบบมืออาชีพและมุ่งมั่น';
+  let confidentStats: PressOptionStats = isNegativeMatch
+    ? {
+        teammateDelta: -4,
+        reputationDelta: 2,
+        moraleDelta: 1,
+        managerDelta: -2,
+        boardDelta: 0,
+        fatigueDelta: 0,
+        addsNextMatchPressure: true,
+        addsNextMatchBenchRisk: false,
+      }
+    : {
+        teammateDelta: -3,
+        reputationDelta: 3,
+        moraleDelta: 2,
+        managerDelta: -2,
+        boardDelta: 0,
+        fatigueDelta: 0,
+        addsNextMatchPressure: true,
+        addsNextMatchBenchRisk: false,
+      };
 
-  let humbleResp = 'เพื่อนร่วมทีมและโค้ชชื่นชมความถ่อมตัวของคุณ บรรยากาศในห้องแต่งตัวอบอุ่นขึ้น';
-  let confidentResp = 'พาดหัวข่าวทุกสำนักเล่นคำประกาศกร้าวของคุณทันที ชื่อเสียงพุ่งขึ้น แต่สื่อจะจับจ้องคุณหนักกว่าเดิมในนัดหน้า!';
-  let profResp = 'ทัศนคติระดับมืออาชีพช่วยรักษาความนิ่ง ความสัมพันธ์กับโค้ชและบอร์ดขยับขึ้นพร้อมลุยต่อ';
+  let profStats: PressOptionStats = {
+    teammateDelta: 0,
+    reputationDelta: 3,
+    moraleDelta: isNegativeMatch ? 0 : 1,
+    managerDelta: -5,
+    boardDelta: isNegativeMatch ? -1 : 0,
+    fatigueDelta: 0,
+    addsNextMatchPressure: false,
+    addsNextMatchBenchRisk: true,
+  };
+
+  let humbleStyle = isNegativeMatch
+    ? 'ยอมรับผิด · รักษาใจโค้ชและทีม'
+    : 'ถ่อมตัว · ยกเครดิตให้ทีม';
+  let confidentStyle = isNegativeMatch
+    ? 'แก้ตัว · ปกป้องชื่อเสียงตัวเอง'
+    : 'มั่นใจ · ยกผลงานตัวเอง';
+  let profStyle = isNegativeMatch
+    ? 'พาดพิงแท็กติก / วิจารณ์ผู้ตัดสิน'
+    : 'วิจารณ์แท็กติก / ชี้จังหวะกรรมการ';
+
+  let humbleResp = isNegativeMatch
+    ? 'คุณยอมรับความรับผิดชอบเพื่อลดแรงปะทะในห้องแต่งตัว โค้ชและเพื่อนพอใจขึ้นแม้ขวัญกำลังใจและความเด่นในสื่อจะลดลง'
+    : 'เพื่อนร่วมทีมและโค้ชชื่นชมความถ่อมตัวของคุณ แต่สื่อมองว่าคุณตอบเพลย์เซฟเกินไปทำให้ความโดดเด่นส่วนตัวลดลงเล็กน้อย';
+  let confidentResp = isNegativeMatch
+    ? 'คำพูดปกป้องตัวเองช่วยพยุงภาพลักษณ์ในสื่อได้บ้าง แต่เพื่อนร่วมทีมไม่พอใจที่เหมือนโยนความผิด และโค้ชมองว่าขาดสปิริต'
+    : 'คำประกาศสุดมั่นใจเรียกกระแสฮือฮาและเพิ่มชื่อเสียงทันที แต่เพื่อนร่วมทีมหมั่นไส้และโค้ชไม่ปลื้มกับอีโก้ของคุณ';
+  let profResp =
+    'แฟนบอลสะใจที่เห็นคุณกล้าพูดความจริงตรงๆ จนชื่อเสียงพุ่งขึ้น แต่ผู้จัดการทีมไม่พอใจอย่างหนักที่ถูกพาดพิงออกสื่อ และคุณเสี่ยงโดนดรอปเป็นตัวสำรองในนัดถัดไป!';
 
   switch (triggerReason) {
+    case 'POOR_PERFORMANCE': {
+      question = pickRandom([
+        `เรตติ้ง ${ratingStr} ในเกม ${scoreStr} ถือว่าต่ำกว่ามาตรฐานของคุณมาก สื่อและแฟนบอลตั้งคำถามว่าเกิดอะไรขึ้นกับฟอร์มของคุณวันนี้?`,
+        `${save.player.name}! วันนี้คุณแทบหายไปจากเกม (เรตติ้ง ${ratingStr}) และทีมจบด้วยผล ${scoreStr} คุณจะชี้แจงฟอร์มน่าผิดหวังนี้อย่างไร?`,
+      ]);
+      humbleQuote = `วันนี้ผมเล่นแย่เองครับ ขอรับผิดชอบเต็มๆ และขอโทษโค้ชกับเพื่อนร่วมทีม ผมจะก้มหน้าซ้อมหนักกว่าเดิมแน่นอน`;
+      confidentQuote = `ฟอร์มแค่เกมเดียววัดฝีเท้าทั้งฤดูกาลไม่ได้ จังหวะบอลวันนี้ไม่เข้าทางผมเอง แต่มาตรฐานของผมยังอยู่ระดับท็อปเสมอ`;
+      profQuote = `ระบบเกมวันนี้ไม่เอื้อให้ผมได้บอลในพื้นที่ถนัดเลย แถมผู้ตัดสินปล่อยเกมหนักเกินจนจังหวะของทีมเสียหมด`;
+      humbleStats = {
+        teammateDelta: 2,
+        reputationDelta: -1,
+        moraleDelta: -3,
+        managerDelta: 3,
+        boardDelta: 0,
+        fatigueDelta: 0,
+        addsNextMatchPressure: false,
+        addsNextMatchBenchRisk: false,
+      };
+      confidentStats = {
+        teammateDelta: -4,
+        reputationDelta: 2,
+        moraleDelta: 0,
+        managerDelta: -2,
+        boardDelta: 0,
+        fatigueDelta: 0,
+        addsNextMatchPressure: true,
+        addsNextMatchBenchRisk: false,
+      };
+      profStats = {
+        teammateDelta: -1,
+        reputationDelta: 3,
+        moraleDelta: 0,
+        managerDelta: -5,
+        boardDelta: -1,
+        fatigueDelta: 0,
+        addsNextMatchPressure: false,
+        addsNextMatchBenchRisk: true,
+      };
+      break;
+    }
+
+    case 'LOSS_PRESSURE': {
+      question = pickRandom([
+        `ความพ่ายแพ้ ${scoreStr} ทำให้แฟนบอลผิดหวังอย่างหนัก หลังจบเกม (เรตติ้ง ${ratingStr}) คุณคิดว่าเป็นความผิดพลาดของนักเตะในสนามหรือแท็กติกกันแน่?`,
+        `${club.name} พลาดท่าแพ้ ${opp.name} ไปแบบเจ็บแสบ เสียงโห่จากอัฒจันทร์เริ่มดังขึ้นแล้ว คุณอยากพูดอะไรเพื่อรับผิดชอบกับผลงานนี้?`,
+      ]);
+      humbleQuote = `เราแพ้เพราะเล่นไม่ได้ตามที่ซ้อมกันไว้จริงๆ ผมเองก็มีส่วนต้องรับผิดชอบเต็มๆ ต้องขอโทษโค้ช เพื่อน และแฟนบอลทุกคน`;
+      confidentQuote = `ผมวิ่งสู้สุดตัวแล้วในส่วนของผม แต่ฟุตบอลเล่น 11 คน ถ้าจังหวะประสานงานของทีมไม่คมพอก็ยากจะชนะเกมแบบนี้`;
+      profQuote = `แท็กติกของเราวันนี้เปิดพื้นที่ให้ ${opp.name} มากเกินไป แถมจังหวะสำคัญกรรมการก็เป่าเข้าข้างคู่แข่งอย่างน่ากังขา`;
+      humbleStats = {
+        teammateDelta: 2,
+        reputationDelta: -1,
+        moraleDelta: -3,
+        managerDelta: 3,
+        boardDelta: 0,
+        fatigueDelta: 0,
+        addsNextMatchPressure: false,
+        addsNextMatchBenchRisk: false,
+      };
+      confidentStats = {
+        teammateDelta: -4,
+        reputationDelta: 2,
+        moraleDelta: 1,
+        managerDelta: -2,
+        boardDelta: 0,
+        fatigueDelta: 0,
+        addsNextMatchPressure: true,
+        addsNextMatchBenchRisk: false,
+      };
+      profStats = {
+        teammateDelta: 0,
+        reputationDelta: 3,
+        moraleDelta: 0,
+        managerDelta: -5,
+        boardDelta: -1,
+        fatigueDelta: 0,
+        addsNextMatchPressure: false,
+        addsNextMatchBenchRisk: true,
+      };
+      break;
+    }
+
+    case 'DISCIPLINE_CRISIS': {
+      question = `เหตุการณ์ใบแดงในเกม ${scoreStr} ทำให้ทีมเสียเปรียบอย่างหนัก หลังเกมคุณรู้สึกอย่างไรกับวินัยในสนามและเสียงวิจารณ์ที่ถาโถมเข้ามา?`;
+      humbleQuote = `ผมเสียใจและขอรับผิดชอบต่อใบแดงนี้ทั้งหมดครับ ขอโทษโค้ช เพื่อนร่วมทีม และแฟนบอล ผมจะไม่ให้เกิดเรื่องแบบนี้อีก`;
+      confidentQuote = `จังหวะนั้นผมแค่เล่นด้วยใจนักสู้เพื่อปกป้องทีม เสียงวิจารณ์แรงเกินจริงไปมาก และผมจะกลับมาโชว์ฟอร์มกลบเสียงนกเสียงกาในนัดหน้า`;
+      profQuote = `ผู้ตัดสินชักใบแดงง่ายเกินไปทั้งที่ฝั่ง ${opp.name} ก็เล่นนอกเกมใส่เราตลอด มาตรฐานการตัดสินวันนี้แย่มากจริงๆ`;
+      humbleStats = {
+        teammateDelta: 2,
+        reputationDelta: -1,
+        moraleDelta: -3,
+        managerDelta: 3,
+        boardDelta: 0,
+        fatigueDelta: 0,
+        addsNextMatchPressure: false,
+        addsNextMatchBenchRisk: false,
+      };
+      confidentStats = {
+        teammateDelta: -4,
+        reputationDelta: 2,
+        moraleDelta: 0,
+        managerDelta: -3,
+        boardDelta: -1,
+        fatigueDelta: 0,
+        addsNextMatchPressure: true,
+        addsNextMatchBenchRisk: false,
+      };
+      profStats = {
+        teammateDelta: 0,
+        reputationDelta: 3,
+        moraleDelta: 0,
+        managerDelta: -5,
+        boardDelta: -1,
+        fatigueDelta: 0,
+        addsNextMatchPressure: false,
+        addsNextMatchBenchRisk: true,
+      };
+      break;
+    }
+
     case 'HAT_TRICK': {
       question = pickRandom([
-        `${save.player.name}! คุณเพิ่งระเบิดฟอร์มซัดคนเดียว ${match.playerGoals} ประตูในเกม ${scoreStr} คุณอยากส่งสารอะไรถึงเพื่อนร่วมทีมและคู่แข่งต่อจากนี้?`,
+        `${save.player.name}! คุณเพิ่งระเบิดฟอร์มซัดคนเดียว ${match.playerGoals} ประตูในเกม ${scoreStr} คุณมองว่าชัยชนะวันนี้มาจากอะไร?`,
         `ลูกบอลแมตช์นี้เป็นของคุณแล้วหลังกด ${match.playerGoals} ประตูใส่ ${opp.name} อะไรคือเบื้องหลังความคมระดับปีศาจวันนี้?`,
       ]);
-      humbleQuote = `ผมยิงได้ก็เพราะเพื่อนทุกคนช่วยสร้างโอกาสและจ่ายบอลให้สวยๆ ชัยชนะวันนี้เป็นของทั้งทีม ${club.name} ครับ`;
-      confidentQuote = `นี่เป็นแค่การอุ่นเครื่องเท่านั้น ใครที่ต้องมาประกบผมในสัปดาห์หน้า เตรียมรับมือไว้ให้ดีได้เลย!`;
-      profQuote = `เก็บลูกบอลกลับบ้านแล้วพรุ่งนี้ก็ต้องกลับมาซ้อมหนักต่อ เป้าหมายของผมคือรักษามาตรฐานนี้ให้ได้ทั้งฤดูกาล`;
-      humbleStats = { teammateDelta: 6, reputationDelta: 1, moraleDelta: 1, managerDelta: 2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: -1, reputationDelta: 5, moraleDelta: 2, managerDelta: 0, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 2, reputationDelta: 2, moraleDelta: 5, managerDelta: 3, boardDelta: 2, fatigueDelta: -1, addsNextMatchPressure: false };
+      humbleQuote = `ผมยิงได้เพราะเพื่อนทุกคนวิ่งเปิดทางและจ่ายบอลให้สวยๆ ชัยชนะวันนี้เป็นผลงานของทั้งทีม ${club.name} ครับ`;
+      confidentQuote = `เมื่อผมจับจังหวะจบสกอร์ได้แล้ว ก็ไม่มีใครหยุดผมอยู่! วันนี้เกมรุกไหลลื่นเพราะความเฉียบคมของผมล้วนๆ`;
+      profQuote = `ดีใจที่ยิงได้ 3 ลูก แต่บอกตรงๆ ว่าแท็กติกช่วงครึ่งหลังเราผ่อนเกมรับลึกเกินไป แถมกรรมการปล่อยให้คู่แข่งเสียบหนักไม่สมควรเลย`;
+      humbleStats = { teammateDelta: 3, reputationDelta: -1, moraleDelta: 1, managerDelta: 2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: false };
+      confidentStats = { teammateDelta: -3, reputationDelta: 3, moraleDelta: 2, managerDelta: -2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: true, addsNextMatchBenchRisk: false };
+      profStats = { teammateDelta: 0, reputationDelta: 3, moraleDelta: 1, managerDelta: -5, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: true };
       break;
     }
 
     case 'LATE_WINNER': {
       question = pickRandom([
-        `ประตูชัยในนาทีที่ ${sig.lastPlayerGoalMin}' ของคุณทำเอาแฟน ${club.shortCode} เฮลั่นสนาม! วินาทีที่ง้างเท้ายิงท่ามกลางความกดดัน คุณคิดอะไรอยู่?`,
-        `ช่วงเวลา ${sig.lastPlayerGoalMin}' แบบนี้มีนักเตะไม่กี่คนที่กล้าตัดสินเกม คุณมองจังหวะประตูชัยเหนือ ${opp.name} วันนี้อย่างไร?`,
+        `ประตูชัยในนาทีที่ ${sig.lastPlayerGoalMin}' ของคุณทำเอาแฟน ${club.shortCode} เฮลั่นสนาม! คุณมองจังหวะตัดสินเกมวันนี้อย่างไร?`,
+        `ช่วงเวลา ${sig.lastPlayerGoalMin}' แบบนี้มีนักเตะไม่กี่คนที่กล้าตัดสินเกม คุณคิดอย่างไรกับจังหวะปิดบัญชีเหนือ ${opp.name}?`,
       ]);
       humbleQuote = `ต้องขอบคุณเพื่อนที่ยังไม่ยอมแพ้และช่วยกันกดดันจนวินาทีสุดท้าย ผมแค่โชคดีที่อยู่ถูกที่ถูกเวลาครับ`;
-      confidentQuote = `ช่วงเวลาสำคัญแบบนี้แหละคือเวทีของผม! ยิ่งกดดันเท่าไหร่ ผมยิ่งมั่นใจว่าตัวเองจะยิงปิดบัญชีได้เสมอ`;
-      profQuote = `เราฝึกซ้อมการเล่นจนครบ 90+ นาทีมาตลอด ความมีสมาธิจนเสียงนกหวีดสุดท้ายคือสิ่งที่พาเราคว้า 3 แต้ม`;
-      humbleStats = { teammateDelta: 5, reputationDelta: 1, moraleDelta: 2, managerDelta: 2, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: 0, reputationDelta: 4, moraleDelta: 3, managerDelta: 0, boardDelta: 1, fatigueDelta: 1, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 2, reputationDelta: 1, moraleDelta: 5, managerDelta: 3, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: false };
+      confidentQuote = `นาทีตัดสินเกมแบบนี้แหละเวทีของผม! ยิ่งกดดันเท่าไหร่ เพื่อนก็รู้ว่าส่งบอลมาที่ผมแล้วเกมจบแน่นอน`;
+      profQuote = `เราไม่ควรต้องมาลุ้นเหนื่อยจนนาที ${sig.lastPlayerGoalMin}' เลย แผนการเปลี่ยนตัวและแท็กติกครึ่งหลังของเราเกือบทำแต้มหลุดมือ`;
+      humbleStats = { teammateDelta: 3, reputationDelta: -1, moraleDelta: 1, managerDelta: 2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: false };
+      confidentStats = { teammateDelta: -3, reputationDelta: 3, moraleDelta: 2, managerDelta: -2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: true, addsNextMatchBenchRisk: false };
+      profStats = { teammateDelta: 0, reputationDelta: 3, moraleDelta: 1, managerDelta: -5, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: true };
       break;
     }
 
     case 'GOAL_BLITZ': {
       question = pickRandom([
-        `เกมรุกวันนี้ดุดันมาก (${scoreStr}) คุณมีส่วนร่วมกับการทำลายแนวรับ ${opp.name} อย่างต่อเนื่อง ฟอร์มตอนนี้กำลังเข้าฝักเต็มที่เลยใช่ไหม?`,
-        `${save.player.name} คุณทำเอาแฟนบอล ${club.shortCode} นั่งไม่ติดเก้าอี้หลังผลงาน ${match.playerGoals} ประตูในเกมถล่มคู่แข่ง รู้สึกอย่างไรกับฟอร์มตอนนี้?`,
+        `เกมรุกวันนี้ดุดันมาก (${scoreStr}) คุณมีส่วนร่วมกับการเจาะแนวรับ ${opp.name} อย่างต่อเนื่อง รู้สึกอย่างไรกับฟอร์มตอนนี้?`,
+        `${save.player.name} คุณทำเอาแฟนบอล ${club.shortCode} สะใจสุดๆ หลังเกม ${scoreStr} คุณมองมาตรฐานของตัวเองตอนนี้เป็นอย่างไร?`,
       ]);
-      humbleQuote = `จังหวะเกมรุกไหลลื่นเพราะแท็กติกโค้ชและการเคลื่อนที่ของเพื่อนทุกคน ผมดีใจที่ได้ช่วยทีมคว้าผลการแข่งขันนี้ครับ`;
-      confidentQuote = `พอผมจับจังหวะได้แล้ว ไม่มีกองหลังคนไหนในลีกหยุดผมอยู่หรอก รอดูสถิติประตูของผมจบซีซันได้เลย!`;
-      profQuote = `ผลการแข่งขันที่ดีช่วยสร้างความมั่นใจ แต่เราต้องไม่หลงระเริงและรีบวิเคราะห์จุดที่ยังปรับปรุงได้ต่อ`;
-      humbleStats = { teammateDelta: 5, reputationDelta: 1, moraleDelta: 1, managerDelta: 3, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: 0, reputationDelta: 4, moraleDelta: 2, managerDelta: 0, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 1, reputationDelta: 1, moraleDelta: 4, managerDelta: 2, boardDelta: 2, fatigueDelta: -2, addsNextMatchPressure: false };
+      humbleQuote = `จังหวะเกมรุกไหลลื่นเพราะแท็กติกโค้ชและการเคลื่อนที่ของเพื่อนทุกคน ผมดีใจที่ได้เป็นฟันเฟืองช่วยทีมครับ`;
+      confidentQuote = `พอผมเข้าฝักแล้วไม่มีกองหลังคนไหนในลีกเอาผมอยู่หรอก วันนี้ผมแบกเกมรุกของทีมไว้คนเดียวแบบชัดเจน`;
+      profQuote = `ยิงได้เยอะก็จริง แต่หลายจังหวะผู้ตัดสินยังเป่าตัดฟาวล์แปลกๆ และถ้าโค้ชเปิดเกมรุกเร็วกว่านี้เราคงยิงขาดกว่านี้อีก`;
+      humbleStats = { teammateDelta: 3, reputationDelta: -1, moraleDelta: 1, managerDelta: 2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: false };
+      confidentStats = { teammateDelta: -3, reputationDelta: 3, moraleDelta: 2, managerDelta: -2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: true, addsNextMatchBenchRisk: false };
+      profStats = { teammateDelta: 0, reputationDelta: 3, moraleDelta: 0, managerDelta: -5, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: true };
       break;
     }
 
     case 'TRANSFER_RUMOR': {
       const targetClub = ctx?.rumorClubName ?? 'สโมสรยักษ์ใหญ่';
       question = pickRandom([
-        `ช่วงนี้มีรายงานข่าวเชื่อมโยงคุณกับ ${targetClub} อย่างหนัก หลังจบเกมกับ ${opp.name} (${ratingStr}) คุณอยากชี้แจงอนาคตของตัวเองกับแฟนบอล ${club.name} อย่างไร?`,
-        `แมวมองของ ${targetClub} ถูกจับภาพได้ว่าเข้ามาดูเกมนี้ด้วย! ข่าวลือเรื่องการย้ายทีมมีผลต่อสมาธิในสนามของคุณบ้างไหม?`,
+        `ช่วงนี้มีข่าวเชื่อมโยงคุณกับ ${targetClub} อย่างหนัก หลังจบเกมกับ ${opp.name} (${ratingStr}) คุณอยากชี้แจงอนาคตตัวเองอย่างไร?`,
+        `แมวมองของ ${targetClub} เข้ามาเช็กฟอร์มคุณในเกมนี้ด้วย! ข่าวลือย้ายทีมมีผลต่อความสัมพันธ์ในสโมสรตอนนี้ไหม?`,
       ]);
-      humbleStyle = 'ยืนยันความภักดี · โฟกัสกับเพื่อนร่วมทีม';
-      confidentStyle = 'เปิดกว้าง · ย้ำมูลค่าและฝีเท้าตัวเอง';
-      profStyle = 'เลี่ยงตอบตรง · ย้ำความเป็นมืออาชีพกับสโมสร';
-      humbleQuote = `ตอนนี้หัวใจของผมอยู่ที่ ${club.name} เต็มร้อย ข่าวลือก็คือข่าวลือ ผมแค่อยากช่วยเพื่อนร่วมทีมประสบความสำเร็จที่นี่`;
-      confidentQuote = `การที่ทีมระดับ ${targetClub} ให้ความสนใจแสดงว่าผลงานของผมโดดเด่นจริง ฟุตบอลอะไรก็เกิดขึ้นได้เมื่อถึงเวลาที่เหมาะสม`;
-      profQuote = `เรื่องนอกสนามผมปล่อยให้เอเยนต์จัดการ หน้าที่ของผมมีอย่างเดียวคือลงสนามทุ่มเทให้ ${club.name} ตามสัญญา`;
-      humbleStats = { teammateDelta: 5, reputationDelta: 0, moraleDelta: 2, managerDelta: 4, boardDelta: 4, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: -2, reputationDelta: 5, moraleDelta: 1, managerDelta: -2, boardDelta: -3, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 1, reputationDelta: 2, moraleDelta: 3, managerDelta: 3, boardDelta: 3, fatigueDelta: 0, addsNextMatchPressure: false };
-      humbleResp = 'แฟนบอล บอร์ดบริหาร และโค้ชประทับใจในความจงรักภักดีของคุณมาก (+4 ผจก., +4 บอร์ด, +5 เพื่อน)';
-      confidentResp = 'พาดหัวข่าวตลาดซื้อขายเดือดพล่าน! ชื่อเสียงของคุณพุ่งสูง (+5) แต่บอร์ดและห้องแต่งตัวแอบไม่พอใจเล็กน้อย';
-      profResp = 'คำตอบที่รัดกุมแบบมืออาชีพช่วยลดข่าวลือและสร้างความเชื่อมั่นให้ทั้งบอร์ดและผู้จัดการทีม';
+      humbleStyle = 'ยืนยันความภักดี · ลดกระแสข่าวลือ';
+      confidentStyle = 'เปิดกว้าง · ย้ำฝีเท้าระดับท็อป';
+      profStyle = 'วิจารณ์สโมสร · ทวงความทะเยอทะยาน';
+      humbleQuote = `ตอนนี้หัวใจของผมอยู่ที่ ${club.name} เต็มร้อย ข่าวลือก็คือข่าวลือ ผมแค่อยากช่วยเพื่อนร่วมทีมสร้างผลงานที่นี่`;
+      confidentQuote = `การที่ทีมอย่าง ${targetClub} ตามจีบแสดงว่าฝีเท้าผมเกินระดับทีมเดิมไปแล้ว ฟุตบอลอะไรก็เกิดขึ้นได้เมื่อมีข้อเสนอที่คู่ควร`;
+      profQuote = `ถ้าสโมสรยังใช้แท็กติกแบบไม่กล้าเสี่ยงและไม่ยกระดับทีมให้ลุ้นแชมป์จริงจัง นักเตะทุกคนก็ย่อมต้องมองหาความท้าทายใหม่ครับ`;
+      humbleStats = { teammateDelta: 3, reputationDelta: -1, moraleDelta: 0, managerDelta: 3, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: false };
+      confidentStats = { teammateDelta: -3, reputationDelta: 3, moraleDelta: 1, managerDelta: -2, boardDelta: -2, fatigueDelta: 0, addsNextMatchPressure: true, addsNextMatchBenchRisk: false };
+      profStats = { teammateDelta: 0, reputationDelta: 3, moraleDelta: 0, managerDelta: -5, boardDelta: -2, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: true };
+      humbleResp = 'ความภักดีช่วยซื้อใจโค้ชและบอร์ดบริหาร (+3 ผจก., +2 บอร์ด) แม้แฟนบอลสายข่าวตลาดจะมองว่ากระแสเงียบลง (-1 ชื่อเสียง)';
+      confidentResp = 'พาดหัวข่าวตลาดซื้อขายเดือดทันที (+3 ชื่อเสียง) แต่เพื่อนร่วมทีม โค้ช และบอร์ดต่างไม่พอใจท่าทีของคุณ';
       break;
     }
 
     case 'NEXT_DERBY': {
       const nextOpp = ctx?.nextDerbyOpponentName ?? 'คู่ปรับร่วมเมือง';
       question = pickRandom([
-        `สัปดาห์หน้า ${club.name} มีคิวลงทำศึกดาร์บี้แมตช์นัดหยุดโลกกับ ${nextOpp}! หลังผ่านเกมวันนี้ (${scoreStr}) คุณและทีมพร้อมแค่ไหนสำหรับเกมแห่งศักดิ์ศรี?`,
-        `แฟนบอลเริ่มนับถอยหลังสู่ศึกใหญ่กับ ${nextOpp} ในนัดหน้าแล้ว คุณอยากฝากข้อความอะไรถึงคู่ปรับตลอดกาลก่อนเจอกันสัปดาห์หน้า?`,
+        `สัปดาห์หน้า ${club.name} มีคิวดวลศึกดาร์บี้แมตช์กับ ${nextOpp}! หลังผ่านเกมวันนี้ (${scoreStr}) คุณมองโอกาสของทีมอย่างไร?`,
+        `แฟนบอลเริ่มนับถอยหลังสู่ศึกใหญ่กับ ${nextOpp} ในนัดหน้าแล้ว คุณอยากฝากข้อความอะไรก่อนถึงเกมแห่งศักดิ์ศรี?`,
       ]);
       humbleStyle = 'ให้เกียรติคู่แข่ง · รวมใจห้องแต่งตัว';
-      confidentStyle = 'ประกาศสงคราม · ท้าชนดาร์บี้แมตช์';
-      profStyle = 'เยือกเย็น · เน้นฟื้นฟูร่างกายรับศึกหนัก';
-      humbleQuote = `${nextOpp} เป็นทีมที่แข็งแกร่งเสมอ เกมดาร์บี้วัดกันที่ความสามัคคีและการช่วยกันเล่นของทุกคนในทีม ${club.name}`;
-      confidentQuote = `ผมรอวันดวลกับ ${nextOpp} มานานแล้ว! สัปดาห์หน้าเตรียมตัวเจอเกมที่ดุเดือดที่สุดจากผมได้เลย เราไม่ยอมแพ้คาบ้านแน่นอน`;
-      profQuote = `ดาร์บี้แมตช์ตัดสินกันที่รายละเอียดเล็กน้อย สัปดาห์นี้เราจะโฟกัสที่การฟื้นตัวและวางแผนแท็กติกให้รัดกุมที่สุด`;
-      humbleStats = { teammateDelta: 5, reputationDelta: 1, moraleDelta: 2, managerDelta: 3, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: 1, reputationDelta: 4, moraleDelta: 3, managerDelta: 0, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 1, reputationDelta: 1, moraleDelta: 4, managerDelta: 3, boardDelta: 2, fatigueDelta: -2, addsNextMatchPressure: false };
+      confidentStyle = 'ประกาศกร้าว · ข่มขวัญคู่แข่ง';
+      profStyle = 'วิจารณ์ความพร้อม · กดดันแผนการเล่นโค้ช';
+      humbleQuote = `${nextOpp} แข็งแกร่งเสมอ เกมดาร์บี้วัดกันที่ความสามัคคีของทุกคนในทีม ${club.name} ไม่ใช่แค่คนใดคนหนึ่ง`;
+      confidentQuote = `เกมหน้าเตรียมดูผมเล่นงานแนวรับ ${nextOpp} ได้เลย ถ้าบอลมาถึงเท้าผมเมื่อไหร่ พวกเขาไม่มีทางรอดแน่!`;
+      profQuote = `ถ้าสัปดาห์หน้าเรายังจัดแท็กติกรับลึกและช้าเหมือนวันนี้ มีหวังโดน ${nextOpp} เล่นงานแน่ โค้ชต้องกล้าปรับแผนได้แล้ว`;
+      humbleStats = { teammateDelta: 3, reputationDelta: -1, moraleDelta: 0, managerDelta: 2, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: false };
+      confidentStats = { teammateDelta: -3, reputationDelta: 3, moraleDelta: 2, managerDelta: -2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: true, addsNextMatchBenchRisk: false };
+      profStats = { teammateDelta: 0, reputationDelta: 3, moraleDelta: 0, managerDelta: -5, boardDelta: -1, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: true };
       break;
     }
 
     case 'TITLE_RACE': {
       question = pickRandom([
-        `ตอนนี้ ${club.name} รั้งอันดับ ${clubRank} ในช่วงโค้งสุดท้ายลุ้นแชมป์ ทุกแต้มมีค่าดั่งทอง หลังเกม ${scoreStr} คุณรับมือกับแรงกดดันในการลุ้นถ้วยแชมป์อย่างไร?`,
-        `เส้นทางสู่แชมป์ ${sig.league.name} เดือดถึงขีดสุด! จากผลงานวันนี้คุณเชื่อมั่นแค่ไหนว่า ${club.name} จะเข้าป้ายคว้าแชมป์ได้สำเร็จ?`,
+        `${club.name} กำลังรั้งอันดับ ${clubRank} ในโค้งสุดท้ายลุ้นแชมป์ หลังเกม ${scoreStr} คุณรับมือกับแรงกดดันนี้อย่างไร?`,
+        `เส้นทางสู่แชมป์ ${sig.league.name} เดือดถึงขีดสุด! จากผลงานวันนี้คุณเชื่อมั่นแค่ไหนว่าทีมจะเข้าป้ายคว้าแชมป์?`,
       ]);
-      humbleQuote = `เรามองทีละนัดและไม่ประมาทใครเลย สิ่งสำคัญคือทุกคนในห้องแต่งตัวต้องจับมือกันสู้จนจบฤดูกาล`;
-      confidentQuote = `ความกดดันมีไว้สำหรับทีมที่ไม่พร้อมเป็นแชมป์! ผมและ ${club.name} แกร่งพอที่จะคว้าโทรฟี่ใบนี้มาครองให้ได้`;
-      profQuote = `ประสบการณ์ในเกมใหญ่ช่วงท้ายฤดูกาลสอนให้เรานิ่งที่สุด รักษาความสม่ำเสมอและวินัยเกมรับเกมรุกไว้เป็นพอ`;
-      humbleStats = { teammateDelta: 5, reputationDelta: 0, moraleDelta: 2, managerDelta: 3, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: 0, reputationDelta: 4, moraleDelta: 3, managerDelta: 1, boardDelta: 3, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 1, reputationDelta: 1, moraleDelta: 5, managerDelta: 2, boardDelta: 3, fatigueDelta: -1, addsNextMatchPressure: false };
+      humbleQuote = `เรามองทีละนัดและไม่ประมาทใครเลย สิ่งสำคัญคือทุกคนในห้องแต่งตัวต้องช่วยกันอุดรอยรั่วจนจบฤดูกาล`;
+      confidentQuote = `ความกดดันมีไว้สำหรับทีมที่ไม่กล้าฝันใหญ่! ช่วงลุ้นแชมป์แบบนี้แหละที่ผมจะเป็นตัวตัดสินพาทีมชูถ้วยเอง`;
+      profQuote = `ถ้าอยากเป็นแชมป์จริงๆ เราจะมาเล่นเกมรับอุดแบบกลัวแพ้แบบนี้ไม่ได้ และผู้ตัดสินช่วงท้ายฤดูกาลก็ตัดสินค้านสายตาเกินไป`;
+      humbleStats = { teammateDelta: 3, reputationDelta: -1, moraleDelta: 0, managerDelta: 2, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: false };
+      confidentStats = { teammateDelta: -3, reputationDelta: 3, moraleDelta: 2, managerDelta: -2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: true, addsNextMatchBenchRisk: false };
+      profStats = { teammateDelta: 0, reputationDelta: 3, moraleDelta: 0, managerDelta: -5, boardDelta: -1, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: true };
       break;
     }
 
     case 'RELEGATION': {
       question = pickRandom([
-        `สถานการณ์บนตาราง (${club.name} อันดับ ${clubRank}/${totalTeams}) ยังน่าเป็นห่วง หลังจบเกม ${scoreStr} คุณอยากส่งเสียงปลุกใจทีมและแฟนบอลในการหนีตกชั้นอย่างไร?`,
-        `ทุกเกมจากนี้คือรอบชิงชนะเลิศสำหรับ ${club.name} ในการอยู่รอดใน ${sig.league.name} คุณมองสภาพจิตใจของทีมตอนนี้เป็นอย่างไร?`,
+        `สถานการณ์บนตาราง (${club.name} อันดับ ${clubRank}/${totalTeams}) ยังวิกฤต หลังจบเกม ${scoreStr} คุณมองความหวังในการหนีตกชั้นอย่างไร?`,
+        `ทุกเกมจากนี้คือเดิมพันชีวิตของ ${club.name} ใน ${sig.league.name} คุณอยากส่งเสียงอะไรถึงทีมและแฟนบอล?`,
       ]);
-      humbleQuote = `ไม่มีใครยอมแพ้แน่นอนครับ ในห้องแต่งตัวทุกคนรู้หน้าที่และพร้อมวิ่งถวายหัวเพื่อพา ${club.name} อยู่รอดให้ได้`;
-      confidentQuote = `ผมไม่เชื่อว่าทีมอย่าง ${club.name} จะตกชั้น! นัดต่อๆ ไปผมจะแบกเกมรุกพาทีมโกยแต้มหนีโซนแดงให้ทุกคนดูเอง`;
-      profQuote = `เราต้องคุมสติ อย่าตื่นตระหนกกับตารางคะแนน และเก็บแต้มสำคัญทีละเกมด้วยระเบียบวินัย`;
-      humbleStats = { teammateDelta: 6, reputationDelta: 0, moraleDelta: 3, managerDelta: 3, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: -1, reputationDelta: 3, moraleDelta: 4, managerDelta: 1, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 2, reputationDelta: 1, moraleDelta: 4, managerDelta: 4, boardDelta: 3, fatigueDelta: 0, addsNextMatchPressure: false };
-      break;
-    }
-
-    case 'DISCIPLINE_CRISIS': {
-      question = sig.hasRedCard
-        ? `เหตุการณ์ใบแดงในเกม ${scoreStr} ส่งผลกระทบต่อทีมอย่างหนัก หลังเกมคุณรู้สึกอย่างไรกับวินัยในสนามและเสียงวิจารณ์จากแฟนบอล?`
-        : `แฟนบอลบางส่วนวิจารณ์ฟอร์มของคุณในวันนี้ (เรตติ้ง ${ratingStr}) ว่าหายไปจากเกมพอสมควร คุณอยากตอบโต้หรือชี้แจงเรื่องนี้อย่างไร?`;
-      humbleStyle = 'ขอโทษและรับผิดชอบ · ก้มหน้าทำงานหนัก';
-      confidentStyle = 'ไม่หวั่นคำวิจารณ์ · ประกาศแก้มือนัดหน้า';
-      profStyle = 'ทบทวนข้อผิดพลาด · เน้นปรับแท็กติกกับโค้ช';
-      humbleQuote = sig.hasRedCard
-        ? `ผมเสียใจและขอรับผิดชอบต่อเหตุการณ์ที่เกิดขึ้นครับ ขอโทษเพื่อนร่วมทีม โค้ช และแฟนบอลทุกคน ผมจะไม่ให้เกิดซ้ำอีก`
-        : `วันนี้ผมเล่นไม่ได้ตามมาตรฐานตัวเองจริงๆ ต้องขอโทษเพื่อนร่วมทีมและแฟนบอล ผมจะกลับไปซ้อมหนักกว่าเดิมสองเท่า`;
-      confidentQuote = `เสียงวิจารณ์เป็นเรื่องปกติของฟุตบอล ใครที่คิดว่าผมหมดไฟแล้ว รอดูคำตอบของผมในสนามนัดหน้าได้เลย!`;
-      profQuote = `ผมพร้อมรับฟังคำแนะนำจากโค้ชและดูเทปการเล่นย้อนหลังทันที เพื่อแก้ไขจุดบกพร่องให้เร็วที่สุด`;
-      humbleStats = { teammateDelta: 4, reputationDelta: 0, moraleDelta: 1, managerDelta: 4, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: -2, reputationDelta: 3, moraleDelta: 2, managerDelta: -2, boardDelta: -1, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 2, reputationDelta: 1, moraleDelta: 3, managerDelta: 5, boardDelta: 2, fatigueDelta: -1, addsNextMatchPressure: false };
-      humbleResp = 'ความจริงใจและการยอมรับผิดอย่างลูกผู้ชายช่วยกู้ศรัทธาจากเพื่อนร่วมทีมและผู้จัดการทีมได้ทันควัน';
-      confidentResp = 'คำตอบสุดดื้อดึงกลายเป็นไวรัลทันที ชื่อเสียงขยับขึ้นแต่ความสัมพันธ์กับโค้ชตึงเครียดขึ้นและแรงกดดันนัดหน้าพุ่งสูง!';
-      profResp = 'ผู้จัดการทีมพอใจที่คุณเลือกหันหน้าเข้าห้องวิเคราะห์แท็กติกแทนการโต้เถียงผ่านสื่อ (+5 ผจก.)';
+      humbleQuote = `ไม่มีใครถอดใจครับ ในห้องแต่งตัวทุกคนพร้อมสู้สุดกำลังเพื่อช่วยกันพา ${club.name} รอดตกชั้นให้ได้`;
+      confidentQuote = `ผมไม่เชื่อว่าทีมที่มีนักเตะอย่างผมจะตกชั้น นัดต่อไปผมจะแบกเกมรุกพาทีมโกยแต้มหนีโซนแดงให้ดูเอง`;
+      profQuote = `สถานการณ์แบบนี้เรายังเล่นแท็กติกปอดแหกไม่ได้อีกแล้ว แถมกรรมการก็ชอบเป่าเสียเปรียบทีมเล็กตลอด ต้องพูดกันตรงๆ บ้าง`;
+      humbleStats = { teammateDelta: 3, reputationDelta: -1, moraleDelta: -1, managerDelta: 3, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: false };
+      confidentStats = { teammateDelta: -3, reputationDelta: 2, moraleDelta: 2, managerDelta: -2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: true, addsNextMatchBenchRisk: false };
+      profStats = { teammateDelta: 0, reputationDelta: 3, moraleDelta: 0, managerDelta: -5, boardDelta: -1, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: true };
       break;
     }
 
     case 'PRESSURE_RESPONSE': {
       question = match.rating >= 7.4
         ? `ก่อนเกมนี้สื่อจับตามองคุณหนักมากหลังคำท้าทายนัดก่อน แต่วันนี้คุณตอบกลับด้วยเรตติ้ง ${ratingStr}! รู้สึกสะใจหรือโล่งใจแค่ไหน?`
-        : `หลังเคยส่งสารท้าทายคู่แข่งก่อนหน้านี้ เกมนี้คุณเจอประกบติดจนจบที่เรตติ้ง ${ratingStr} คุณมองแรงกดดันจากสื่อเหล่านี้อย่างไร?`;
-      humbleQuote = `ผมไม่เคยคิดเรื่องพิสูจน์ตัวเองกับสื่อเลย แค่ทำหน้าที่ให้ดีที่สุดเพื่อเพื่อนร่วมทีม ${club.name} ก็พอแล้วครับ`;
+        : `หลังเคยส่งสารท้าทายคู่แข่งไว้ เกมนี้คุณเจอประกบติดจนจบที่เรตติ้ง ${ratingStr} คุณมองแรงกดดันจากคำพูดตัวเองอย่างไร?`;
+      humbleQuote = `ผมพูดผิดพลาดไปบ้างเรื่องท้าทายก่อนเกม วันนี้ขอโฟกัสแค่การช่วยเพื่อนร่วมทีม ${club.name} ในสนามดีกว่าครับ`;
       confidentQuote = match.rating >= 7.4
-        ? `ผมบอกแล้วว่าพูดจริงทำจริง! แรงกดดันยิ่งมากเท่าไหร่ ผมยิ่งเล่นดีขึ้นเท่านั้น นัดหน้าก็เข้ามาเลย!`
-        : `เกมเดียวตัดสินอะไรไม่ได้หรอกครับ ยิ่งสื่อวิจารณ์มากเท่าไหร่ ผมยิ่งกระหายที่จะกลับมาตอกกลับในนัดหน้า!`;
-      profQuote = `คำพูดในห้องแถลงข่าวเป็นส่วนหนึ่งของกีฬา แต่สิ่งเดียวที่สำคัญคือการคุมสมาธิและรักษาความฟิตในสนามซ้อม`;
-      humbleStats = { teammateDelta: 5, reputationDelta: 1, moraleDelta: 2, managerDelta: 3, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: 0, reputationDelta: 4, moraleDelta: 2, managerDelta: 0, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 1, reputationDelta: 1, moraleDelta: 5, managerDelta: 2, boardDelta: 2, fatigueDelta: -1, addsNextMatchPressure: false };
+        ? `ผมบอกแล้วว่าพูดจริงทำจริง! ต่อให้คู่แข่งส่งคนมาประกบสองคนก็เอาผมไม่อยู่ นัดหน้าก็เข้ามาเลย!`
+        : `เกมเดียวตัดสินอะไรไม่ได้หรอก ยิ่งกดดันผมยิ่งมั่นใจว่าผมเหนือกว่ากองหลังทุกคนในลีก รอดูนัดหน้าได้เลย!`;
+      profQuote = `การรับมือแรงกดดันจะง่ายกว่านี้ถ้าแท็กติกทีมเปิดเกมรุกช่วยสร้างพื้นที่ให้ผมมากกว่านี้ ไม่ใช่ปล่อยให้ผมสู้คนเดียวแดนบน`;
       break;
     }
 
     case 'PLAYMAKER': {
       question = pickRandom([
-        `${match.playerAssists} แอสซิสต์ในเกมเดียว! วิชั่นการจ่ายบอลของคุณวันนี้ฉีกแนวรับ ${opp.name} ขาดกระจุย เบื้องหลังการปั้นเกมระดับนี้มาจากไหน?`,
-        `แม้เกมนี้ (${scoreStr}) คุณจะเน้นบทบาทจอมทัพสร้างโอกาสให้เพื่อนถึง ${match.playerAssists} ประตู คุณสนุกกับบทบาทนี้แค่ไหน?`,
+        `${match.playerAssists} แอสซิสต์ในเกมเดียว! วิชั่นการจ่ายบอลของคุณฉีกแนวรับ ${opp.name} ขาดกระจุย เบื้องหลังการปั้นเกมนี้มาจากไหน?`,
+        `แม้เกมนี้ (${scoreStr}) คุณจะรับบทจอมทัพสร้างโอกาสให้เพื่อนถึง ${match.playerAssists} ประตู คุณมองบทบาทตัวเองอย่างไร?`,
       ]);
-      humbleQuote = `ผมจ่ายให้สวยได้ก็เพราะกองหน้าและปีกของเราวิ่งทำทางได้ฉลาดมาก เครดิตครึ่งหนึ่งต้องยกให้คนจบสกอร์ครับ`;
-      confidentQuote = `ผมมองเห็นช่องว่างที่คนอื่นมองไม่เห็นเสมอ แค่เพื่อนวิ่งตามจังหวะของผมได้ ประตูก็เกิดขึ้นเองครับ`;
-      profQuote = `การซ้อมรูปแบบการเข้าทำร่วมกันทุกสัปดาห์ช่วยให้เราเข้าใจจังหวะของกันและกันโดยไม่ต้องมองหน้าเลย`;
-      humbleStats = { teammateDelta: 6, reputationDelta: 1, moraleDelta: 1, managerDelta: 2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: -1, reputationDelta: 4, moraleDelta: 2, managerDelta: 0, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 3, reputationDelta: 1, moraleDelta: 4, managerDelta: 3, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: false };
+      humbleQuote = `ผมจ่ายให้สวยได้เพราะกองหน้าและปีกวิ่งทำทางกันฉลาดมาก เครดิตทั้งหมดต้องยกให้เพื่อนร่วมทีมครับ`;
+      confidentQuote = `ผมเห็นช่องจ่ายบอลที่นักเตะทั่วไปมองไม่เห็น แค่เพื่อนวิ่งตามจังหวะผมทัน ประตูก็มาเสิร์ฟถึงเท้าเอง`;
+      profQuote = `น่าเสียดายที่วันนี้ผมจ่ายสวยหลายลูกแต่จังหวะเข้าทำของระบบทีมยังช้าไป แถมกรรมการปล่อยให้ผมโดนเตะตัดเกมตลอด`;
+      humbleStats = { teammateDelta: 3, reputationDelta: -1, moraleDelta: 0, managerDelta: 2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: false };
+      confidentStats = { teammateDelta: -3, reputationDelta: 3, moraleDelta: 2, managerDelta: -2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: true, addsNextMatchBenchRisk: false };
+      profStats = { teammateDelta: -1, reputationDelta: 3, moraleDelta: 1, managerDelta: -5, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: true };
       break;
     }
 
     case 'GK_WALL': {
-      question = `คลีนชีตสุดเหนียวแน่น (เรตติ้ง ${ratingStr}) ในเกม ${scoreStr}! จังหวะเซฟสำคัญวันนี้ช่วยชีวิต ${club.name} ไว้หลายครั้ง คุณสั่งการแนวรับอย่างไรบ้าง?`;
-      humbleQuote = `คลีนชีตเป็นรางวัลของกองหลังและมิดฟิลด์ทุกคนที่ช่วยกันบล็อกลูกยิงครับ ผมแค่ทำหน้าที่ด่านสุดท้ายให้ดีที่สุด`;
-      confidentQuote = `วันที่ผมยืนเฝ้าเสาด้วยสมาธิแบบนี้ ต่อให้ยิงเข้ามาอีกกี่ลูก ผมก็มั่นใจว่าปัดป้องได้หมดแน่นอน!`;
-      profQuote = `การสื่อสารตลอด 90 นาทีและการศึกษาจุดเด่นของกองหน้าคู่แข่งก่อนเกมช่วยให้เราอ่านจังหวะได้แม่นยำขึ้น`;
-      humbleStats = { teammateDelta: 6, reputationDelta: 1, moraleDelta: 2, managerDelta: 2, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: 0, reputationDelta: 4, moraleDelta: 3, managerDelta: 0, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 2, reputationDelta: 1, moraleDelta: 5, managerDelta: 3, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: false };
+      question = `คลีนชีตสุดเหนียวแน่น (เรตติ้ง ${ratingStr}) ในเกม ${scoreStr}! จังหวะเซฟสำคัญวันนี้ช่วยชีวิต ${club.name} ไว้หลายครั้ง คุณมองฟอร์มแนวรับวันนี้ยังไง?`;
+      humbleQuote = `คลีนชีตเป็นผลงานของกองหลังและเพื่อนทุกคนที่ช่วยกันบล็อกลูกยิงครับ ผมแค่ทำหน้าที่ด่านสุดท้ายให้ดีที่สุด`;
+      confidentQuote = `วันที่ผมยืนเฝ้าเสาด้วยสมาธิแบบนี้ ต่อให้ยิงเข้ามาอีกสิบลูกก็ผ่านมือผมไม่ได้หรอก!`;
+      profQuote = `ผมต้องออกแรงเซฟเยอะขนาดนี้เพราะแนวรับและแท็กติกการเพรสซิ่งแดนกลางปล่อยคู่แข่งส่องง่ายเกินไป เกมหน้าต้องแก้ด่วน`;
+      humbleStats = { teammateDelta: 3, reputationDelta: -1, moraleDelta: 1, managerDelta: 2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: false };
+      confidentStats = { teammateDelta: -3, reputationDelta: 3, moraleDelta: 2, managerDelta: -2, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: true, addsNextMatchBenchRisk: false };
+      profStats = { teammateDelta: -1, reputationDelta: 3, moraleDelta: 0, managerDelta: -5, boardDelta: 0, fatigueDelta: 0, addsNextMatchPressure: false, addsNextMatchBenchRisk: true };
       break;
     }
 
     case 'NATIONAL': {
-      question = pickRandom([
-        `หลังจบเกมระดับทีมชาติในรายการ ${stageName} (${scoreStr}) คุณประเมินผลงานและสภาพจิตใจของตัวเองก่อนเกมสำคัญนัดต่อไปอย่างไร?`,
-        `แฟนบอลทั้งประเทศจับตามองผลงานของคุณในเสื้อทีมชาติวันนี้ (เรตติ้ง ${ratingStr}) แรงสนับสนุนเหล่านี้มีความหมายกับคุณแค่ไหน?`,
-      ]);
-      humbleQuote = `การรับใช้ชาติคือเกียรติยศสูงสุดครับ ทุกอย่างเกิดขึ้นได้เพราะเพื่อนร่วมทีมชาติทุกคนช่วยกันสู้เพื่อธงบนหน้าอก`;
-      confidentQuote = `ผมพร้อมแบกความคาดหวังของแฟนบอลทั้งประเทศเสมอ เกมระดับนานาชาตินี่แหละคือเวทีที่ผมอยากเปล่งประกายที่สุด!`;
-      profQuote = `โปรแกรมทีมชาติเข้มข้นมาก สิ่งสำคัญคือการดูแลสภาพร่างกายให้ฟิตสมบูรณ์และปรับตัวเข้ากับแท็กติกโค้ชทีมชาติให้เร็วที่สุด`;
-      humbleStats = { teammateDelta: 5, reputationDelta: 2, moraleDelta: 2, managerDelta: 1, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: 0, reputationDelta: 5, moraleDelta: 2, managerDelta: 0, boardDelta: 1, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 1, reputationDelta: 2, moraleDelta: 5, managerDelta: 2, boardDelta: 1, fatigueDelta: -2, addsNextMatchPressure: false };
+      question = sig.lost
+        ? `ความพ่ายแพ้ในเสื้อทีมชาติ (${scoreStr} · เรตติ้ง ${ratingStr}) ทำให้แฟนบอลทั้งประเทศผิดหวังอย่างมาก คุณจะตอบคำถามเรื่องผลงานวันนี้ว่าอย่างไร?`
+        : pickRandom([
+            `หลังจบเกมระดับทีมชาติในรายการ ${stageName} (${scoreStr}) คุณประเมินผลงานของตัวเองก่อนเกมสำคัญนัดต่อไปอย่างไร?`,
+            `แฟนบอลทั้งประเทศจับตามองผลงานของคุณในเสื้อทีมชาติวันนี้ (เรตติ้ง ${ratingStr}) คุณรู้สึกอย่างไรกับบทบาทในทีม?`,
+          ]);
+      humbleQuote = sig.lost
+        ? `วันนี้ผมและทีมเล่นไม่ดีพอจริงๆ ครับ ขอโทษแฟนบอลทั้งประเทศและโค้ช เราจะรับผิดชอบและเร่งปรับตัวให้เร็วที่สุด`
+        : `การรับใช้ชาติคือเกียรติยศสูงสุดครับ ทุกอย่างเกิดขึ้นได้เพราะเพื่อนร่วมทีมชาติทุกคนช่วยกันสู้เพื่อธงบนหน้าอก`;
+      confidentQuote = sig.lost
+        ? `ในส่วนของผม ผมทุ่มเทเต็มร้อยแล้ว แต่จังหวะเกมระดับชาติต้องพึ่งทุกคนในทีมให้เข้าขากันมากกว่านี้`
+        : `เกมระดับนานาชาตินี่แหละคือเวทีที่ผมโดดเด่นที่สุด! แฟนบอลทั้งประเทศรู้ดีว่าเมื่อบอลอยู่ที่ผม เกมรุกจะอันตรายทันที`;
+      profQuote = sig.lost
+        ? `แท็กติกทีมชาติวันนี้ช้าและระวังตัวเกินไป แถมกรรมการเป่าตัดสินค้านสายตาหลายจังหวะ จนเราไม่สามารถเล่นเกมถนัดได้เลย`
+        : `แม้ผลจะออกมาดี แต่หลายจังหวะแผนการเล่นของเรายังอึดอัดและการตัดสินของกรรมการก็เป่าไม่เป็นใจเท่าไหร่`;
       break;
     }
 
     case 'EUROPEAN': {
-      question = pickRandom([
-        `ค่ำคืนฟุตบอลยุโรป (${stageName}) เต็มไปด้วยสายตาจากแฟนบอลทั่วทวีป หลังเกม ${scoreStr} คุณมองก้าวต่อไปของตัวเองและทีมอย่างไร?`,
-        `จังหวะความเร็วและแท็กติกในเวทียุโรปต่างจากเกมลีกพอสมควร คุณปรับตัวกับเกมใหญ่ระดับทวีปค่ำคืนนี้อย่างไร?`,
-      ]);
-      humbleQuote = `เวทียุโรปไม่มีเกมง่ายเลยครับ เราต้องขอบคุณทีมงานและเพื่อนร่วมทีมที่ช่วยกันสู้ทุกตารางนิ้วในสนาม`;
-      confidentQuote = `นี่คือเวทีระดับสูงสุดที่ผมคู่ควร! ยิ่งเจอทีมแกร่งจากต่างลีก ผมยิ่งสนุกที่จะพิสูจน์ฝีเท้าให้ทั้งยุโรปได้เห็น`;
-      profQuote = `ต้องรีบสลับโฟกัสกลับสู่โปรแกรมถัดไปทันที รักษาความสดของร่างกายและวิเคราะห์จุดแข็งจุดอ่อนของคู่แข่งให้ละเอียด`;
-      humbleStats = { teammateDelta: 5, reputationDelta: 2, moraleDelta: 1, managerDelta: 2, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: 0, reputationDelta: 5, moraleDelta: 2, managerDelta: 0, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 1, reputationDelta: 2, moraleDelta: 4, managerDelta: 3, boardDelta: 3, fatigueDelta: -1, addsNextMatchPressure: false };
+      question = sig.lost
+        ? `ความพ่ายแพ้ในค่ำคืนยุโรป (${stageName} · ${scoreStr}) สร้างแรงกดดันมหาศาลต่อทีม คุณมองความผิดพลาดในเกมนี้อย่างไร?`
+        : pickRandom([
+            `ค่ำคืนฟุตบอลยุโรป (${stageName}) เต็มไปด้วยสายตาจากแฟนบอลทั่วทวีป หลังเกม ${scoreStr} คุณมองก้าวต่อไปของทีมอย่างไร?`,
+            `จังหวะความเร็วในเวทียุโรปต่างจากเกมลีกพอสมควร คุณพอใจกับบทบาทของตัวเอง (เรตติ้ง ${ratingStr}) ค่ำคืนนี้แค่ไหน?`,
+          ]);
+      humbleQuote = sig.lost
+        ? `เวทียุโรปลงโทษทุกความผิดพลาด วันนี้เราพลาดเองและผมก็ต้องรับผิดชอบเต็มๆ เพื่อช่วยโค้ชกู้สถานการณ์ในนัดหน้า`
+        : `เวทียุโรปไม่มีเกมง่ายเลยครับ เราต้องขอบคุณทีมงานและเพื่อนร่วมทีมที่ช่วยกันสู้ทุกตารางนิ้วในสนาม`;
+      confidentQuote = sig.lost
+        ? `เกมยุโรปต้องใช้คุณภาพระดับท็อป ซึ่งวันนี้ผมพยายามสร้างความแตกต่างเต็มที่แล้ว แต่รายละเอียดของทีมยังไม่เฉียบพอ`
+        : `นี่คือเวทีระดับสูงสุดที่ผมคู่ควร! ผมพิสูจน์ให้ทั้งยุโรปเห็นแล้วว่ากองหลังลีกไหนก็รับมือผมลำบาก`;
+      profQuote = sig.lost
+        ? `เราตั้งรับลึกและปล่อยให้คู่แข่งคุมเกมมากเกินไป แถมผู้ตัดสินเป่าเข้าข้างเจ้าบ้านตลอด พูดตรงๆ ว่าแผนวันนี้สู้ไม่ได้เลย`
+        : `แม้ได้ผลการแข่งขันตามเป้า แต่แท็กติกการตั้งรับช่วงท้ายเกมเสี่ยงเกินไปและกรรมการก็ปล่อยให้เกมรุนแรงจนน่าหงุดหงิด`;
       break;
     }
 
     case 'DERBY': {
-      question = pickRandom([
-        `ศึกดาร์บี้แมตช์กับ ${opp.name} เพิ่งจบลงด้วยสกอร์ ${match.teamScore}-${match.opponentScore} ท่ามกลางบรรยากาศสุดเดือด คุณอยากฝากอะไรถึงแฟนบอลหลังเกมแห่งศักดิ์ศรีนี้?`,
-        `เกมดาร์บี้ตัดสินกันที่หัวใจและศักดิ์ศรีของเมือง! หลังผ่าน 90 นาทีอันดุเดือดกับ ${opp.name} คุณรู้สึกอย่างไรบ้าง?`,
-      ]);
-      humbleQuote = `ดาร์บี้แมตช์สู้กันด้วยหัวใจจริงๆ ครับ ขอบคุณเพื่อนทุกคนที่ทุ่มเทเกินร้อยและแฟนบอลที่ส่งเสียงเชียร์ไม่หยุด`;
-      confidentQuote = `เมืองนี้มีสีเดียวเท่านั้นแหละครับ! ผมพร้อมชนกับ ${opp.name} ทุกเมื่อ และนัดหน้าเจอกันใหม่ผมก็มั่นใจว่าเราจะเหนือกว่าอีก!`;
-      profQuote = `อารมณ์เกมดาร์บี้รุนแรงเสมอ แต่เราต้องคุมสติให้อยู่ในเกมและนำพลังบวกนี้ไปต่อยอดในโปรแกรมที่เหลือ`;
-      humbleStats = { teammateDelta: 6, reputationDelta: 1, moraleDelta: 2, managerDelta: 2, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: false };
-      confidentStats = { teammateDelta: 0, reputationDelta: 4, moraleDelta: 2, managerDelta: 0, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: true };
-      profStats = { teammateDelta: 2, reputationDelta: 1, moraleDelta: 5, managerDelta: 3, boardDelta: 2, fatigueDelta: 0, addsNextMatchPressure: false };
+      question = sig.lost
+        ? `ความพ่ายแพ้ในศึกดาร์บี้แมตช์ต่อคู่ปรับตลอดกาล ${opp.name} (${match.teamScore}-${match.opponentScore}) เป็นเรื่องที่แฟนบอลรับไม่ได้ คุณอยากพูดอะไรหลังเกมนี้?`
+        : pickRandom([
+            `ศึกดาร์บี้แมตช์กับ ${opp.name} เพิ่งจบลงด้วยสกอร์ ${match.teamScore}-${match.opponentScore} ท่ามกลางความเดือดสุดขีด คุณรู้สึกอย่างไรหลังจบเกม?`,
+            `เกมดาร์บี้ตัดสินกันที่หัวใจและศักดิ์ศรี! หลังผ่าน 90 นาทีอันดุเดือดกับ ${opp.name} คุณมองฟอร์มของตัวเองและทีมอย่างไร?`,
+          ]);
+      humbleQuote = sig.lost
+        ? `การแพ้ดาร์บี้เจ็บปวดที่สุดครับ ผมขอโทษแฟนบอล โค้ช และเพื่อนทุกคน วันนี้ผมรับผิดชอบเต็มๆ และจะแก้แค้นในนัดหน้า`
+        : `ดาร์บี้แมตช์สู้กันด้วยหัวใจจริงๆ ครับ ขอบคุณเพื่อนทุกคนที่ทุ่มเทเกินร้อยและช่วยกันปิดเกมได้สำเร็จ`;
+      confidentQuote = sig.lost
+        ? `ผมสู้ไม่ถอยแม้แต่วินาทีเดียวในเกมศักดิ์ศรีแบบนี้ แพ้แค่นัดเดียวไม่ได้แปลว่า ${opp.name} เหนือกว่าผมเลยสักนิด`
+        : `เมืองนี้มีสีเดียวเท่านั้นแหละครับ! ผมแสดงให้เห็นแล้วว่าใครคือตัวจริงในศึกดาร์บี้ นัดหน้าเจอกันใหม่ผมก็จะย้ำแค้นอีก!`;
+      profQuote = sig.lost
+        ? `แพ้ดาร์บี้เพราะแท็กติกเรากลัวคู่แข่งเกินไปตั้งแต่เริ่มเกม แถมกรรมการก็ปล่อยให้ ${opp.name} เล่นตุกติกทุกจังหวะโดยไม่เป่าเลย!`
+        : `เกมดาร์บี้เดือดขนาดนี้แต่ผู้ตัดสินคุมเกมไม่ค่อยอยู่เลย แถมแท็กติกช่วงท้ายของเราก็ปล่อยให้คู่แข่งบุกกดดันมากเกินจำเป็น`;
       break;
     }
 
     case 'BIG_MATCH':
     default: {
       question = pickRandom([
-        `เกมใหญ่ที่มีเดิมพันสูงกับ ${opp.name} จบลงด้วยสกอร์ ${match.teamScore}-${match.opponentScore} คุณมองความพร้อมและเป้าหมายของทีมในแมตช์ถัดไปอย่างไรบ้าง?`,
-        `ความเข้มข้นของบิ๊กแมตช์วันนี้ทำให้แฟนบอลนั่งไม่ติดเลย คุณพอใจกับบทบาทของตัวเอง (เรตติ้ง ${ratingStr}) แค่ไหน?`,
+        `เกมใหญ่ที่มีเดิมพันสูงกับ ${opp.name} จบลงด้วยสกอร์ ${match.teamScore}-${match.opponentScore} คุณประเมินผลงานตัวเอง (เรตติ้ง ${ratingStr}) และทีมวันนี้อย่างไร?`,
+        `ความเข้มข้นของบิ๊กแมตช์วันนี้ทำให้แฟนบอลนั่งไม่ติดเลย คุณอยากสะท้อนมุมมองหลังจบ 90 นาทีนี้อย่างไรบ้าง?`,
       ]);
-      humbleQuote = `เกมระดับนี้ทุกคนต้องช่วยกันเล่นเกมรับและเกมรุกเป็นหนึ่งเดียว ผมภูมิใจกับสปิริตของเพื่อนร่วมทีมทุกคนครับ`;
-      confidentQuote = `ผมชอบเกมที่เดิมพันสูงแบบนี้เสมอ นัดต่อไปไม่ว่าจะเจอทีมไหน ผมพร้อมยกระดับตัวเองขึ้นไปอีกขั้นแน่นอน!`;
-      profQuote = `แมตช์นี้จบลงแล้ว สิ่งสำคัญที่สุดคือการฟื้นฟูร่างกาย วิเคราะห์รายละเอียด และรักษามาตรฐานให้ดีขึ้นในเกมหน้า`;
+      humbleQuote = `เกมระดับนี้ทุกคนต้องช่วยกันเล่นทั้งเกมรับและเกมรุกเป็นหนึ่งเดียว ผมภูมิใจที่ได้สู้เคียงข้างเพื่อนร่วมทีมครับ`;
+      confidentQuote = `ผมเกิดมาเพื่อเกมเดิมพันสูงแบบนี้เสมอ นัดต่อไปไม่ว่าจะเจอทีมไหน ผมพร้อมโชว์ฟอร์มเด่นกว่าใครในสนามแน่นอน!`;
+      profQuote = `พูดตามตรงวันนี้แท็กติกทีมยังขาดความกล้าได้กล้าเสีย แถมจังหวะฟาวล์สำคัญหลายครั้งผู้ตัดสินก็ตัดสินค้านสายตาแฟนบอลมาก`;
       break;
     }
   }
@@ -1105,7 +1296,7 @@ export function buildBigMatchPressQuestion(
 }
 
 // ============================================================================
-// VARIED ROUTINE POST-MATCH INTERVIEW (15+ QUESTIONS FOR NON-BIG-MATCH WEEKS)
+// VARIED ROUTINE POST-MATCH INTERVIEW (WITH STRICT TRADE-OFFS & SLOW GROWTH)
 // ============================================================================
 
 export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResult): PostMatchInterview {
@@ -1117,12 +1308,12 @@ export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResu
   let matchTone: PostMatchInterview['matchTone'];
   if (match.rating === 0) {
     matchTone = 'sideline';
+  } else if (sig.isSevereSlump || match.teamScore < match.opponentScore) {
+    matchTone = 'loss';
   } else if (match.teamScore > match.opponentScore) {
     matchTone = match.motm || match.playerGoals >= 2 || match.rating >= 8.0 ? 'win_star' : 'win';
-  } else if (match.teamScore === match.opponentScore) {
-    matchTone = 'draw';
   } else {
-    matchTone = 'loss';
+    matchTone = 'draw';
   }
 
   let reporterLabel = 'นักข่าวสนามหลังจบเกม (Mixed Zone)';
@@ -1135,9 +1326,9 @@ export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResu
       'ทีมข่าวเจาะลึกหลังเกม (Matchday Studio)',
     ]);
     question = pickRandom([
-      `${save.player.name}! ฟอร์มระดับ ${match.rating.toFixed(1)} เหนือ ${opp.name} วันนี้ คุณเตรียมตัวก่อนลงสนามอย่างไรถึงเฉียบคมขนาดนี้?`,
-      `ผลงานอันยอดเยี่ยม (${match.playerGoals}G · ${match.playerAssists}A) พา ${club.name} เก็บชัยชนะสุดสวย คุณอยากมอบฟอร์มนี้ให้ใครเป็นพิเศษไหม?`,
-      `สื่อยกให้คุณเป็นหัวใจสำคัญของเกมวันนี้กับ ${opp.name} คุณคิดว่าฟอร์มของตัวเองกำลังก้าวสู่จุดที่ดีที่สุดแล้วหรือยัง?`,
+      `${save.player.name}! ฟอร์มระดับ ${match.rating.toFixed(1)} เหนือ ${opp.name} วันนี้ คุณเตรียมตัวอย่างไรถึงเฉียบคมขนาดนี้?`,
+      `ผลงานอันยอดเยี่ยม (${match.playerGoals}G · ${match.playerAssists}A) พา ${club.name} เก็บชัยชนะ คุณมองฟอร์มของตัวเองและเกมวันนี้ยังไง?`,
+      `สื่อยกให้คุณเป็นหัวใจสำคัญของเกมวันนี้กับ ${opp.name} คุณอยากฝากอะไรถึงเพื่อนร่วมทีมและแท็กติกโค้ชบ้าง?`,
     ]);
   } else if (matchTone === 'win') {
     reporterLabel = pickRandom([
@@ -1147,9 +1338,8 @@ export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResu
     ]);
     question = pickRandom([
       `ยินดีกับ 3 แต้มเหนือ ${opp.name} (${match.teamScore}-${match.opponentScore}) ด้วยครับ อะไรคือจุดเปลี่ยนที่ทำให้ ${club.name} เก็บชัยได้สำเร็จ?`,
-      `ชัยชนะวันนี้ช่วยเติมความมั่นใจให้ทีมแค่ไหนกับการแข่งขันที่กำลังเข้มข้นใน ${sig.league.name}?`,
-      `${club.name} เล่นได้มีวินัยมากในเกมกับ ${opp.name} คุณมองความเข้าขากันระหว่างคุณกับเพื่อนร่วมทีมวันนี้อย่างไร?`,
-      `แม้จะเป็นเกมที่ต้องออกแรงหนักกับ ${opp.name} แต่สุดท้ายทีมก็ปิดเกมได้ คุณพอใจกับแท็กติกวันนี้แค่ไหน?`,
+      `${club.name} เก็บชัยชนะสำคัญใน ${sig.league.name} วันนี้ คุณพอใจกับบทบาทตัวเองและรูปแบบการเล่นของทีมแค่ไหน?`,
+      `แม้จะเก็บ 3 คะแนนได้จาก ${opp.name} แต่เกมก็ค่อนข้างตึงมือ คุณมองแท็กติกและจังหวะการตัดสินวันนี้ยังไง?`,
     ]);
   } else if (matchTone === 'draw') {
     reporterLabel = pickRandom([
@@ -1157,31 +1347,34 @@ export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResu
       'ผู้สื่อข่าวสายตรง (Mixed Zone)',
     ]);
     question = pickRandom([
-      `ผลเสมอ ${match.teamScore}-${match.opponentScore} กับ ${opp.name} วันนี้ คุณรู้สึกเสียดาย 2 แต้มที่หลุดมือไปหรือพอใจกับ 1 คะแนน?`,
+      `ผลเสมอ ${match.teamScore}-${match.opponentScore} กับ ${opp.name} วันนี้ คุณรู้สึกเสียดาย 2 แต้มที่หลุดมือหรือพอใจกับ 1 คะแนน?`,
       `เกมสูสีตลอด 90 นาทีกับ ${opp.name} มีจังหวะไหนที่คุณคิดว่า ${club.name} น่าจะทำได้ดีกว่านี้เพื่อคว้าชัยชนะ?`,
-      `แบ่งแต้มกันไปในเกม ${scoreline} คุณมองสภาพความฟิตและจังหวะการเข้าทำของทีมตอนนี้เป็นอย่างไรบ้าง?`,
     ]);
   } else if (matchTone === 'loss') {
     reporterLabel = pickRandom([
       'ผู้สื่อข่าวสายตรง (Post-Match Pressure)',
       'นักข่าวหน้าอุโมงค์ (Tunnel Interview)',
     ]);
-    question = pickRandom([
-      `ความพ่ายแพ้ต่อ ${opp.name} (${match.teamScore}-${match.opponentScore}) สร้างความผิดหวังให้แฟนบอลพอสมควร คุณอยากฝากอะไรหลังจบเกมนี้?`,
-      `หลังเกมที่พ่ายให้กับ ${opp.name} โค้ชได้พูดอะไรในห้องแต่งตัวบ้าง และทีมจะกลับมาแก้ตัวอย่างไรในสัปดาห์หน้า?`,
-      `เกมนี้จังหวะเข้าทำของ ${club.name} ดูติดขัดกว่าปกติ คุณมองว่าอะไรคือบทเรียนสำคัญที่ต้องรีบแก้ไขก่อนนัดต่อไป?`,
-    ]);
+    question = sig.isSevereSlump
+      ? pickRandom([
+          `เรตติ้ง ${match.rating.toFixed(1)} ในเกม ${scoreline} ต่ำกว่ามาตรฐานอย่างมาก คุณจะตอบเสียงวิจารณ์ที่พุ่งเป้ามาที่คุณอย่างไร?`,
+          `แฟนบอลผิดหวังกับผลงานของคุณในวันนี้ (เรตติ้ง ${match.rating.toFixed(1)}) คุณคิดว่าเป็นเพราะฟอร์มส่วนตัวหรือแท็กติกของทีม?`,
+        ])
+      : pickRandom([
+          `ความพ่ายแพ้ต่อ ${opp.name} (${match.teamScore}-${match.opponentScore}) สร้างความผิดหวังให้แฟนบอลอย่างมาก คุณอยากรับผิดชอบหรือชี้แจงยังไง?`,
+          `หลังพ่ายให้กับ ${opp.name} เสียงวิจารณ์เริ่มกดดันทั้งนักเตะและโค้ช คุณมองบทเรียนจากเกมนี้ว่าอย่างไร?`,
+        ]);
   } else {
     reporterLabel = 'นักข่าวหน้าทางออกสนาม (Mixed Zone)';
     question =
       save.player.injuryWeeks > 0
         ? pickRandom([
-            `แม้เกมนี้ (${scoreline}) คุณจะยังลงสนามไม่ได้เพราะอาการบาดเจ็บ สภาพร่างกายและความพร้อมตอนนี้เป็นอย่างไรบ้าง?`,
-            `แฟนบอลคิดถึงคุณในสนามมาก ช่วงพักฟื้นอาการบาดเจ็บนี้คุณดูแลสภาพจิตใจและร่างกายอย่างไร?`,
+            `แม้เกมนี้ (${scoreline}) คุณจะยังลงสนามไม่ได้เพราะอาการบาดเจ็บ สภาพร่างกายและมุมมองต่อเกมวันนี้เป็นอย่างไร?`,
+            `แฟนบอลคิดถึงคุณในสนามมาก ช่วงพักฟื้นอาการบาดเจ็บนี้คุณมองฟอร์มของทีมจากข้างสนามอย่างไรบ้าง?`,
           ])
         : pickRandom([
-            `เกมนี้ (${scoreline}) คุณไม่ได้โอกาสลงสนามเลย รู้สึกอย่างไรกับสถานการณ์และการแข่งขันแย่งตำแหน่งในทีมตอนนี้?`,
-            `การนั่งดูเพื่อนเล่นจากซุ้มม้านั่งสำรองครบ 90 นาทีในเกมนี้ ทำให้คุณมองเห็นอะไรที่จะนำไปปรับใช้เมื่อได้รับโอกาสบ้าง?`,
+            `เกมนี้ (${scoreline}) คุณไม่ได้โอกาสลงสนามเลย รู้สึกอย่างไรกับสถานการณ์และการจัดตัวของโค้ชตอนนี้?`,
+            `การนั่งดูเพื่อนเล่นจากซุ้มม้านั่งสำรองครบ 90 นาทีในเกมนี้ ทำให้คุณคิดเห็นอย่างไรกับการหมุนเวียนนักเตะของทีม?`,
           ]);
   }
 
@@ -1192,44 +1385,46 @@ export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResu
       {
         id: 'humble',
         style: 'humble',
-        styleLabel: 'ถ่อมตัว · เน้นทีมเวิร์ก',
+        styleLabel: 'ถ่อมตัว · ยกเครดิตให้ทีม',
         quote: `ชัยชนะวันนี้เป็นของเพื่อนร่วมทีมทุกคนครับ ผมแค่ทำหน้าที่ตามแท็กติกโค้ชให้ดีที่สุด`,
-        effectHint: 'เพื่อน +5 · ผจก. +4 · ขวัญ +3 · ล้า -2%',
-        moraleDelta: 3,
-        fatigueDelta: -2,
-        reputationDelta: 2,
-        managerDelta: 4,
-        boardDelta: 2,
-        teammateDelta: 5,
-        responseText: 'ห้องแต่งตัวและสตาฟฟ์โค้ชปลื้มกับความถ่อมตัวของคุณ บรรยากาศในทีมยอดเยี่ยมมาก',
+        effectHint: 'เพื่อน +3 · ผจก. +2 · ชื่อเสียง -1',
+        moraleDelta: 0,
+        fatigueDelta: 0,
+        reputationDelta: -1,
+        managerDelta: 2,
+        boardDelta: 0,
+        teammateDelta: 3,
+        responseText: 'เพื่อนร่วมทีมและโค้ชชื่นชมความถ่อมตัวของคุณ แม้สื่อจะมองว่าตอบปลอดภัยไปนิดจนไม่ค่อยเป็นข่าว',
       },
       {
         id: 'confident',
         style: 'confident',
-        styleLabel: 'มั่นใจ · ส่งสารท้าทาย',
-        quote: `ผมซ้อมหนักเพื่อจังหวะแบบนี้โดยเฉพาะ และนี่เป็นแค่จุดเริ่มต้น คู่แข่งรายต่อไปเตรียมรับมือไว้ได้เลย`,
-        effectHint: 'ชื่อเสียง +7 · ขวัญ +6 · บอร์ด +3 · ล้า +2%',
-        moraleDelta: 6,
-        fatigueDelta: 2,
-        reputationDelta: 7,
-        managerDelta: 0,
-        boardDelta: 3,
-        teammateDelta: -1,
-        responseText: 'คำพูดสุดมั่นใจของคุณขึ้นพาดหัวข่าวหน้าหนึ่งทันที แฟนบอลและสื่อจับตามองคุณหนักขึ้น',
+        styleLabel: 'มั่นใจ · ยกผลงานตัวเอง',
+        quote: `วันนี้ผมอยู่ในฟอร์มที่ไม่มีใครหยุดได้ ชัยชนะนี้มาจากความเฉียบคมที่ผมซ้อมมาเพื่อแบกทีมโดยเฉพาะ`,
+        effectHint: 'ชื่อเสียง +3 · ขวัญ +2 · เพื่อน -3 · ผจก. -2 · กดดันนัดหน้า +',
+        moraleDelta: 2,
+        fatigueDelta: 0,
+        reputationDelta: 3,
+        managerDelta: -2,
+        boardDelta: 0,
+        teammateDelta: -3,
+        addsNextMatchPressure: true,
+        responseText: 'คำพูดสุดมั่นใจขึ้นพาดหัวข่าวทันที แต่เพื่อนร่วมทีมไม่ปลื้มนักและโค้ชเตือนเรื่องอีโก้',
       },
       {
         id: 'rally',
         style: 'rally',
-        styleLabel: 'ปลุกใจแฟนบอล',
-        quote: `เสียงเชียร์จากอัฒจันทร์พาเราผ่านเกมนี้ไปได้! ขอบคุณแฟน ${club.name} ที่ส่งพลังให้เราตลอด 90 นาที`,
-        effectHint: 'ขวัญ +5 · ชื่อเสียง +4 · บอร์ด +4 · เพื่อน +2',
-        moraleDelta: 5,
-        fatigueDelta: 1,
-        reputationDelta: 4,
-        managerDelta: 2,
-        boardDelta: 4,
-        teammateDelta: 2,
-        responseText: 'แฟนบอลส่งเสียงเฮกึกก้อง บอร์ดบริหารพอใจกับความเชื่อมโยงระหว่างคุณกับกองเชียร์',
+        styleLabel: 'พาดพิงแท็กติก / วิจารณ์ผู้ตัดสิน',
+        quote: `ดีใจที่ชนะ แต่จังหวะเป่าของผู้ตัดสินวันนี้แย่มาก แถมแท็กติกช่วงท้ายของเราก็รับลึกเกินไปจนเกือบเสียประตู`,
+        effectHint: 'ชื่อเสียง +3 · ขวัญ +1 · ผจก. -5 · เสี่ยงโดนดรอปสำรอง!',
+        moraleDelta: 1,
+        fatigueDelta: 0,
+        reputationDelta: 3,
+        managerDelta: -5,
+        boardDelta: 0,
+        teammateDelta: 0,
+        addsNextMatchBenchRisk: true,
+        responseText: 'แฟนบอลชอบใจความกล้าพูดตรงๆ แต่ผู้จัดการทีมโกรธจัดที่ถูกวิจารณ์ออกสื่อ เสี่ยงโดนดรอปเป็นตัวสำรองในนัดถัดไป!',
       },
     ];
   } else if (matchTone === 'win') {
@@ -1237,44 +1432,46 @@ export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResu
       {
         id: 'humble',
         style: 'humble',
-        styleLabel: 'ถ่อมตัว · เน้นแท็กติก',
-        quote: `เกมรับและความมีวินัยของทุกคนคือหัวใจสำคัญ เราต้องรีบฟื้นฟูร่างกายเพื่อพร้อมสำหรับสัปดาห์หน้า`,
-        effectHint: 'ผจก. +4 · เพื่อน +4 · ขวัญ +2 · ล้า -3%',
-        moraleDelta: 2,
-        fatigueDelta: -3,
-        reputationDelta: 1,
-        managerDelta: 4,
-        boardDelta: 2,
-        teammateDelta: 4,
-        responseText: 'ผู้จัดการทีมพยักหน้าเห็นด้วยกับความเป็นมืออาชีพและความมีวินัยของคุณ',
+        styleLabel: 'ถ่อมตัว · ยกเครดิตให้ทีม',
+        quote: `3 แต้มนี้มาจากวินัยและการช่วยกันวิ่งของเพื่อนทุกคน ผมดีใจที่ได้ช่วยซัพพอร์ตระบบของโค้ชครับ`,
+        effectHint: 'เพื่อน +3 · ผจก. +2 · ชื่อเสียง -1',
+        moraleDelta: 0,
+        fatigueDelta: 0,
+        reputationDelta: -1,
+        managerDelta: 2,
+        boardDelta: 0,
+        teammateDelta: 3,
+        responseText: 'ห้องแต่งตัวอบอุ่นและโค้ชไว้วางใจมากขึ้น แม้ความโดดเด่นในหน้าสื่อจะลดลงเล็กน้อย',
       },
       {
         id: 'confident',
         style: 'confident',
-        styleLabel: 'มั่นใจ · ย้ำมาตรฐานทีม',
-        quote: `เรารู้ศักยภาพของทีมดีว่าเหนือกว่า และเรายังยกระดับเกมรุกให้ดุดันกว่านี้ได้อีกแน่นอน`,
-        effectHint: 'ชื่อเสียง +5 · ขวัญ +4 · ล้า +2%',
-        moraleDelta: 4,
-        fatigueDelta: 2,
-        reputationDelta: 5,
-        managerDelta: 1,
-        boardDelta: 2,
-        teammateDelta: 0,
-        responseText: 'สื่อกีฬาชื่นชมทัศนคติของผู้ชนะที่ไม่เคยหยุดพัฒนาตัวเอง',
+        styleLabel: 'มั่นใจ · ยกผลงานตัวเอง',
+        quote: `เกมแบบนี้ถ้าไม่ได้ความนิ่งและความสามารถเฉพาะตัวของผมช่วยพลิกเกม เราก็คงปิดบัญชีไม่ลงง่ายๆ`,
+        effectHint: 'ชื่อเสียง +3 · ขวัญ +2 · เพื่อน -3 · ผจก. -2 · กดดันนัดหน้า +',
+        moraleDelta: 2,
+        fatigueDelta: 0,
+        reputationDelta: 3,
+        managerDelta: -2,
+        boardDelta: 0,
+        teammateDelta: -3,
+        addsNextMatchPressure: true,
+        responseText: 'สื่อกีฬาพาดหัวคำคุยโวของคุณอย่างคึกโครม แต่เพื่อนร่วมทีมแอบเคืองและโค้ชไม่พอใจ',
       },
       {
         id: 'rally',
         style: 'rally',
-        styleLabel: 'ปลุกใจแฟนบอล',
-        quote: `3 แต้มนี้ขอมอบให้แฟนบอลทุกคน เราจะเดินหน้าเก็บชัยชนะต่อเนื่องไปด้วยกัน!`,
-        effectHint: 'ขวัญ +5 · เพื่อน +3 · ชื่อเสียง +3 · บอร์ด +3',
-        moraleDelta: 5,
-        fatigueDelta: 1,
+        styleLabel: 'วิจารณ์แท็กติก / พาดพิงกรรมการ',
+        quote: `ชนะก็จริง แต่ผมว่าแท็กติกเราอุดเกินไปจนเกมรุกอึดอัด แถมผู้ตัดสินปล่อยให้ฝั่ง ${opp.name} เล่นแรงเกินเหตุ`,
+        effectHint: 'ชื่อเสียง +3 · ผจก. -5 · บอร์ด -1 · เสี่ยงโดนดรอปสำรอง!',
+        moraleDelta: 0,
+        fatigueDelta: 0,
         reputationDelta: 3,
-        managerDelta: 2,
-        boardDelta: 3,
-        teammateDelta: 3,
-        responseText: 'ข้อความปลุกใจสร้างความฮึกเหิมทั้งในห้องแต่งตัวและบนโลกออนไลน์',
+        managerDelta: -5,
+        boardDelta: -1,
+        teammateDelta: 0,
+        addsNextMatchBenchRisk: true,
+        responseText: 'แฟนบอลถูกใจคำวิจารณ์ตรงไปตรงมา แต่ผู้จัดการทีมไม่พอใจอย่างหนัก คุณเสี่ยงถูกดรอปเป็นตัวสำรองในเกมหน้า!',
       },
     ];
   } else if (matchTone === 'draw') {
@@ -1282,44 +1479,46 @@ export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResu
       {
         id: 'humble',
         style: 'humble',
-        styleLabel: 'ถ่อมตัว · มองแง่บวก',
-        quote: `${opp.name} เล่นได้รัดกุมมาก การไม่แพ้ในเกมแบบนี้ยังเป็นคะแนนสำคัญ เราจะกลับไปปรับรายละเอียดในสนามซ้อม`,
-        effectHint: 'ผจก. +3 · เพื่อน +3 · ขวัญ +2 · ล้า -3%',
-        moraleDelta: 2,
-        fatigueDelta: -3,
-        reputationDelta: 1,
-        managerDelta: 3,
-        boardDelta: 1,
-        teammateDelta: 3,
-        responseText: 'คำตอบที่สุขุมช่วยลดความตึงเครียดหลังเกมและช่วยให้ทีมเดินหน้าต่ออย่างสงบ',
+        styleLabel: 'ถ่อมตัว · ยกเครดิตและมองแง่บวก',
+        quote: `${opp.name} เล่นเหนียวแน่นมาก ทั้งทีมช่วยกันสู้เต็มที่แล้ว เรายังต้องกลับไปซ้อมแก้ไขจังหวะสุดท้ายร่วมกัน`,
+        effectHint: 'เพื่อน +2 · ผจก. +2 · ชื่อเสียง -1',
+        moraleDelta: 0,
+        fatigueDelta: 0,
+        reputationDelta: -1,
+        managerDelta: 2,
+        boardDelta: 0,
+        teammateDelta: 2,
+        responseText: 'คำตอบที่สุขุมช่วยรักษาน้ำใจเพื่อนและโค้ช แต่แฟนบอลบางส่วนมองว่าไม่กระหายชัยชนะพอ',
       },
       {
         id: 'confident',
         style: 'confident',
-        styleLabel: 'มั่นใจ · ประกาศแก้ตัว',
-        quote: `พูดตามตรงผมไม่พอใจกับ 1 แต้ม นัดหน้าผมจะพาทีมกลับมาเก็บ 3 แต้มเต็มให้ได้`,
-        effectHint: 'ชื่อเสียง +4 · ขวัญ +3 · ผจก. -1 · ล้า +3%',
-        moraleDelta: 3,
-        fatigueDelta: 3,
-        reputationDelta: 4,
-        managerDelta: -1,
-        boardDelta: 2,
-        teammateDelta: 0,
-        responseText: 'ความกระหายชัยชนะของคุณถูกใจสื่อและแฟนบอล แม้โค้ชจะมองว่ากดดันตัวเองมากไปนิด',
+        styleLabel: 'มั่นใจ · อ้างผลงานส่วนตัว',
+        quote: `ส่วนของผมสร้างโอกาสไปเยอะแล้ว แต่วันนี้ทีมปิดสกอร์กันไม่คมเอง นัดหน้าผมจะจัดให้เด็ดขาดกว่านี้`,
+        effectHint: 'ชื่อเสียง +2 · ขวัญ +1 · เพื่อน -3 · ผจก. -2 · กดดันนัดหน้า +',
+        moraleDelta: 1,
+        fatigueDelta: 0,
+        reputationDelta: 2,
+        managerDelta: -2,
+        boardDelta: 0,
+        teammateDelta: -3,
+        addsNextMatchPressure: true,
+        responseText: 'ชื่อเสียงส่วนตัวขยับขึ้นแต่เพื่อนร่วมทีมไม่พอใจที่เหมือนถูกตำหนิ และโค้ชเพิ่มความเข้มงวดกับคุณ',
       },
       {
         id: 'rally',
         style: 'rally',
-        styleLabel: 'ปลุกใจแฟนบอล',
-        quote: `ยังมีอีกหลายเกมให้สู้! ขอบคุณกองเชียร์ที่อยู่เคียงข้าง นัดหน้าเราขอเสียงเชียร์ให้ดังกว่าเดิม`,
-        effectHint: 'ขวัญ +4 · เพื่อน +2 · บอร์ด +2 · ชื่อเสียง +2',
-        moraleDelta: 4,
-        fatigueDelta: 1,
-        reputationDelta: 2,
-        managerDelta: 2,
-        boardDelta: 2,
-        teammateDelta: 2,
-        responseText: 'เสียงตอบรับจากแฟนบอลอบอุ่น ช่วยรักษาขวัญกำลังใจทีมก่อนสัปดาห์ถัดไป',
+        styleLabel: 'พาดพิงแท็กติก / วิจารณ์ผู้ตัดสิน',
+        quote: `เราควรได้ 3 แต้มเต็มด้วยซ้ำถ้าแท็กติกเกมรุกกล้าบุกมากกว่านี้ และจังหวะฟาวล์ท้ายเกมกรรมการเป่าพลาดมหันต์`,
+        effectHint: 'ชื่อเสียง +3 · ผจก. -5 · เสี่ยงโดนดรอปสำรอง!',
+        moraleDelta: 0,
+        fatigueDelta: 0,
+        reputationDelta: 3,
+        managerDelta: -5,
+        boardDelta: 0,
+        teammateDelta: 0,
+        addsNextMatchBenchRisk: true,
+        responseText: 'แฟนบอลร่วมด่าผู้ตัดสินตามคุณจนโซเชียลเดือด แต่ผู้จัดการทีมโกรธมากและอาจดรอปคุณเป็นสำรองนัดหน้า!',
       },
     ];
   } else if (matchTone === 'loss') {
@@ -1327,44 +1526,46 @@ export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResu
       {
         id: 'humble',
         style: 'humble',
-        styleLabel: 'ถ่อมตัว · ยอมรับความผิดพลาด',
-        quote: `วันนี้เราทำได้ไม่ดีพอเอง ทั้งทีมต้องยอมรับความจริงและก้มหน้าทำงานหนักขึ้นเพื่อแก้ไขข้อผิดพลาด`,
-        effectHint: 'ผจก. +4 · เพื่อน +4 · ขวัญ +1 · ล้า -2%',
-        moraleDelta: 1,
-        fatigueDelta: -2,
-        reputationDelta: 2,
-        managerDelta: 4,
-        boardDelta: 1,
-        teammateDelta: 4,
-        responseText: 'การรับผิดชอบร่วมกันแบบมืออาชีพช่วยให้สปิริตในห้องแต่งตัวไม่แตกสลาย',
+        styleLabel: 'ยอมรับผิด · ลดความเสียหาย',
+        quote: `วันนี้ผมเล่นไม่ได้ตามมาตรฐานและมีส่วนทำทีมพ่ายแพ้ ขอโทษโค้ชและเพื่อนร่วมทีมทุกคน ผมจะรับผิดชอบเองครับ`,
+        effectHint: 'ผจก. +3 · เพื่อน +2 · ขวัญ -3 · ชื่อเสียง -1',
+        moraleDelta: -3,
+        fatigueDelta: 0,
+        reputationDelta: -1,
+        managerDelta: 3,
+        boardDelta: 0,
+        teammateDelta: 2,
+        responseText: 'การยอมรับผิดอย่างลูกผู้ชายช่วยรักษาใจโค้ชและเพื่อนร่วมทีมไว้ได้ แม้ความมั่นใจและกระแสสื่อส่วนตัวจะตกลง',
       },
       {
         id: 'confident',
         style: 'confident',
-        styleLabel: 'มั่นใจ · ท้าทายเสียงวิจารณ์',
-        quote: `ฟุตบอลวัดกันที่ระยะยาว ใครที่สบประมาท ${club.name} วันนี้ รอดูฟอร์มของเราในนัดหน้าได้เลย`,
-        effectHint: 'ชื่อเสียง +5 · ขวัญ +4 · ผจก. -2 · ล้า +4%',
-        moraleDelta: 4,
-        fatigueDelta: 4,
-        reputationDelta: 5,
+        styleLabel: 'แก้ตัว · ปกป้องชื่อเสียงตัวเอง',
+        quote: `ผมพยายามวิ่งและทำหน้าที่เต็มที่แล้ว แต่วันนี้จังหวะบอลของทีมไม่เป็นใจและขาดความเข้าขากันเอง`,
+        effectHint: 'ชื่อเสียง +2 · ขวัญ +1 · เพื่อน -4 · ผจก. -2 · กดดันนัดหน้า +',
+        moraleDelta: 1,
+        fatigueDelta: 0,
+        reputationDelta: 2,
         managerDelta: -2,
-        boardDelta: 1,
-        teammateDelta: -1,
-        responseText: 'คำท้าทายเรียกกระแสฮือฮาในสื่อ ช่วยปลุกไฟนักสู้ในตัวคุณแม้จะเพิ่มแรงกดดัน',
+        boardDelta: 0,
+        teammateDelta: -4,
+        addsNextMatchPressure: true,
+        responseText: 'คุณปกป้องชื่อเสียงตัวเองในสื่อได้บ้าง แต่เพื่อนร่วมทีมไม่พอใจอย่างหนักที่ถูกพาดพิงว่าไม่เข้าขากัน',
       },
       {
         id: 'rally',
         style: 'rally',
-        styleLabel: 'ปลุกใจแฟนบอล',
-        quote: `เราเจ็บปวดไม่แพ้แฟนบอลทุกคนครับ ได้โปรดอย่าเพิ่งหมดศรัทธา พวกเราจะกลับมาแข็งแกร่งกว่าเดิมแน่นอน`,
-        effectHint: 'ขวัญ +5 · เพื่อน +3 · บอร์ด +3 · ชื่อเสียง +3',
-        moraleDelta: 5,
-        fatigueDelta: 1,
+        styleLabel: 'พาดพิงแท็กติก / วิจารณ์ผู้ตัดสิน',
+        quote: `แพ้แบบนี้เพราะแผนการเล่นเปิดช่องให้คู่แข่งเยอะเกินไป แถมผู้ตัดสินวันนี้ก็เป่าเอียงจนเกมเสียหมด`,
+        effectHint: 'ชื่อเสียง +3 · ผจก. -5 · บอร์ด -1 · เสี่ยงโดนดรอปสำรอง!',
+        moraleDelta: 0,
+        fatigueDelta: 0,
         reputationDelta: 3,
-        managerDelta: 2,
-        boardDelta: 3,
-        teammateDelta: 3,
-        responseText: 'แฟนบอลซาบซึ้งในความจริงใจและกลับมาส่งกำลังใจให้สโมสรเดินหน้าต่อ',
+        managerDelta: -5,
+        boardDelta: -1,
+        teammateDelta: 0,
+        addsNextMatchBenchRisk: true,
+        responseText: 'แฟนบอลถูกใจที่คุณกล้าวิจารณ์ตรงๆ แต่ผู้จัดการทีมไม่พอใจอย่างหนัก คุณเสี่ยงถูกดรอปเป็นตัวสำรองในนัดหน้า!',
       },
     ];
   } else {
@@ -1373,43 +1574,45 @@ export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResu
         id: 'humble',
         style: 'humble',
         styleLabel: 'ถ่อมตัว · เคารพการตัดสินใจ',
-        quote: `ผมเคารพการตัดสินใจของโค้ชและทีมแพทย์เสมอ ตอนนี้ขอโฟกัสกับการฟื้นตัวและสนับสนุนเพื่อนเต็มที่`,
-        effectHint: 'ผจก. +5 · เพื่อน +4 · ขวัญ +2 · ล้า -3%',
-        moraleDelta: 2,
-        fatigueDelta: -3,
-        reputationDelta: 1,
-        managerDelta: 5,
-        boardDelta: 2,
-        teammateDelta: 4,
-        responseText: 'ทัศนคติที่น่านับถือช่วยฟื้นความสัมพันธ์กับผู้จัดการทีมได้อย่างดี',
+        quote: `ผมเคารพการตัดสินใจของโค้ชและทีมแพทย์เสมอ ตอนนี้ขอโฟกัสกับการซ้อมและสนับสนุนเพื่อนจากข้างสนามครับ`,
+        effectHint: 'ผจก. +3 · เพื่อน +2 · ขวัญ -1 · ชื่อเสียง -1',
+        moraleDelta: -1,
+        fatigueDelta: 0,
+        reputationDelta: -1,
+        managerDelta: 3,
+        boardDelta: 0,
+        teammateDelta: 2,
+        responseText: 'ทัศนคติที่น่านับถือช่วยรักษาความสัมพันธ์กับโค้ชและเพื่อนร่วมทีม แม้สื่อจะไม่ค่อยให้ความสนใจนัก',
       },
       {
         id: 'confident',
         style: 'confident',
-        styleLabel: 'มั่นใจ · กระหายลงสนาม',
-        quote: `ผมมั่นใจในฝีเท้าของตัวเองและพร้อมจะทวงตำแหน่งตัวจริงกลับมาทันทีที่ได้รับโอกาส`,
-        effectHint: 'ชื่อเสียง +4 · ขวัญ +4 · ผจก. -1 · ล้า +2%',
-        moraleDelta: 4,
-        fatigueDelta: 2,
-        reputationDelta: 4,
-        managerDelta: -1,
-        boardDelta: 1,
-        teammateDelta: 0,
-        responseText: 'สื่อจับตาดูความกระหายในการลงเล่นของคุณเพื่อรอพิสูจน์ตัวในเกมหน้า',
+        styleLabel: 'มั่นใจ · ทวงตำแหน่งตัวจริง',
+        quote: `นักเตะระดับผมไม่ควรต้องมานั่งดูอยู่ข้างสนามแบบนี้เลย ถ้าร่างกายพร้อมเมื่อไหร่ผมเชื่อว่าผมเหนือกว่าตัวจริงตอนนี้แน่`,
+        effectHint: 'ชื่อเสียง +2 · ขวัญ +1 · เพื่อน -3 · ผจก. -2 · กดดันนัดหน้า +',
+        moraleDelta: 1,
+        fatigueDelta: 0,
+        reputationDelta: 2,
+        managerDelta: -2,
+        boardDelta: 0,
+        teammateDelta: -3,
+        addsNextMatchPressure: true,
+        responseText: 'สื่อจับตาความกระหายของคุณทันที แต่เพื่อนที่ลงเล่นแทนไม่พอใจกับคำพูดข่มทับ',
       },
       {
         id: 'rally',
         style: 'rally',
-        styleLabel: 'ปลุกใจแฟนบอล',
-        quote: `ขอบคุณทุกข้อความที่ส่งมาให้กำลังใจครับ ผมจะรีบกลับมาสร้างความสุขให้แฟนบอลในสนามเร็วๆ นี้`,
-        effectHint: 'ขวัญ +5 · ชื่อเสียง +3 · บอร์ด +2',
-        moraleDelta: 5,
+        styleLabel: 'วิจารณ์การจัดตัว / แท็กติกโค้ช',
+        quote: `เกมนี้ทีมขาดตัวสร้างสรรค์เกมอย่างชัดเจน ถ้าโค้ชยังจัดแผนและหมุนเวียนตัวแบบนี้ต่อไป แฟนบอลก็คงเห็นคำตอบเอง`,
+        effectHint: 'ชื่อเสียง +3 · ผจก. -5 · บอร์ด -1 · เสี่ยงโดนดรอปสำรอง!',
+        moraleDelta: 0,
         fatigueDelta: 0,
         reputationDelta: 3,
-        managerDelta: 2,
-        boardDelta: 2,
-        teammateDelta: 2,
-        responseText: 'กำลังใจจากแฟนบอลช่วยเติมพลังใจให้คุณกลับมาฟิตซ้อมได้อย่างมุ่งมั่น',
+        managerDelta: -5,
+        boardDelta: -1,
+        teammateDelta: 0,
+        addsNextMatchBenchRisk: true,
+        responseText: 'แฟนบอลฮือฮากับการท้าทายแท็กติกโค้ช แต่ผู้จัดการทีมเดือดจัดและคุณเสี่ยงโดนดรอปยาวในนัดถัดไป!',
       },
     ];
   }
@@ -1425,3 +1628,162 @@ export function buildVariedPostMatchInterview(save: CareerSave, match: MatchResu
     options,
   };
 }
+
+// ============================================================================
+// REACTIVE SOCIAL FEED POSTS GENERATED IMMEDIATELY AFTER ANSWERING PRESS
+// ============================================================================
+
+export function buildPressReactionSocialPosts(
+  save: CareerSave,
+  match: MatchResult,
+  chosen: {
+    id: string;
+    styleLabel: string;
+    addsNextMatchPressure?: boolean;
+    addsNextMatchBenchRisk?: boolean;
+  },
+  _triggerReason?: BigMatchPressTrigger
+): PostMatchSocialPost[] {
+  const club = getClubById(match.clubId);
+  const opp = getClubById(match.opponentId);
+  const sig = analyzeMatchSignals(save, match);
+  const name = save.player.name;
+  const usedIds = new Set<string>();
+  const posts: PostMatchSocialPost[] = [];
+  const isNegative = sig.lost || sig.isSevereSlump || sig.hasRedCard;
+
+  const isCritique =
+    chosen.id === 'professional' ||
+    chosen.id === 'rally' ||
+    Boolean(chosen.addsNextMatchBenchRisk);
+  const isConfident = chosen.id === 'confident';
+
+  if (isCritique) {
+    const fanAcc = pickAccount(
+      sig.isEuropeanLeague && Math.random() < 0.35 ? 'euro_local' : 'meme_fan',
+      usedIds,
+      sig.league.countryCode
+    );
+    const mediaAcc = pickAccount('media_insider', usedIds, sig.league.countryCode);
+
+    const fanText = isNegative
+      ? `ฟังสัมภาษณ์ ${name} หลังเกมแพ้ ${opp.name} แล้วสะใจจัด! กล้าวิจารณ์แท็กติกกับกรรมการตรงๆ แบบนี้แหละที่แฟนบอล ${club.shortCode} อยากได้ยิน`
+      : `แม้เกม ${club.name}-${opp.name} จะผ่านมาได้ แต่ ${name} กล้าติเรื่องแท็กติกกับกรรมการออกสื่อตรงไปตรงมา แฟนบอลกดไลก์ให้รัวๆ เลย!`;
+    posts.push({
+      id: `press_react_fan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      authorName: fanAcc.authorName,
+      handle: fanAcc.handle,
+      roleBadge: fanAcc.roleBadge,
+      isMedia: fanAcc.isMedia,
+      verified: fanAcc.verified,
+      sentiment: 'praise',
+      text: fanText,
+      likes: 1850 + Math.floor(Math.random() * 2400),
+      reposts: 310 + Math.floor(Math.random() * 480),
+      timeAgo: 'เมื่อสักครู่',
+    });
+
+    const mediaText = chosen.addsNextMatchBenchRisk
+      ? `ด่วน! หลัง ${name} ให้สัมภาษณ์พาดพิงแท็กติกและผู้ตัดสิน แหล่งข่าววงใน ${club.name} เผยผู้จัดการทีมไม่พอใจอย่างหนัก มีโอกาสโดนดรอปเป็นตัวสำรองในนัดหน้า!`
+      : `สื่อกีฬาจับตาความตึงเครียดในแคมป์ ${club.name} หลังคำสัมภาษณ์ดุเดือดของ ${name} ในห้องแถลงข่าว`;
+    posts.push({
+      id: `press_react_media_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      authorName: mediaAcc.authorName,
+      handle: mediaAcc.handle,
+      roleBadge: mediaAcc.roleBadge,
+      isMedia: mediaAcc.isMedia,
+      verified: mediaAcc.verified,
+      sentiment: 'critical',
+      text: mediaText,
+      likes: 2200 + Math.floor(Math.random() * 2900),
+      reposts: 520 + Math.floor(Math.random() * 760),
+      timeAgo: 'เมื่อสักครู่',
+    });
+  } else if (isConfident) {
+    const fanAcc = pickAccount('meme_fan', usedIds, sig.league.countryCode);
+    const mediaAcc = pickAccount(
+      Math.random() < 0.5 ? 'media_insider' : 'stats_tactics',
+      usedIds,
+      sig.league.countryCode
+    );
+
+    const fanText = isNegative
+      ? `${name} ออกมาแก้ตัวปกป้องตัวเองหลังเกม (เรตติ้ง ${match.rating.toFixed(1)}) แบบไม่ยอมรับผิดเลย แฟนบอลบางส่วนกับเพื่อนร่วมทีมเริ่มมองแรงแล้วนะ!`
+      : `${name} สัมภาษณ์โคตรมั่นใจหลังเกมกับ ${opp.name} ยกเครดิตให้ตัวเองเต็มๆ! สายอีโก้แต่ถ้าแบกได้แฟนบอลก็พร้อมเฮ ระวังเพื่อนร่วมห้องแต่งตัวหมั่นไส้ละกัน`;
+
+    posts.push({
+      id: `press_react_fan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      authorName: fanAcc.authorName,
+      handle: fanAcc.handle,
+      roleBadge: fanAcc.roleBadge,
+      isMedia: fanAcc.isMedia,
+      verified: fanAcc.verified,
+      sentiment: isNegative ? 'critical' : 'hype',
+      text: fanText,
+      likes: 1640 + Math.floor(Math.random() * 2200),
+      reposts: 290 + Math.floor(Math.random() * 440),
+      timeAgo: 'เมื่อสักครู่',
+    });
+
+    const mediaText = isNegative
+      ? `ห้องแต่งตัว ${club.name} มีรายงานความตึงเครียดเล็กน้อย หลัง ${name} ตอบสื่อเชิงแก้ตัวแทนการยอมรับความผิดพลาด แฟนบอลจับตาผลงานนัดหน้าหนักกว่าเดิม`
+      : `พาดหัวข่าวหน้าหนึ่ง! คำประกาศสุดมั่นใจของ ${name} ดันกระแสสื่อพุ่งแรง แต่สื่อจับตาแรงกดดันในนัดต่อไปทันที`;
+
+    posts.push({
+      id: `press_react_media_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      authorName: mediaAcc.authorName,
+      handle: mediaAcc.handle,
+      roleBadge: mediaAcc.roleBadge,
+      isMedia: mediaAcc.isMedia,
+      verified: mediaAcc.verified,
+      sentiment: isNegative ? 'critical' : 'neutral',
+      text: mediaText,
+      likes: 1420 + Math.floor(Math.random() * 1900),
+      reposts: 240 + Math.floor(Math.random() * 380),
+      timeAgo: 'เมื่อสักครู่',
+    });
+  } else {
+    // humble / apology
+    const mediaAcc = pickAccount('media_insider', usedIds, sig.league.countryCode);
+    const fanAcc = pickAccount('meme_fan', usedIds, sig.league.countryCode);
+
+    const mediaText = isNegative
+      ? `นับถือใจ ${name} ที่ออกมายอมรับผิดเต็มๆ หลังจบเกมกับ ${opp.name} โค้ชและเพื่อนร่วมทีม ${club.name} ออกโรงหนุนหลังเต็มที่ แม้แฟนบอลยังอยากเห็นผลงานแก้ตัวในสนาม`
+      : `${name} ตอบสื่อแบบถ่อมตัวยกเครดิตให้เพื่อนร่วมทีมและโค้ช สปิริตห้องแต่งตัว ${club.name} แน่นปึ้ก แต่นักข่าวบ่นว่าตอบเซฟเกินไปนิด`;
+
+    posts.push({
+      id: `press_react_media_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      authorName: mediaAcc.authorName,
+      handle: mediaAcc.handle,
+      roleBadge: mediaAcc.roleBadge,
+      isMedia: mediaAcc.isMedia,
+      verified: mediaAcc.verified,
+      sentiment: 'praise',
+      text: mediaText,
+      likes: 1380 + Math.floor(Math.random() * 1650),
+      reposts: 190 + Math.floor(Math.random() * 290),
+      timeAgo: 'เมื่อสักครู่',
+    });
+
+    const fanText = isNegative
+      ? `อย่างน้อย ${name} ก็กล้าขอโทษและยอมรับผิด ไม่โยนขี้ให้ใคร เอาใจช่วยนัดหน้าให้เรียกความมั่นใจกลับมาให้ได้นะ!`
+      : `${name} ตอบสื่ออย่างสุภาพ ยกให้ทีมมาก่อนตัวเองเสมอ แบบนี้สิขวัญใจห้องแต่งตัวตัวจริง ถึงจะไม่ค่อยหวือหวาในหน้าข่าวก็ตาม`;
+
+    posts.push({
+      id: `press_react_fan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      authorName: fanAcc.authorName,
+      handle: fanAcc.handle,
+      roleBadge: fanAcc.roleBadge,
+      isMedia: fanAcc.isMedia,
+      verified: fanAcc.verified,
+      sentiment: 'neutral',
+      text: fanText,
+      likes: 980 + Math.floor(Math.random() * 1300),
+      reposts: 110 + Math.floor(Math.random() * 210),
+      timeAgo: 'เมื่อสักครู่',
+    });
+  }
+
+  return posts;
+}
+

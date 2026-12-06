@@ -1,9 +1,10 @@
 import React, { useId } from 'react';
 import { ChevronRight, Flame, HeartPulse, Sparkles } from 'lucide-react';
-import { Club, Country, OffPitchEventCategory, PlayerProfile, PlayerStats } from '../types/game';
+import { Club, Country, PlayerProfile, PlayerStats } from '../types/game';
 import { PLAYER_TRAITS, getEffectivePlayerStats } from '../utils/engine';
 import { ClubBadge } from './ClubBadge';
 import { PlayerAvatar } from './PlayerAvatar';
+import { OffPitchSceneArt } from './SceneArtBanners';
 import { TraitBadgeEmblem } from './TraitsPanel';
 
 interface PlayerCardProps {
@@ -696,89 +697,7 @@ export const HeroLobbyPlayerCard: React.FC<HeroLobbyPlayerCardProps> = ({
   );
 };
 
-export const OffPitchSceneArt: React.FC<{ category?: OffPitchEventCategory; className?: string }> = ({
-  category = 'TEAMMATE',
-  className = 'h-12',
-}) => {
-  const uid = useId().replace(/:/g, '');
-  const accent =
-    category === 'TEAMMATE'
-      ? '#38BDF8'
-      : category === 'COACH'
-      ? '#34D399'
-      : category === 'MEDIA' || category === 'FANS'
-      ? '#FBBF24'
-      : category === 'FITNESS'
-      ? '#FB7185'
-      : '#A78BFA';
-
-  return (
-    <svg
-      viewBox="0 0 360 88"
-      preserveAspectRatio="xMidYMid slice"
-      className={`w-full rounded-lg border border-slate-700/60 bg-[#0A1118] block ${className}`}
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={`offpitch-wall-${uid}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#162332" />
-          <stop offset="65%" stopColor="#0E1721" />
-          <stop offset="100%" stopColor="#091017" />
-        </linearGradient>
-        <radialGradient id={`offpitch-glow-${uid}`} cx="74%" cy="35%" r="50%">
-          <stop offset="0%" stopColor={accent} stopOpacity="0.32" />
-          <stop offset="100%" stopColor={accent} stopOpacity="0" />
-        </radialGradient>
-      </defs>
-
-      <rect width="360" height="88" fill={`url(#offpitch-wall-${uid})`} />
-      <rect width="360" height="88" fill={`url(#offpitch-glow-${uid})`} />
-
-      {/* Dressing Room Locker Bank */}
-      <g>
-        <rect x="14" y="14" width="24" height="62" rx="2" fill="#131E29" stroke="#243547" strokeWidth="1" />
-        <rect x="42" y="14" width="24" height="62" rx="2" fill="#131E29" stroke="#243547" strokeWidth="1" />
-        <rect x="70" y="14" width="28" height="62" rx="2" fill="#162533" stroke={accent} strokeOpacity="0.7" strokeWidth="1.2" />
-        {/* Player Jersey Silhouette inside Locker */}
-        <path
-          d="M77 25 L84 21 L91 25 L94 33 L89 35 L89 51 H79 V35 L74 33 Z"
-          fill={accent}
-          fillOpacity="0.82"
-        />
-        <rect x="10" y="74" width="92" height="6" rx="1.5" fill="#1F2E3D" />
-      </g>
-
-      {/* Stadium Tunnel & Turf Glow */}
-      <g>
-        <path
-          d="M142 82 V30 C142 12 184 12 184 30 V82 Z"
-          fill="#0B2418"
-          stroke="#1D4B34"
-          strokeWidth="1.5"
-        />
-        <polygon points="148,82 178,82 171,36 155,36" fill="#10B981" fillOpacity="0.32" />
-        <line x1="163" y1="36" x2="163" y2="82" stroke="#34D399" strokeOpacity="0.48" strokeWidth="1.1" />
-      </g>
-
-      {/* Tactical Clipboard & Category Prop */}
-      <g>
-        <rect x="216" y="16" width="68" height="50" rx="4" fill="#0F2D1E" stroke="#334155" strokeWidth="1.2" />
-        <line x1="250" y1="16" x2="250" y2="66" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
-        <circle cx="250" cy="41" r="11" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
-        <circle cx="231" cy="30" r="3.4" fill={accent} />
-        <circle cx="237" cy="52" r="3.4" fill={accent} />
-        <circle cx="268" cy="35" r="3.4" fill="#F8FAFC" />
-        <path d="M234 30 Q249 20 265 33" fill="none" stroke={accent} strokeWidth="1.5" strokeDasharray="3 2" />
-      </g>
-
-      {/* Match Ball */}
-      <g transform="translate(318, 48)">
-        <circle cx="0" cy="0" r="12" fill="#F8FAFC" stroke="#0F172A" strokeWidth="1.4" />
-        <polygon points="0,-5.5 5.2,-1.8 3.2,4.2 -3.2,4.2 -5.2,-1.8" fill="#0F172A" />
-      </g>
-    </svg>
-  );
-};
+export { OffPitchSceneArt };
 
 export const TrainingPitchArt: React.FC<{ className?: string }> = ({ className = 'h-11' }) => {
   const uid = useId().replace(/:/g, '');

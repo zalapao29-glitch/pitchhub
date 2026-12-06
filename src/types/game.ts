@@ -149,6 +149,8 @@ export interface PlayerProfile {
   peakOvr?: number;
   /** True when player made a bold/confident press challenge adding pressure to the next match */
   nextMatchPressure?: boolean;
+  /** True when critical press remarks upset the manager and risk being benched in the next match */
+  nextMatchBenchRisk?: boolean;
   /** True when appointed official Club Captain at current club */
   isClubCaptain?: boolean;
   /** Season number when appointed Club Captain at current club */
@@ -157,6 +159,8 @@ export interface PlayerProfile {
   longevityPrograms?: ActiveLongevityProgram[];
   /** Late-career role/position adaptation chosen at age 31+ */
   lateCareerAdaptation?: LateCareerAdaptation | null;
+  /** Last 10 match ratings across recent games/seasons for transfer scouting evaluation */
+  recentMatchRatings?: number[];
 }
 
 export interface Club {
@@ -224,6 +228,8 @@ export interface Contract {
   tacticalFreedomUnlocked?: boolean;
   /** Preferred tactical position proposed to & approved by the coach once Trust reaches 100% */
   preferredProposedPos?: Position | null;
+  /** Parent club ID when player is currently on a loan spell */
+  loanFromClubId?: string | null;
 }
 
 export type TransferReason =
@@ -264,11 +270,29 @@ export interface ActivePersonalAgent {
   hiredWeek: number;
 }
 
+export type TransferOfferType = 'transfer' | 'loan';
+
+export interface TransferWindowStatus {
+  isWindowOpen: boolean;
+  windowPhase: 'winter' | 'summer' | 'closed';
+  windowLabelTh: string;
+  appsCount: number;
+  minAppsRequired: number;
+  meetsAppsRequirement: boolean;
+  canReceiveOffers: boolean;
+  blockReasonTh: string | null;
+}
+
 export interface TransferOffer {
   id: string;
   clubId: string;
   leagueId: string;
   isRenewal?: boolean;
+  offerType?: TransferOfferType;
+  loanParentClubId?: string;
+  loanDurationSeasons?: number;
+  createdSeason?: number;
+  createdWeek?: number;
   wageWeekly: number;
   appearanceBonus: number;
   goalBonus: number;
@@ -478,6 +502,8 @@ export interface PostMatchInterviewOption {
   managerDelta: number;
   boardDelta: number;
   teammateDelta: number;
+  addsNextMatchPressure?: boolean;
+  addsNextMatchBenchRisk?: boolean;
   responseText: string;
 }
 
@@ -492,6 +518,8 @@ export interface PostMatchInterviewOutcome {
   managerDelta: number;
   boardDelta: number;
   teammateDelta: number;
+  addedPressure?: boolean;
+  addedBenchRisk?: boolean;
 }
 
 export interface PostMatchInterview {
@@ -979,7 +1007,7 @@ export interface SeasonAwardsCeremony {
 
 export interface MatchEvent {
   minute: number;
-  type: 'KICKOFF' | 'GOAL' | 'ASSIST' | 'KEY_PASS' | 'TACKLE' | 'SAVE' | 'YELLOW' | 'CHANCE' | 'FULLTIME';
+  type: 'KICKOFF' | 'GOAL' | 'ASSIST' | 'KEY_PASS' | 'TACKLE' | 'SAVE' | 'YELLOW' | 'CHANCE' | 'SUB' | 'FULLTIME';
   text: string;
   isPlayerHighlight: boolean;
 }
@@ -1038,6 +1066,8 @@ export type BigMatchPressTrigger =
   | 'TRANSFER_RUMOR'
   | 'NEXT_DERBY'
   | 'DISCIPLINE_CRISIS'
+  | 'LOSS_PRESSURE'
+  | 'POOR_PERFORMANCE'
   | 'PRESSURE_RESPONSE'
   | 'GK_WALL';
 
@@ -1055,6 +1085,7 @@ export interface BigMatchPressOption {
   boardDelta?: number;
   fatigueDelta?: number;
   addsNextMatchPressure?: boolean;
+  addsNextMatchBenchRisk?: boolean;
   responseText: string;
 }
 
@@ -1201,14 +1232,66 @@ export interface LiveMatchPlan {
   managerInstruction?: ManagerInstruction | null;
 }
 
+export type ManagerInstructionContext = 'drawing' | 'leading_late' | 'trailing';
+
+export type ManagerInstructionPosGroup = 'attacker' | 'midfielder' | 'defender' | 'gk';
+
+export type TouchlinePitchMovementBias =
+  | 'balanced'
+  | 'drop_deep_defend'
+  | 'hold_possession'
+  | 'cautious_tackle'
+  | 'wing_cover'
+  | 'hold_up_front'
+  | 'high_press'
+  | 'box_crash'
+  | 'shoot_on_sight'
+  | 'wide_overlap'
+  | 'vertical_pass'
+  | 'through_ball'
+  | 'dribble_foul'
+  | 'draw_markers';
+
+export interface TouchlinePitchBehavior {
+  lineHeightShift: number;
+  pressIntensityShift: number;
+  passTempoBias: 'short_safe' | 'through_vertical' | 'balanced' | 'hold_up';
+  movementBias: TouchlinePitchMovementBias;
+  shootUrgencyShift: number;
+  foulRiskMultiplier: number;
+  dribbleTimerMultiplier: number;
+}
+
 export type ManagerInstructionId =
+  // Leading 65'+
+  | 'defend_deep_block'
+  | 'hold_possession_tempo'
+  | 'midfield_tackle_cautious'
+  | 'compact_wing_cover'
+  | 'counter_outlet_hold'
+  // Trailing
+  | 'high_press_front'
+  | 'crash_penalty_box'
+  | 'shoot_on_sight'
+  | 'overlap_attack_cross'
+  | 'all_out_vertical_pass'
+  | 'win_ball_fast_transition'
+  // Drawing / Opening
+  | 'through_ball_playmaker'
+  | 'dribble_draw_foul'
+  | 'draw_markers_space'
   | 'half_space_finish'
   | 'midfield_tempo'
-  | 'high_press_defend'
-  | 'disciplined_play';
+  | 'win_aerial_duels_box'
+  | 'disciplined_play'
+  | 'press_trap_sideline'
+  | 'box_to_box_support';
 
 export interface ManagerInstruction {
   id: ManagerInstructionId;
+  context?: ManagerInstructionContext;
+  posGroups?: ManagerInstructionPosGroup[];
+  exactPositions?: Position[];
   titleTh: string;
   subtitleTh: string;
   conditionLabelTh: string;
@@ -1216,30 +1299,48 @@ export interface ManagerInstruction {
   targetCount?: number;
   ratingTarget?: number;
   trustReward: number;
+  ratingReward?: number;
   moraleReward: number;
+  trustPenalty?: number;
+  pitchBehavior?: TouchlinePitchBehavior;
 }
 
 export type HalfTimeTacticId = 'all_out_attack' | 'balanced' | 'counter_attack';
 
 export interface MatchTacticalReport {
   shotsOnTarget: number;
+  userShots?: number;
   passesCompleted: number;
   tacklesWon: number;
+  interceptions?: number;
+  keyPasses?: number;
+  boxEntries?: number;
+  turnovers?: number;
+  foulsCommitted?: number;
   userYellows: number;
   userReds: number;
   playerYellows: number;
   playerReds: number;
   goalsConceded: number;
+  goalsConcededSinceSwitch?: number;
+  neglectStrikes?: number;
+  subbedOffMinute?: number | null;
+  finalInstruction?: ManagerInstruction | null;
 }
 
 export interface ManagerInstructionResult {
   instruction: ManagerInstruction;
   completed: boolean;
+  violated?: boolean;
   progressSummaryTh: string;
+  violationReasonTh?: string;
   trustDelta: number;
+  ratingDelta?: number;
   moraleDelta: number;
   trustBefore: number;
   trustAfter: number;
+  subbedOffMinute?: number | null;
+  captainProtected?: boolean;
   unlockedTacticalProposalNow: boolean;
 }
 
@@ -1254,6 +1355,9 @@ export interface InteractiveMatchSummary {
   hasRedCard?: boolean;
   halfTimeTactic?: HalfTimeTacticId;
   tacticalReport?: MatchTacticalReport;
+  finalInstruction?: ManagerInstruction | null;
+  subbedOffMinute?: number | null;
+  instructionRatingApplied?: boolean;
 }
 
 export interface CareerLogEntry {
@@ -1281,6 +1385,27 @@ export type OffPitchEventCategory =
   | 'FITNESS'
   | 'FANS';
 
+export type OffPitchSceneVariant =
+  | 'tactics_room'
+  | 'locker_room'
+  | 'training_pitch'
+  | 'nightclub'
+  | 'press_social'
+  | 'physio_lab';
+
+export interface OffPitchRiskOutcome {
+  moraleDelta?: number;
+  fatigueDelta?: number;
+  teammateDelta?: number;
+  managerDelta?: number;
+  boardDelta?: number;
+  reputationDelta?: number;
+  moneyDelta?: number;
+  bondDelta?: number;
+  injuryWeeksDelta?: number;
+  resultText: string;
+}
+
 export interface OffPitchOption {
   id: string;
   label: string;
@@ -1295,6 +1420,8 @@ export interface OffPitchOption {
   bondDelta?: number;
   bonusStat?: keyof PlayerStats;
   bonusStatChance?: number;
+  riskChance?: number;
+  riskOutcome?: OffPitchRiskOutcome;
   resultText: string;
 }
 
@@ -1311,6 +1438,8 @@ export interface OffPitchOutcome {
   moneyDelta: number;
   bondDelta?: number;
   targetTeammateName?: string;
+  triggeredRisk?: boolean;
+  injuryWeeksAdded?: number;
   gainedStat?: { stat: keyof PlayerStats; amount: number } | null;
 }
 
@@ -1318,6 +1447,7 @@ export interface WeeklyOffPitchEvent {
   id: string;
   dayLabel: string;
   category: OffPitchEventCategory;
+  sceneVariant?: OffPitchSceneVariant;
   title: string;
   description: string;
   targetTeammateId?: string;
@@ -1456,6 +1586,10 @@ export interface CareerSave {
   pendingInterview?: PostMatchInterview | null;
   pendingInjuryEvent?: PendingInjuryEvent | null;
   weeklyBondUsed?: boolean;
+  lastMarketScanSeason?: number;
+  lastMarketScanWeek?: number;
+  lastManagerInstructionId?: ManagerInstructionId | null;
+  recentManagerInstructionIds?: ManagerInstructionId[];
   transferRumors?: TransferRumor[];
   unlockedMilestones?: UnlockedMilestone[];
   unlockedTraits?: UnlockedTrait[];

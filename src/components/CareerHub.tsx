@@ -91,6 +91,7 @@ import {
   calculateSmartAutoTraining,
   calculateStartingChance,
   cancelRetirementAnnouncement,
+  checkTransferMarketNow,
   claimSeasonAwardsCeremony,
   commitEuropeanMatch,
   commitInteractiveMatch,
@@ -98,7 +99,6 @@ import {
   computeNetWeeklyWage,
   convertRumorToOffer,
   createCurrentClubRenewalOffer,
-  createDirectClubOffer,
   declineNationalTeamCallup,
   detectMatchSpotlight,
   dismissClubRecordAlerts,
@@ -113,7 +113,6 @@ import {
   findDirectPositionRival,
   formatMarketValueEur,
   generateClubSquad,
-  generateTransferOffers,
   getAgeCurveProfile,
   getAvailableLateCareerAdaptations,
   getCaptaincyCriteriaStatus,
@@ -128,10 +127,12 @@ import {
   getPersonalStaffSummary,
   getPlayerMaxPlayingAge,
   getPreMatchManagerInstruction,
+  getRecentMatchForm,
   getScheduledMatchForClub,
   getSponsorPortfolioSummary,
   getTeamChemistrySummary,
   getTrainingProjection,
+  getTransferWindowStatus,
   getVeteranComposureProfile,
   getVeteranFatiguePenalty,
   getWeeklyAssetReputationBonus,
@@ -148,6 +149,7 @@ import {
   processTransferRequest,
   proposeCoachTactics,
   purchaseLifestyleItem,
+  requestScoutWatchOrDirectOffer,
   resolveBigMatchPressAnswer,
   resolveCaptaincyAppointment,
   resolveInjuredEuropeanMatch,
@@ -229,6 +231,7 @@ const EVENT_META: Record<MatchEvent['type'], { label: string; toneClass: string 
   SAVE: { label: 'ซูเปอร์เซฟ', toneClass: 'text-emerald-300' },
   YELLOW: { label: 'ใบเหลือง', toneClass: 'text-amber-400' },
   CHANCE: { label: 'เสียประตู', toneClass: 'text-rose-400' },
+  SUB: { label: 'เปลี่ยนตัว', toneClass: 'text-amber-300' },
   FULLTIME: { label: 'จบเกม', toneClass: 'text-slate-200' },
 };
 
@@ -302,6 +305,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     releaseClause: 1500000,
   });
   const [agentNotice, setAgentNotice] = useState<{ text: string; tone: 'emerald' | 'rose' } | null>(
+    null
+  );
+  const [marketNotice, setMarketNotice] = useState<{ text: string; tone: 'emerald' | 'amber' | 'rose' } | null>(
     null
   );
 
@@ -839,7 +845,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             ? 'เชื่อใจโค้ช 100%! · ปลดล็อกสิทธิ์เสนอแผน'
             : `ทำตามคำสั่งโค้ชสำเร็จ! · ${mir.instruction.titleTh}`,
           chips: [
-            { label: `+${mir.trustDelta} ความเชื่อใจโค้ช`, tone: 'emerald' },
+            { label: `+${mir.trustDelta} ความไว้ใจโค้ช`, tone: 'emerald' },
+            ...(mir.ratingDelta && mir.ratingDelta > 0
+              ? [{ label: `+${mir.ratingDelta.toFixed(1)} เรตติ้ง`, tone: 'gold' as const }]
+              : []),
             ...(mir.moraleDelta > 0
               ? [{ label: `+${mir.moraleDelta} ขวัญกำลังใจ`, tone: 'gold' as const }]
               : []),
@@ -848,14 +857,25 @@ export const CareerHub: React.FC<CareerHubProps> = ({
               : []),
           ],
         });
-      } else if (mir.trustDelta < 0) {
+      } else if (mir.violated || mir.trustDelta < 0) {
+        sfx.playFoul();
         pushFeedback({
           kind: 'objective',
-          title: `พลาดคำสั่งแท็กติกโค้ช · ${mir.instruction.titleTh}`,
+          title: mir.subbedOffMinute
+            ? `โค้ชเปลี่ยนตัวออก น.${mir.subbedOffMinute}' · ${mir.instruction.titleTh}`
+            : `ถูกผู้จัดการทีมตำหนิหลังเกม · ${mir.instruction.titleTh}`,
           chips: [
-            { label: `${mir.trustDelta} ความเชื่อใจโค้ช`, tone: 'amber' },
-            ...(mir.progressSummaryTh
-              ? [{ label: mir.progressSummaryTh, tone: 'amber' as const }]
+            ...(mir.trustDelta < 0
+              ? [{ label: `${mir.trustDelta} ความไว้ใจโค้ช`, tone: 'rose' as const }]
+              : []),
+            ...(mir.subbedOffMinute
+              ? [{ label: `เปลี่ยนตัวออก น.${mir.subbedOffMinute}'`, tone: 'rose' as const }]
+              : []),
+            ...(mir.captainProtected
+              ? [{ label: 'ผ่อนปรนสถานะกัปตัน', tone: 'amber' as const }]
+              : []),
+            ...(mir.violationReasonTh || mir.progressSummaryTh
+              ? [{ label: mir.violationReasonTh ?? mir.progressSummaryTh, tone: 'amber' as const }]
               : []),
           ],
         });
@@ -1264,6 +1284,24 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         tone: outcome.teammateDelta > 0 ? 'sky' : 'rose',
       });
     }
+    if (outcome.boardDelta !== 0) {
+      chips.push({
+        label: `${outcome.boardDelta > 0 ? '+' : ''}${outcome.boardDelta} บอร์ดบริหาร`,
+        tone: outcome.boardDelta > 0 ? 'sky' : 'rose',
+      });
+    }
+    if (outcome.addedPressure) {
+      chips.push({
+        label: 'ความกดดันนัดถัดไป +',
+        tone: 'amber',
+      });
+    }
+    if (outcome.addedBenchRisk) {
+      chips.push({
+        label: 'เสี่ยงโดนดรอปสำรองนัดหน้า!',
+        tone: 'rose',
+      });
+    }
 
     pushFeedback({
       kind: 'interview',
@@ -1346,6 +1384,12 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       chips.push({
         label: 'ความกดดันนัดถัดไป +',
         tone: 'amber',
+      });
+    }
+    if (res.addedBenchRisk) {
+      chips.push({
+        label: 'เสี่ยงโดนดรอปสำรองนัดหน้า!',
+        tone: 'rose',
       });
     }
 
@@ -1710,16 +1754,43 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
   const handleRequestOfferFromRumor = (rumorId: string) => {
     sfx.playTap();
-    const { nextSave, offer } = convertRumorToOffer(save, rumorId);
+    const { nextSave, offer, blockedReason } = convertRumorToOffer(save, rumorId);
+    if (!offer) {
+      setMarketNotice({
+        text: blockedReason || 'ยังไม่สามารถยื่นข้อเสนอทางการได้ในขณะนี้',
+        tone: 'amber',
+      });
+      return;
+    }
     onUpdateSave(nextSave);
-    if (offer) {
-      const club = getClubById(offer.clubId);
+    setMarketNotice(null);
+    const club = getClubById(offer.clubId);
+    pushFeedback({
+      kind: 'transfer',
+      title: `ได้รับ${offer.offerType === 'loan' ? 'ข้อเสนอยืมตัว' : 'ข้อเสนอ'}จาก ${club.name}`,
+      chips: [
+        { label: `€${offer.wageWeekly.toLocaleString()}/สัปดาห์`, tone: 'gold' },
+        { label: offer.offerType === 'loan' ? 'ยืมตัว 1 ปี' : offer.role, tone: 'sky' },
+      ],
+    });
+  };
+
+  const handleCheckTransferMarket = () => {
+    sfx.playTap();
+    const res = checkTransferMarketNow(save);
+    onUpdateSave(res.nextSave);
+    setMarketNotice({
+      text: res.statusMessage,
+      tone: res.spawnedOffers.length > 0 ? 'emerald' : 'amber',
+    });
+    if (res.spawnedOffers.length > 0) {
+      const lead = res.spawnedOffers[0];
       pushFeedback({
         kind: 'transfer',
-        title: `ได้รับข้อเสนอจาก ${club.name}`,
+        title: `ข้อเสนอใหม่จาก ${getClubById(lead.clubId).name}!`,
         chips: [
-          { label: `€${offer.wageWeekly.toLocaleString()}/สัปดาห์`, tone: 'gold' },
-          { label: offer.role, tone: 'sky' },
+          { label: `€${lead.wageWeekly.toLocaleString()}/สัปดาห์`, tone: 'gold' },
+          { label: lead.offerType === 'loan' ? 'ยืมตัว 1 ปี' : lead.role, tone: 'sky' },
         ],
       });
     }
@@ -1785,17 +1856,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
   const handleApplyToClub = (club: Club) => {
     sfx.playTap();
-    if (save.pendingOffers.some((o) => resolveClubId(o.clubId) === club.id)) {
-      setActiveTab('contract');
-      return;
-    }
-    const newOffer = createDirectClubOffer(save, club);
-    onUpdateSave({
-      ...save,
-      transferWindowOpen: true,
-      pendingOffers: [newOffer, ...save.pendingOffers],
-    });
-    setWorldNotice(`ส่งโปรไฟล์ถึง ${club.name} แล้ว! สโมสรได้ยื่นข้อเสนอสัญญาเบื้องต้นเข้ามาในหน้า "สัญญา & ย้ายทีม"`);
+    const res = requestScoutWatchOrDirectOffer(save, club);
+    onUpdateSave(res.nextSave);
+    setWorldNotice(res.message);
   };
 
   const handleExportSave = () => {
@@ -1886,6 +1949,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       return true;
     });
   }, [save.transferRumors, currentClub.id]);
+
+  const transferWindowStatus = useMemo(() => getTransferWindowStatus(save), [save]);
+  const recentMatchForm = useMemo(() => getRecentMatchForm(save), [save]);
 
   const unlockedMilestonesCount = (save.unlockedMilestones || []).length;
 
@@ -2530,6 +2596,14 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             </span>
                           </>
                         )}
+                        {player.nextMatchBenchRisk && (
+                          <>
+                            <span className="text-slate-500" aria-hidden="true">·</span>
+                            <span className="text-rose-400 font-bold">
+                              เสี่ยงโดนโค้ชดรอปสำรอง (ผลจากบทสัมภาษณ์)
+                            </span>
+                          </>
+                        )}
                       </div>
 
                       {/* Pre-Match Manager Instruction Card */}
@@ -2716,7 +2790,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               <span className="truncate text-[11px] text-slate-200">
                                 {leadOffer ? (
                                   <>
-                                    <strong className="text-amber-300">ข้อเสนอย้ายทีม</strong> · {targetClub.name}{' '}
+                                    <strong className="text-amber-300">
+                                      {leadOffer.offerType === 'loan' ? 'ข้อเสนอยืมตัว' : 'ข้อเสนอย้ายทีม'}
+                                    </strong>{' '}
+                                    · {targetClub.name}{' '}
                                     <span className="font-mono-num text-emerald-300">
                                       (€{leadOffer.wageWeekly.toLocaleString()}/wk)
                                     </span>
@@ -2754,6 +2831,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                         <div className="relative">
                           <OffPitchSceneArt
                             category={nextOffPitchEvent?.category}
+                            sceneVariant={nextOffPitchEvent?.sceneVariant}
                             className="h-14 rounded-none border-0"
                           />
                           <div className="absolute inset-0 bg-gradient-to-t from-[#0C1621] via-[#0C1621]/35 to-transparent" />
@@ -4554,7 +4632,14 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 <div className="flex items-center gap-3">
                   <ClubBadge club={currentClub} size={46} />
                   <div>
-                    <div className="text-xs text-slate-400">สัญญาฉบับปัจจุบัน</div>
+                    <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2">
+                      <span>สัญญาฉบับปัจจุบัน</span>
+                      {contract.loanFromClubId && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-semibold">
+                          สัญญายืมตัว (ต้นสังกัด: {getClubById(contract.loanFromClubId).name})
+                        </span>
+                      )}
+                    </div>
                     <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
                       {currentClub.name} · {currentLeague.name}
                     </h2>
@@ -4976,23 +5061,75 @@ export const CareerHub: React.FC<CareerHubProps> = ({
               </div>
             </section>
 
+            {/* Transfer Window & Scouting Eligibility Status */}
+            <section className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`px-2.5 py-0.5 rounded text-[11px] font-bold border ${
+                        transferWindowStatus.canReceiveOffers
+                          ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
+                          : transferWindowStatus.isWindowOpen
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                          : 'bg-slate-800 border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {transferWindowStatus.windowLabelTh}
+                    </span>
+                    <span className="text-xs text-slate-400 font-mono-num">
+                      ตลาดหน้าหนาว W18–22 · ตลาดซัมเมอร์หลังจบฤดูกาล
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300">
+                    {transferWindowStatus.canReceiveOffers
+                      ? 'ตลาดเปิดและลงสนามครบเกณฑ์แล้ว — สโมสรที่ผ่านเงื่อนไขสามารถยื่นข้อเสนอเข้ามาได้ (สุ่มรายสัปดาห์ ~20–30%)'
+                      : transferWindowStatus.blockReasonTh}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 shrink-0 text-xs">
+                  <div className="bg-[#0E151D] border border-slate-800 rounded-lg px-3 py-2">
+                    <div className="text-[10px] text-slate-400">ลงสนามเกณฑ์ตลาด</div>
+                    <div
+                      className={`font-mono-num font-bold ${
+                        transferWindowStatus.meetsAppsRequirement ? 'text-emerald-400' : 'text-amber-400'
+                      }`}
+                    >
+                      {transferWindowStatus.appsCount}/{transferWindowStatus.minAppsRequired} นัด
+                    </div>
+                  </div>
+                  <div className="bg-[#0E151D] border border-slate-800 rounded-lg px-3 py-2">
+                    <div className="text-[10px] text-slate-400">ฟอร์ม 10 นัดล่าสุด</div>
+                    <div
+                      className={`font-mono-num font-bold ${
+                        recentMatchForm.hasOutstandingForm ? 'text-emerald-400' : 'text-slate-200'
+                      }`}
+                    >
+                      {recentMatchForm.ratedCount > 0 ? recentMatchForm.avgRating10.toFixed(2) : '-'} / 7.5+
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
             {/* Transfer Rumors Feed */}
             <section className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
                     <Newspaper className="w-5 h-5 text-sky-400" />
-                    ข่าวลือการย้ายทีม (Transfer Rumors · {activeRumors.length})
+                    ข่าวลือความสนใจจากแมวมอง (Scout Rumors · {activeRumors.length})
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    ข่าวลือจะเกิดขึ้นเมื่อคุณฟอร์มดี ค่า OVR เพิ่มขึ้น หรือเข้าสู่ช่วงโค้งสุดท้ายของฤดูกาล
+                    ช่วงตลาดปิดจะแสดงเฉพาะข่าวลือแมวมอง ส่วนช่วงตลาดเปิด &amp; ลงสนามครบ 12 นัดจึงจะยื่นข้อเสนอจริงได้
                   </p>
                 </div>
               </div>
 
               {activeRumors.length === 0 ? (
                 <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-5 text-xs text-slate-400 text-center">
-                  ยังไม่มีข่าวลือย้ายทีมในขณะนี้ — โชว์ฟอร์มเด่นในสนามหรืออัปเกรด OVR เพื่อดึงดูดความสนใจจากสโมสรอื่น
+                  ยังไม่มีข่าวลือย้ายทีมในขณะนี้ — โชว์ฟอร์มเด่นในสนามหรืออัปเกรด OVR เพื่อดึงดูดความสนใจจากแมวมอง
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -5080,10 +5217,15 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                           ) : (
                             <button
                               type="button"
+                              disabled={!transferWindowStatus.canReceiveOffers}
                               onClick={() => handleRequestOfferFromRumor(rumor.id)}
-                              className="flex-1 min-h-[40px] py-2 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs transition-colors cursor-pointer"
+                              className="flex-1 min-h-[40px] py-2 px-3 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-slate-700 text-slate-950 font-bold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
                             >
-                              ติดต่อรับข้อเสนอทางการ
+                              {transferWindowStatus.canReceiveOffers
+                                ? 'ติดต่อรับข้อเสนอทางการ'
+                                : transferWindowStatus.isWindowOpen
+                                ? `ต้องลงครบ 12 นัด (${transferWindowStatus.appsCount}/12)`
+                                : 'รอตลาดเปิด (W18–22 / ซัมเมอร์)'}
                             </button>
                           )}
                           <button
@@ -5115,29 +5257,43 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    sfx.playTap();
-                    const freshOffers = generateTransferOffers(save, contract.requestReason);
-                    const existingRenewal = save.pendingOffers.find(
-                      (o) => o.isRenewal && resolveClubId(o.clubId) === currentClub.id
-                    );
-                    onUpdateSave({
-                      ...save,
-                      pendingOffers: existingRenewal ? [existingRenewal, ...freshOffers] : freshOffers,
-                      transferWindowOpen: true,
-                    });
-                  }}
-                  className="min-h-[44px] px-4 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-xs font-medium text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
+                  disabled={!transferWindowStatus.canReceiveOffers}
+                  onClick={handleCheckTransferMarket}
+                  className="min-h-[44px] px-4 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] disabled:opacity-45 disabled:cursor-not-allowed border border-slate-700 text-xs font-medium text-slate-200 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  เช็กตลาดหาข้อเสนอใหม่
+                  {transferWindowStatus.canReceiveOffers
+                    ? 'เช็กตลาดหาข้อเสนอใหม่'
+                    : transferWindowStatus.isWindowOpen
+                    ? `รอลงครบ 12 นัด (${transferWindowStatus.appsCount}/12)`
+                    : 'ตลาดปิด (รอ W18–22 / ซัมเมอร์)'}
                 </button>
               </div>
 
+              {marketNotice && (
+                <div
+                  className={`rounded-lg px-3.5 py-2.5 text-xs border ${
+                    marketNotice.tone === 'emerald'
+                      ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200'
+                      : marketNotice.tone === 'amber'
+                      ? 'bg-amber-950/40 border-amber-700/60 text-amber-200'
+                      : 'bg-rose-950/40 border-rose-700/60 text-rose-200'
+                  }`}
+                >
+                  {marketNotice.text}
+                </div>
+              )}
+
               {uniquePendingOffers.length === 0 ? (
                 <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-8 text-center space-y-2">
-                  <div className="text-sm font-medium text-slate-300">ยังไม่มีข้อเสนอใหม่เข้ามาในขณะนี้</div>
+                  <div className="text-sm font-medium text-slate-300">
+                    {transferWindowStatus.canReceiveOffers
+                      ? 'ยังไม่มีข้อเสนอใหม่เข้ามาในขณะนี้'
+                      : 'ยังไม่เปิดรับข้อเสนอเซ็นสัญญาในขณะนี้'}
+                  </div>
                   <p className="text-xs text-slate-400">
-                    คุณสามารถกดขอเจรจาต่อสัญญา, ขอย้ายทีม, เช็กตลาด หรือไปที่แท็บ &quot;ลีกทั่วโลก&quot; เพื่อส่งโปรไฟล์ให้สโมสรที่สนใจ
+                    {transferWindowStatus.canReceiveOffers
+                      ? 'ระบบจะสุ่มโอกาสเกิดข้อเสนอรายสัปดาห์ 20–30% เมื่อมีสโมสรที่ผ่านเกณฑ์ หรือสามารถกดเช็กตลาด / ต่อสัญญาสโมสรเดิมได้'
+                      : transferWindowStatus.blockReasonTh}
                   </p>
                 </div>
               ) : (
@@ -5149,6 +5305,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                     const wageDiff = offer.wageWeekly - contract.wageWeekly;
                     const startingChance = calculateStartingChance(player.ovr, offerClub.prestige, offer.role, 78);
                     const walkedAway = offer.negotiationStatus === 'walked_away';
+                    const isLoanOffer = offer.offerType === 'loan';
                     return (
                       <div
                         key={offer.id}
@@ -5157,6 +5314,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             ? 'border-rose-800/70 opacity-75'
                             : offer.isRenewal
                             ? 'border-emerald-500/50'
+                            : isLoanOffer
+                            ? 'border-amber-500/45'
                             : 'border-slate-800'
                         }`}
                       >
@@ -5170,10 +5329,16 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                                     className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                                       offer.isRenewal
                                         ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                        : isLoanOffer
+                                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
                                         : 'bg-sky-500/15 border-sky-500/40 text-sky-300'
                                     }`}
                                   >
-                                    {offer.isRenewal ? 'ต่อสัญญาฉบับใหม่' : 'ข้อเสนอย้ายทีม'}
+                                    {offer.isRenewal
+                                      ? 'ต่อสัญญาฉบับใหม่'
+                                      : isLoanOffer
+                                      ? 'ข้อเสนอยืมตัว (Loan · 1 ปี)'
+                                      : 'ข้อเสนอย้ายทีมถาวร'}
                                   </span>
                                   <span>
                                     {leagueCountry.flag} {offerLeague.name}
@@ -5210,7 +5375,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             <div className="bg-[#131C24] border border-slate-800 rounded-lg p-2.5">
                               <span className="text-slate-400 block">บทบาท · สัญญา</span>
                               <span className="font-semibold text-amber-400">{offer.role}</span>
-                              <span className="text-slate-400"> · {offer.contractYears} ปี</span>
+                              <span className="text-slate-400">
+                                {' '}
+                                · {isLoanOffer ? 'ยืมตัว 1 ปี' : `${offer.contractYears} ปี`}
+                              </span>
                             </div>
                             <div className="bg-[#131C24] border border-slate-800 rounded-lg p-2.5">
                               <span className="text-slate-400 block">โบนัสลงสนาม / ยิงประตู</span>
@@ -5219,9 +5387,13 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               </span>
                             </div>
                             <div className="bg-[#131C24] border border-slate-800 rounded-lg p-2.5">
-                              <span className="text-slate-400 block">โบนัสเซ็น · ค่าฉีก</span>
+                              <span className="text-slate-400 block">
+                                {isLoanOffer ? 'ค่ายืมตัว · โบนัสย้าย' : 'โบนัสเซ็น · ค่าฉีก'}
+                              </span>
                               <span className="font-mono-num font-semibold text-slate-200">
-                                €{offer.signingBonus.toLocaleString()} · €{offer.releaseClause.toLocaleString()}
+                                {isLoanOffer
+                                  ? `€0 · €${offer.signingBonus.toLocaleString()}`
+                                  : `€${offer.signingBonus.toLocaleString()} · €${offer.releaseClause.toLocaleString()}`}
                               </span>
                             </div>
                           </div>
@@ -5267,7 +5439,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             onClick={() => handleAcceptOffer(offer)}
                             className="flex-1 min-h-[44px] py-2.5 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap"
                           >
-                            {offer.isRenewal ? 'ตกลงต่อสัญญา' : 'ตกลงเซ็นสัญญา'}
+                            {offer.isRenewal
+                              ? 'ตกลงต่อสัญญา'
+                              : isLoanOffer
+                              ? 'ตกลงย้ายแบบยืมตัว'
+                              : 'ตกลงเซ็นสัญญา'}
                           </button>
                           {!walkedAway && offer.workPermit.eligible && (
                             <button
@@ -5669,7 +5845,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                             onClick={() => handleApplyToClub(club)}
                             className="w-full min-h-[44px] py-2 px-3 rounded-md bg-[#16202A] hover:bg-emerald-500 hover:text-slate-950 border border-slate-700 hover:border-emerald-400 text-emerald-300 font-medium transition-colors cursor-pointer"
                           >
-                            ส่งโปรไฟล์ขอรับข้อเสนอสัญญา
+                            {transferWindowStatus.canReceiveOffers
+                              ? 'ส่งโปรไฟล์ขอรับข้อเสนอสัญญา'
+                              : 'ส่งโปรไฟล์ให้แมวมองติดตาม (ตลาดปิด)'}
                           </button>
                         )}
                       </div>
@@ -6180,24 +6358,34 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
                     {/* Contract Years */}
                     <div className="space-y-1.5">
-                      <label className="block text-xs text-slate-300">ระยะเวลาสัญญา (1–5 ปี)</label>
-                      <div className="grid grid-cols-5 gap-2">
-                        {[1, 2, 3, 4, 5].map((yr) => (
-                          <button
-                            key={yr}
-                            type="button"
-                            disabled={walkedAway || accepted}
-                            onClick={() => setProposal({ ...proposal, contractYears: yr })}
-                            className={`min-h-[44px] py-2 rounded-lg text-xs font-mono-num font-semibold border cursor-pointer disabled:opacity-50 ${
-                              proposal.contractYears === yr
-                                ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                                : 'bg-[#0E151D] border-slate-800 text-slate-300'
-                            }`}
-                          >
-                            {yr} ปี
-                          </button>
-                        ))}
-                      </div>
+                      <label className="block text-xs text-slate-300">
+                        {negotiatingOffer.offerType === 'loan'
+                          ? 'ระยะเวลายืมตัว (กำหนด 1 ฤดูกาล)'
+                          : 'ระยะเวลาสัญญา (1–5 ปี)'}
+                      </label>
+                      {negotiatingOffer.offerType === 'loan' ? (
+                        <div className="px-3 py-2.5 rounded-lg bg-[#0E151D] border border-amber-500/40 text-xs font-semibold text-amber-300">
+                          สัญญายืมตัว 1 ฤดูกาล (หลังจบฤดูกาลกลับสู่สโมสรต้นสังกัด)
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-5 gap-2">
+                          {[1, 2, 3, 4, 5].map((yr) => (
+                            <button
+                              key={yr}
+                              type="button"
+                              disabled={walkedAway || accepted}
+                              onClick={() => setProposal({ ...proposal, contractYears: yr })}
+                              className={`min-h-[44px] py-2 rounded-lg text-xs font-mono-num font-semibold border cursor-pointer disabled:opacity-50 ${
+                                proposal.contractYears === yr
+                                  ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                                  : 'bg-[#0E151D] border-slate-800 text-slate-300'
+                              }`}
+                            >
+                              {yr} ปี
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -6490,6 +6678,18 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                 tone: outcome.moneyDelta > 0 ? 'gold' : 'rose',
               });
             }
+            if (outcome.triggeredRisk) {
+              chips.push({
+                label: 'เกิดเหตุไม่คาดคิดระหว่างวัน',
+                tone: 'rose',
+              });
+            }
+            if (outcome.injuryWeeksAdded && outcome.injuryWeeksAdded > 0) {
+              chips.push({
+                label: `บาดเจ็บ +${outcome.injuryWeeksAdded} สัปดาห์`,
+                tone: 'rose',
+              });
+            }
             if (outcome.gainedStat) {
               chips.push({
                 label: `+${outcome.gainedStat.amount} ${outcome.gainedStat.stat.toUpperCase()}`,
@@ -6498,7 +6698,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             }
             pushFeedback({
               kind: 'day',
-              title: `ผ่านวัน: ${dayLabel}`,
+              title: outcome.triggeredRisk ? `ดราม่าระหว่างวัน: ${dayLabel}` : `ผ่านวัน: ${dayLabel}`,
               chips,
             });
             maybeCelebrateObjective(save, nextSave);

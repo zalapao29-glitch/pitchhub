@@ -81,6 +81,20 @@ function buildDeltaRows(outcome: PostMatchInterviewOutcome) {
       positive: outcome.boardDelta > 0,
     });
   }
+  if (outcome.addedPressure) {
+    rows.push({
+      label: 'แรงกดดันสื่อ',
+      value: 'นัดหน้า +',
+      positive: false,
+    });
+  }
+  if (outcome.addedBenchRisk) {
+    rows.push({
+      label: 'สถานะตัวจริง',
+      value: 'เสี่ยงโดนดรอป!',
+      positive: false,
+    });
+  }
   return rows;
 }
 
@@ -164,14 +178,26 @@ export const PostMatchInterviewModal: React.FC<PostMatchInterviewModalProps> = (
                   key={opt.id}
                   type="button"
                   onClick={() => onSelectOption(opt.id)}
-                  className="w-full text-left rounded-xl bg-[#0D1620] hover:bg-[#142232] border border-slate-700/80 hover:border-sky-400/70 p-3.5 transition-all cursor-pointer space-y-1.5"
+                  className={`w-full text-left rounded-xl bg-[#0D1620] hover:bg-[#142232] border p-3.5 transition-all cursor-pointer space-y-1.5 ${
+                    opt.addsNextMatchBenchRisk
+                      ? 'border-rose-500/45 hover:border-rose-400'
+                      : 'border-slate-700/80 hover:border-sky-400/70'
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-extrabold text-white">
                       {STYLE_ICON[opt.style]}
                       <span>{opt.styleLabel}</span>
                     </span>
-                    <span className="font-mono-num text-[11px] font-semibold text-emerald-300 shrink-0">
+                    <span
+                      className={`font-mono-num text-[11px] font-semibold shrink-0 ${
+                        opt.addsNextMatchBenchRisk
+                          ? 'text-rose-300'
+                          : opt.addsNextMatchPressure
+                          ? 'text-amber-300'
+                          : 'text-sky-300'
+                      }`}
+                    >
                       {opt.effectHint}
                     </span>
                   </div>

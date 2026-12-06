@@ -7,12 +7,15 @@ import {
   HalfTimeTacticId,
   InteractiveMatchSummary,
   LiveMatchPlan,
+  ManagerInstruction,
+  ManagerInstructionId,
   MatchDecisionCategory,
   MatchDecisionOutcome,
   MatchDecisionPrompt,
   MatchEvent,
   Position,
   TacticalStyle,
+  TouchlinePitchBehavior,
 } from '../types/game';
 import { sfx } from '../utils/audio';
 import {
@@ -20,7 +23,9 @@ import {
   HALF_TIME_TACTIC_META,
   TACTICS_META,
   evaluateDecisionOptionProb,
+  evaluateManagerInstructionProgress,
   getAttackDirection,
+  getDynamicTouchlineInstruction,
   getEffectiveMatchPosition,
   getEffectivePlayerStats,
   getTargetGoalCoords,
@@ -93,6 +98,11 @@ interface MatchStatsState {
   playerReds: number;
   userTackles: number;
   oppTackles: number;
+  userKeyPasses: number;
+  userInterceptions: number;
+  userTurnovers: number;
+  userBoxEntries: number;
+  userFoulsCommitted: number;
 }
 
 interface StoppageBoardState {
@@ -786,7 +796,8 @@ function chooseNextPassTarget(
   tactic: TacticalStyle,
   swapped: boolean,
   forceForward = false,
-  halfTimeTactic?: HalfTimeTacticId
+  halfTimeTactic?: HalfTimeTacticId,
+  touchlineBehavior?: TouchlinePitchBehavior | null
 ): number {
   const carrier = players[carrierIdx];
   const teammates = players
@@ -803,6 +814,7 @@ function chooseNextPassTarget(
   const inOwnBox = carrierTeamX < 0.24;
 
   const htBias = swapped && side === 'user' ? halfTimeTactic : undefined;
+  const tlTempo = side === 'user' && touchlineBehavior ? touchlineBehavior.passTempoBias : 'balanced';
 
   const weighted = teammates.map(({ p, idx }) => {
     const dx = p.x - cx;
@@ -825,21 +837,39 @@ function chooseNextPassTarget(
 
     const htForwardExtra =
       htBias === 'all_out_attack' ? 1.3 : htBias === 'counter_attack' ? 1.85 : 0;
+    const tlForwardExtra =
+      tlTempo === 'through_vertical' ? 1.45 : tlTempo === 'short_safe' ? -0.65 : 0;
 
     let score =
       1.1 +
       forwardGain *
         ((forceForward ? 4.4 : tactic === 'counter' ? 3.3 : tactic === 'high_press' ? 2.6 : 1.9) +
-          htForwardExtra);
+          htForwardExtra +
+          tlForwardExtra);
 
     // Passing lane clearance
-    if (minOppLaneDist < 0.042) score -= 1.65;
-    else if (minOppLaneDist > 0.085) score += 0.95;
+    if (minOppLaneDist < 0.042) score -= tlTempo === 'short_safe' ? 2.25 : 1.65;
+    else if (minOppLaneDist > 0.085) score += tlTempo === 'short_safe' ? 1.4 : 0.95;
 
     // Reward off-the-ball runs & support triangles
     if (p.intent === 'box_run') score += htBias === 'all_out_attack' ? 3.1 : 2.2;
-    else if (p.intent === 'run_behind') score += htBias === 'counter_attack' ? 3.0 : 1.95;
-    else if (p.intent === 'support') score += htBias === 'balanced' ? 1.85 : 1.35;
+    else if (p.intent === 'run_behind') {
+      score += tlTempo === 'through_vertical' ? 3.15 : htBias === 'counter_attack' ? 3.0 : 1.95;
+    } else if (p.intent === 'support') {
+      score += tlTempo === 'short_safe' ? 2.25 : htBias === 'balanced' ? 1.85 : 1.35;
+    }
+
+    // Touchline passing tempo modifiers
+    if (tlTempo === 'short_safe') {
+      if (dist >= 0.08 && dist <= 0.25) score += 1.45;
+      if (dist > 0.36) score -= 1.25;
+    } else if (tlTempo === 'through_vertical') {
+      if (forwardGain > 0.09) score += 1.75;
+      if (p.role === 'att') score += 0.95;
+    } else if (tlTempo === 'hold_up') {
+      if ((p.isUser || p.pos === 'ST') && forwardGain > 0.04) score += 1.45;
+      if (p.role === 'mid' && minOppLaneDist > 0.06) score += 0.85;
+    }
 
     // Quick triangle combinations & progressive wing switches
     if ((inOwnBox || forceForward) && forwardGain > 0.08) score += 2.2;
@@ -854,7 +884,7 @@ function chooseNextPassTarget(
     if (carrierTeamX > 0.36 && carrierTeamX < 0.76 && Math.abs(dy) > 0.42 && minOppLaneDist > 0.07) {
       score += 1.05;
     }
-    if (dist > 0.54) score -= htBias === 'counter_attack' ? 0.2 : 0.9;
+    if (dist > 0.54) score -= htBias === 'counter_attack' || tlTempo === 'through_vertical' ? 0.2 : 0.9;
     if (p.isUser && forwardGain > -0.04) score += 0.7;
 
     return { idx, weight: Math.max(0.18, score) };
@@ -1019,7 +1049,8 @@ function updateTeamShapeTargets(
   upcomingHint?: { side: 'user' | 'opp'; zoneX: number; zoneY: number } | null,
   activePassTargetIdx: number | null = null,
   captainShoutActive = false,
-  halfTimeTactic?: HalfTimeTacticId
+  halfTimeTactic?: HalfTimeTacticId,
+  touchlineBehavior?: TouchlinePitchBehavior | null
 ) {
   const userTacticMeta = TACTICS_META[userTactic];
   const oppTacticMeta = TACTICS_META[oppTactic];
@@ -1046,13 +1077,15 @@ function updateTeamShapeTargets(
     const htMeta = swapped && side === 'user' && halfTimeTactic ? HALF_TIME_TACTIC_META[halfTimeTactic] : null;
     const shoutLineShift = side === 'user' && captainShoutActive ? 0.05 : 0;
     const shoutPressShift = side === 'user' && captainShoutActive ? 0.28 : 0;
+    const tlLineShift = side === 'user' && touchlineBehavior ? touchlineBehavior.lineHeightShift : 0;
+    const tlPressShift = side === 'user' && touchlineBehavior ? touchlineBehavior.pressIntensityShift : 0;
     const meta =
       side === 'user'
         ? {
             ...rawMeta,
-            lineHeight: rawMeta.lineHeight + shoutLineShift + (htMeta?.lineHeightShift ?? 0),
+            lineHeight: rawMeta.lineHeight + shoutLineShift + (htMeta?.lineHeightShift ?? 0) + tlLineShift,
             pressIntensity: clamp(
-              rawMeta.pressIntensity + shoutPressShift + (htMeta?.pressIntensityShift ?? 0),
+              rawMeta.pressIntensity + shoutPressShift + (htMeta?.pressIntensityShift ?? 0) + tlPressShift,
               0.15,
               1.0
             ),
@@ -1273,6 +1306,65 @@ function updateTeamShapeTargets(
       }
     }
 
+    // Apply Touchline Instruction attacking movement bias for user's team
+    if (p.side === 'user' && touchlineBehavior) {
+      const bias = touchlineBehavior.movementBias;
+      if (bias === 'box_crash') {
+        if (p.isUser || p.role === 'att' || p.pos === 'CAM') {
+          targetTeamX = clamp(Math.max(targetTeamX + 0.06, p.isUser ? 0.84 : 0.78), 0.72, 0.91);
+          targetY = clamp(targetY * 0.55 + 0.5 * 0.45, 0.34, 0.66);
+          intent = 'box_run';
+        }
+      } else if (bias === 'shoot_on_sight') {
+        if (p.isUser || p.role === 'att' || p.pos === 'CAM') {
+          targetTeamX = clamp(Math.max(targetTeamX + 0.04, 0.74), 0.68, 0.89);
+          targetY = clamp(targetY * 0.65 + 0.5 * 0.35, 0.3, 0.7);
+          intent = 'box_run';
+        }
+      } else if (bias === 'wide_overlap') {
+        if (p.isUser || p.pos === 'LW' || p.pos === 'RW' || p.pos === 'LB' || p.pos === 'RB') {
+          targetTeamX = clamp(Math.max(targetTeamX + 0.07, ballTeamX + 0.08), 0.48, 0.88);
+          targetY = p.baseY < 0.5 ? 0.085 : 0.915;
+          intent = 'run_behind';
+        }
+      } else if (bias === 'vertical_pass' || bias === 'through_ball') {
+        if (p.role === 'att' || (p.isUser && p.role !== 'def')) {
+          targetTeamX = clamp(Math.max(targetTeamX + 0.06, frontLineX + 0.045), 0.55, 0.91);
+          intent = 'run_behind';
+        }
+      } else if (bias === 'dribble_foul' && p.isUser) {
+        targetTeamX = clamp(Math.max(targetTeamX + 0.04, 0.72), 0.62, 0.84);
+        targetY = clamp(ballY < 0.5 ? 0.34 : 0.66, 0.28, 0.72);
+        intent = 'support';
+      } else if (bias === 'draw_markers') {
+        if (p.isUser) {
+          targetTeamX = clamp(frontLineX - 0.02, 0.56, 0.82);
+          targetY = clamp(p.baseY < 0.5 ? 0.24 : 0.76, 0.18, 0.82);
+          intent = 'support';
+        } else if (p.role === 'att' || p.pos === 'CAM') {
+          targetTeamX = clamp(Math.max(targetTeamX, 0.78), 0.68, 0.9);
+          targetY = clamp(0.5 + (ballY < 0.5 ? 0.14 : -0.14), 0.3, 0.7);
+          intent = 'box_run';
+        }
+      } else if (bias === 'hold_up_front') {
+        if (p.isUser || p.pos === 'ST') {
+          targetTeamX = clamp(Math.max(0.66, Math.min(0.8, ballTeamX + 0.1)), 0.62, 0.82);
+          targetY = clamp(0.5 + driftY * 0.4, 0.38, 0.62);
+          intent = 'support';
+        } else {
+          targetTeamX = clamp(targetTeamX - 0.055, 0.18, 0.72);
+        }
+      } else if (bias === 'hold_possession') {
+        if (p.role !== 'def') {
+          targetTeamX = clamp(ballTeamX + (p.isUser ? 0.04 : -0.025), 0.28, 0.76);
+          targetY = clamp(p.baseY * 0.55 + ballY * 0.45 + driftY * 0.5, 0.18, 0.82);
+          intent = 'support';
+        }
+      } else if (bias === 'drop_deep_defend' || bias === 'wing_cover') {
+        targetTeamX = clamp(targetTeamX - 0.05, 0.14, 0.76);
+      }
+    }
+
     p.tx = clamp(fromTeamX(dir, targetTeamX), 0.08, 0.92);
     p.ty = clamp(targetY, 0.075, 0.925);
     p.intent = intent;
@@ -1345,21 +1437,61 @@ function updateTeamShapeTargets(
       }
     }
 
+    // Apply Touchline Instruction defensive shape bias for user's defending team
+    let resolvedZoneWorldX = zoneWorldX;
+    let resolvedZoneY = zoneY;
+    let resolvedIntent: PitchPlayer['intent'] | null = null;
+    if (p.side === 'user' && touchlineBehavior) {
+      const bias = touchlineBehavior.movementBias;
+      if (bias === 'drop_deep_defend') {
+        const deepX = clamp(zoneTeamX - (p.isUser ? 0.11 : 0.08), 0.09, 0.52);
+        resolvedZoneWorldX = fromTeamX(dir, deepX);
+        resolvedZoneY = clamp(p.baseY * 0.6 + 0.5 * 0.4 + ballSideSqueeze * 0.55, 0.14, 0.86);
+        resolvedIntent = 'compact';
+      } else if (bias === 'wing_cover') {
+        const coverX = clamp(zoneTeamX - 0.055, 0.1, 0.58);
+        resolvedZoneWorldX = fromTeamX(dir, coverX);
+        if (p.pos === 'LB' || p.pos === 'RB' || p.pos === 'LW' || p.pos === 'RW' || p.isUser) {
+          const flankTarget = ballY < 0.5 ? 0.18 : 0.82;
+          resolvedZoneY = clamp(resolvedZoneY * 0.55 + flankTarget * 0.45, 0.1, 0.9);
+          resolvedIntent = 'compact';
+        }
+      } else if (bias === 'cautious_tackle') {
+        const holdX = clamp(zoneTeamX - 0.04, 0.1, 0.6);
+        resolvedZoneWorldX = fromTeamX(dir, holdX);
+        resolvedIntent = 'compact';
+      } else if (bias === 'high_press') {
+        const pushX = clamp(zoneTeamX + (p.isUser ? 0.12 : 0.08), 0.24, 0.86);
+        resolvedZoneWorldX = fromTeamX(dir, pushX);
+        if (p.isUser && Math.hypot((p.x - ballX) * 1.65, p.y - ballY) < 0.26) {
+          resolvedZoneWorldX = fromTeamX(dir, clamp(ballTeamX - 0.02, 0.18, 0.88));
+          resolvedZoneY = clamp(ballY, 0.1, 0.9);
+          resolvedIntent = 'press';
+        }
+      }
+    }
+
     if (markedRunner) {
       claimedRunnerIds.add(markedRunner.p.id);
       const goalSideTeamX = clamp(Math.min(zoneTeamX + 0.04, markedRunner.teamX - 0.042), 0.1, 0.7);
       const goalSideY = clamp(markedRunner.p.y * 0.82 + 0.5 * 0.18, 0.1, 0.9);
-      p.tx = fromTeamX(dir, goalSideTeamX);
+      p.tx =
+        p.side === 'user' && touchlineBehavior?.movementBias === 'drop_deep_defend'
+          ? resolvedZoneWorldX
+          : fromTeamX(dir, goalSideTeamX);
       p.ty = goalSideY;
       p.intent =
-        markedRunner.p.intent === 'run_behind' || markedRunner.p.intent === 'box_run'
+        resolvedIntent ??
+        (markedRunner.p.intent === 'run_behind' || markedRunner.p.intent === 'box_run'
           ? 'press'
-          : 'compact';
+          : 'compact');
     } else {
-      const distFromZone = Math.hypot((zoneWorldX - p.x) * 1.65, zoneY - p.y);
-      p.tx = zoneWorldX;
-      p.ty = zoneY;
-      p.intent = distFromZone > 0.16 && meta.pressIntensity >= 0.3 ? 'compact' : 'jog';
+      const distFromZone = Math.hypot((resolvedZoneWorldX - p.x) * 1.65, resolvedZoneY - p.y);
+      p.tx = resolvedZoneWorldX;
+      p.ty = resolvedZoneY;
+      p.intent =
+        resolvedIntent ??
+        (distFromZone > 0.16 && meta.pressIntensity >= 0.3 ? 'compact' : 'jog');
     }
   });
 }
@@ -1509,6 +1641,12 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
   const [captainShoutRemainingMin, setCaptainShoutRemainingMin] = useState(0);
   const effMatchPos = useMemo(() => getEffectiveMatchPosition(save), [save]);
   const [halfTimeTactic, setHalfTimeTactic] = useState<HalfTimeTacticId>('balanced');
+  const [activeInstruction, setActiveInstruction] = useState<ManagerInstruction | null>(
+    () => plan.managerInstruction ?? null
+  );
+  const [subbedOffMinute, setSubbedOffMinute] = useState<number | null>(null);
+  const [instructionRatingApplied, setInstructionRatingApplied] = useState(false);
+  const [neglectWarningText, setNeglectWarningText] = useState<string | null>(null);
   const [matchStats, setMatchStats] = useState<MatchStatsState>({
     userPossTicks: 1,
     oppPossTicks: 1,
@@ -1527,6 +1665,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     playerReds: 0,
     userTackles: 0,
     oppTackles: 0,
+    userKeyPasses: 0,
+    userInterceptions: 0,
+    userTurnovers: 0,
+    userBoxEntries: 0,
+    userFoulsCommitted: 0,
   });
 
   const [teamScore, setTeamScore] = useState(0);
@@ -1646,6 +1789,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       playerReds: 0,
       userTackles: 0,
       oppTackles: 0,
+      userKeyPasses: 0,
+      userInterceptions: 0,
+      userTurnovers: 0,
+      userBoxEntries: 0,
+      userFoulsCommitted: 0,
     } as MatchStatsState,
     players: createInitialPitchPlayers(
       plan.teamFormation,
@@ -1680,12 +1828,30 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     outcomeTimer: 0,
     captainShoutUntilMin: null as number | null,
     captainShoutActive: false,
+    activeInstruction: (plan.managerInstruction ?? null) as ManagerInstruction | null,
+    instructionHistoryIds: (plan.managerInstruction ? [plan.managerInstruction.id] : []) as ManagerInstructionId[],
+    instructionSwitchCount: 0,
+    leadingSwitchDone: false,
+    trailingSwitchDone: false,
+    drawingSwitchDone: false,
+    goalsConcededAtInstrSwitch: 0,
+    neglectStrikes: 0,
+    subbedOffMinute: null as number | null,
+    subWarningIssued: false,
+    lastBoxEntryMin: -10,
+    instructionRatingApplied: false,
   });
 
-  const liveMetricsRef = useRef({ teamScore: 0, opponentScore: 0, rating: plan.initialRating });
+  const liveMetricsRef = useRef({
+    teamScore: 0,
+    opponentScore: 0,
+    playerGoals: 0,
+    playerAssists: 0,
+    rating: plan.initialRating,
+  });
   useEffect(() => {
-    liveMetricsRef.current = { teamScore, opponentScore, rating };
-  }, [teamScore, opponentScore, rating]);
+    liveMetricsRef.current = { teamScore, opponentScore, playerGoals, playerAssists, rating };
+  }, [teamScore, opponentScore, playerGoals, playerAssists, rating]);
 
   useEffect(() => {
     if (phase === 'halftime') {
@@ -1821,24 +1987,111 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     [oppKit, plan.club.name, plan.club.shortCode, plan.opponent.name, plan.opponent.shortCode, showLiveBanner, spawnSparks, triggerShake, userKit]
   );
 
+  const registerNeglectStrike = useCallback(
+    (reasonTh: string, eventMinute: number) => {
+      const st = stateRef.current;
+      if (st.subbedOffMinute !== null || !st.activeInstruction) return;
+      st.neglectStrikes += 1;
+      const strikeLimit = plan.isClubCaptain ? 3 : 2;
+      const minSubMinute = plan.isClubCaptain ? 70 : 56;
+      const clampedMin = Math.max(1, Math.min(89, Math.round(eventMinute)));
+
+      if (st.neglectStrikes === 1 && !st.subWarningIssued) {
+        st.subWarningIssued = true;
+        setNeglectWarningText(`โค้ชตะโกนเตือน: ${reasonTh}`);
+        st.flash = {
+          text: 'คำเตือนจากโค้ช!',
+          subText: reasonTh,
+          color: '#F59E0B',
+          ttl: 1.65,
+          maxTtl: 1.65,
+        };
+        setEvents((prev) => [
+          ...prev,
+          {
+            minute: clampedMin,
+            type: 'CHANCE',
+            text: `โค้ชข้างสนามส่งสัญญาณเตือน ${player.name}: ${reasonTh}`,
+            isPlayerHighlight: true,
+          },
+        ]);
+      }
+
+      if (st.neglectStrikes >= strikeLimit && clampedMin >= minSubMinute && clampedMin <= 86) {
+        const subProb = plan.isClubCaptain ? 0.3 : 0.8;
+        if (Math.random() < subProb) {
+          st.subbedOffMinute = clampedMin;
+          setSubbedOffMinute(clampedMin);
+          setNeglectWarningText(`ถูกเปลี่ยนตัวออก น.${clampedMin}': ${reasonTh}`);
+          const userP = st.players.find((p) => p.isUser);
+          if (userP) {
+            userP.isUser = false;
+            userP.jersey = ((userP.jersey + 11) % 88) + 12;
+          }
+          st.nextDecisionIdx = plan.decisions.length;
+          sfx.playFoul();
+          st.flash = {
+            text: `เปลี่ยนตัวออก น.${clampedMin}'`,
+            subText: reasonTh,
+            color: '#FB7185',
+            ttl: 2.1,
+            maxTtl: 2.1,
+          };
+          showLiveBanner(
+            'opp_goal',
+            `โค้ชสั่งเปลี่ยน ${player.name} ออก (${clampedMin}')`,
+            `${reasonTh}${plan.isClubCaptain ? ' (แม้เป็นกัปตันแต่ขัดคำสั่งซ้ำหลายครั้ง)' : ''}`,
+            '#FB7185',
+            2400
+          );
+          setEvents((prev) => [
+            ...prev,
+            {
+              minute: clampedMin,
+              type: 'SUB',
+              text: `เปลี่ยนตัว! โค้ชถอด ${player.name} ออกจากสนามในนาทีที่ ${clampedMin}' เนื่องจาก${reasonTh}`,
+              isPlayerHighlight: true,
+            },
+          ]);
+        } else if (plan.isClubCaptain) {
+          setNeglectWarningText(`โค้ชไม่พอใจ แต่ปลอกแขนกัปตันช่วยให้อยู่ในสนามต่อ`);
+          st.flash = {
+            text: 'โค้ชเข้มงวด · กัปตันประคองต่อ',
+            subText: reasonTh,
+            color: '#FBBF24',
+            ttl: 1.5,
+            maxTtl: 1.5,
+          };
+        }
+      }
+    },
+    [plan.decisions.length, plan.isClubCaptain, player.name, showLiveBanner]
+  );
+
   const applyPendingOutcome = useCallback((ctx: PendingOutcomeContext) => {
     if (ctx.applied) return;
     ctx.applied = true;
-    const { outcome } = ctx;
+    const { outcome, prompt, chosenOptionId } = ctx;
+    const chosenOpt = prompt.options.find((o) => o.id === chosenOptionId);
     const st = stateRef.current;
     if (outcome.outcomeType === 'GOAL') {
       st.stats.userShots += 1;
       st.stats.userShotsOnTarget += 1;
+      st.stats.userBoxEntries += 1;
     } else if (outcome.outcomeType === 'KEY_PASS') {
       st.stats.userShots += 1;
       st.stats.userShotsOnTarget += 1;
+      st.stats.userKeyPasses += 1;
       st.stats.userPassesCompleted += 1;
     } else if (outcome.outcomeType === 'ASSIST') {
       st.stats.userPassesCompleted += 1;
+      st.stats.userKeyPasses += 1;
     } else if (outcome.outcomeType === 'TACKLE') {
       st.stats.userTackles += 1;
+      st.stats.userInterceptions += 1;
     } else if (outcome.outcomeType === 'YELLOW') {
       st.stats.userFouls += 1;
+      st.stats.userFoulsCommitted += 1;
       st.stats.userYellows += 1;
       st.stats.playerYellows += 1;
       st.halfIncidentPoints += 0.7;
@@ -1853,6 +2106,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       st.stats.oppShotsOnTarget += 1;
     } else if (outcome.outcomeType === 'CHANCE') {
       st.stats.userShots += 1;
+      if (chosenOpt?.actionKind === 'pass' || chosenOpt?.actionKind === 'dribble') {
+        st.stats.userTurnovers += 1;
+      }
     }
     if (outcome.opponentGoalDelta > 0) {
       st.stats.oppShots += 1;
@@ -2028,6 +2284,44 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     });
     const chosenOpt = activeDecision.options.find((o) => o.id === optionId) || activeDecision.options[0];
     const isSecondOpt = chosenOpt.id === activeDecision.options[1].id;
+
+    // Evaluate compliance with active touchline instruction
+    const curInstr = st.activeInstruction;
+    if (curInstr) {
+      const cautiousIds = new Set<ManagerInstructionId>([
+        'defend_deep_block',
+        'hold_possession_tempo',
+        'midfield_tackle_cautious',
+        'compact_wing_cover',
+        'counter_outlet_hold',
+        'disciplined_play',
+      ]);
+      const attackingIds = new Set<ManagerInstructionId>([
+        'high_press_front',
+        'crash_penalty_box',
+        'shoot_on_sight',
+        'overlap_attack_cross',
+        'all_out_vertical_pass',
+      ]);
+      if (cautiousIds.has(curInstr.id) && (chosenOpt.riskLevel === 'risky' || outcome.outcomeType === 'YELLOW')) {
+        registerNeglectStrike(
+          outcome.outcomeType === 'YELLOW'
+            ? 'เข้าปะทะรุนแรงจนโดนใบเหลืองทั้งที่โค้ชสั่งให้เล่นรัดกุม'
+            : 'เล่นจังหวะเสี่ยงเกินจำเป็นสวนทางคำสั่งรักษาทรงเกม',
+          activeDecision.minute
+        );
+      } else if (
+        attackingIds.has(curInstr.id) &&
+        chosenOpt.riskLevel === 'safe' &&
+        activeDecision.options.some((o) => o.riskLevel !== 'safe') &&
+        !outcome.success
+      ) {
+        registerNeglectStrike(
+          'เล่นประคองตัวเกินไปในจังหวะที่โค้ชสั่งเปิดเกมรุกกดดันคู่แข่ง',
+          activeDecision.minute
+        );
+      }
+    }
 
     setHoveredOptionId(null);
     const swapped = st.secondHalfSwapped;
@@ -2392,7 +2686,47 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     const finalOpp = opponentScore + extraOppGoals;
     const finalGoals = playerGoals + extraPlayerGoals;
     const finalAssists = playerAssists + extraPlayerAssists;
-    const finalRating = Number(Math.max(5.0, Math.min(10.0, rating + extraRating)).toFixed(1));
+    const baseFinalRating = Number(Math.max(5.0, Math.min(10.0, rating + extraRating)).toFixed(1));
+    const curInst = st.activeInstruction;
+    const instrEval = curInst
+      ? evaluateManagerInstructionProgress(curInst, {
+          rating: baseFinalRating,
+          playerGoals: finalGoals,
+          playerAssists: finalAssists,
+          goalsConceded: finalOpp,
+          teamScore: finalTeam,
+          opponentScore: finalOpp,
+          hasRedCard: st.stats.userReds > 0 || st.stats.playerReds > 0,
+          tacticalReport: {
+            shotsOnTarget: st.stats.userShotsOnTarget,
+            userShots: st.stats.userShots,
+            passesCompleted: st.stats.userPassesCompleted,
+            tacklesWon: st.stats.userTackles,
+            interceptions: st.stats.userInterceptions,
+            keyPasses: st.stats.userKeyPasses,
+            boxEntries: st.stats.userBoxEntries,
+            turnovers: st.stats.userTurnovers,
+            foulsCommitted: st.stats.userFoulsCommitted,
+            userYellows: st.stats.userYellows,
+            userReds: st.stats.userReds,
+            playerYellows: st.stats.playerYellows,
+            playerReds: st.stats.playerReds,
+            goalsConceded: finalOpp,
+            goalsConcededSinceSwitch: Math.max(0, finalOpp - st.goalsConcededAtInstrSwitch),
+            neglectStrikes: st.neglectStrikes,
+            subbedOffMinute: st.subbedOffMinute,
+            finalInstruction: curInst,
+          },
+          isClubCaptain: Boolean(plan.isClubCaptain),
+        })
+      : null;
+    const bonusRating =
+      instrEval?.completed && !st.instructionRatingApplied ? curInst?.ratingReward ?? 0.3 : 0;
+    const finalRating = Number(Math.max(5.0, Math.min(10.0, baseFinalRating + bonusRating)).toFixed(1));
+    if (bonusRating > 0) {
+      st.instructionRatingApplied = true;
+      setInstructionRatingApplied(true);
+    }
 
     setTeamScore(finalTeam);
     setOpponentScore(finalOpp);
@@ -2425,6 +2759,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
   const handleConfirmResult = () => {
     sfx.playTap();
+    const st = stateRef.current;
     const hasRedCard =
       matchStats.userReds > 0 ||
       matchStats.playerReds > 0 ||
@@ -2442,16 +2777,29 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       rating,
       events,
       hasRedCard,
-      halfTimeTactic: stateRef.current.half === 2 ? halfTimeTactic : 'balanced',
+      halfTimeTactic: st.half === 2 ? halfTimeTactic : 'balanced',
+      finalInstruction: st.activeInstruction ?? activeInstruction ?? plan.managerInstruction ?? null,
+      subbedOffMinute: st.subbedOffMinute ?? subbedOffMinute,
+      instructionRatingApplied: st.instructionRatingApplied || instructionRatingApplied,
       tacticalReport: {
         shotsOnTarget: matchStats.userShotsOnTarget,
+        userShots: matchStats.userShots,
         passesCompleted: matchStats.userPassesCompleted,
         tacklesWon: matchStats.userTackles,
+        interceptions: matchStats.userInterceptions,
+        keyPasses: matchStats.userKeyPasses,
+        boxEntries: matchStats.userBoxEntries,
+        turnovers: matchStats.userTurnovers,
+        foulsCommitted: matchStats.userFoulsCommitted,
         userYellows: matchStats.userYellows,
         userReds: matchStats.userReds,
         playerYellows: matchStats.playerYellows,
         playerReds: matchStats.playerReds,
         goalsConceded: opponentScore,
+        goalsConcededSinceSwitch: Math.max(0, opponentScore - st.goalsConcededAtInstrSwitch),
+        neglectStrikes: st.neglectStrikes,
+        subbedOffMinute: st.subbedOffMinute ?? subbedOffMinute,
+        finalInstruction: st.activeInstruction ?? activeInstruction ?? plan.managerInstruction ?? null,
       },
     });
   };
@@ -3686,7 +4034,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             null,
             st.ball.activePass?.targetIdx ?? null,
             st.captainShoutActive,
-            st.half === 2 ? st.halfTimeTactic : undefined
+            st.half === 2 ? st.halfTimeTactic : undefined,
+            st.activeInstruction?.pitchBehavior
           );
         }
         steerPlayersSmoothly(st.players, dt, 1.35);
@@ -3857,10 +4206,89 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           setEvents((prev) => [...prev, amb.event]);
         }
 
+        // If subbed off, skip remaining interactive user decisions automatically
+        if (st.subbedOffMinute !== null && st.nextDecisionIdx < plan.decisions.length) {
+          st.nextDecisionIdx = plan.decisions.length;
+        }
+
         const nextDecisionReady =
+          st.subbedOffMinute === null &&
           st.nextDecisionIdx < plan.decisions.length &&
           st.minuteFloat >= plan.decisions[st.nextDecisionIdx].minute &&
           (st.half === 2 || plan.decisions[st.nextDecisionIdx].minute <= 45);
+
+        // Dynamic context-based touchline instruction switch during live play
+        if (
+          st.subbedOffMinute === null &&
+          st.instructionSwitchCount < 2 &&
+          !nextDecisionReady &&
+          !st.setPiece &&
+          st.phase === 'playing'
+        ) {
+          const m = liveMetricsRef.current;
+          const minInt = Math.floor(st.minuteFloat);
+          const needLeadingSwitch =
+            minInt >= 65 &&
+            m.teamScore > m.opponentScore &&
+            !st.leadingSwitchDone &&
+            st.activeInstruction?.context !== 'leading_late';
+          const needTrailingSwitch =
+            minInt >= 28 &&
+            minInt <= 84 &&
+            m.teamScore < m.opponentScore &&
+            !st.trailingSwitchDone &&
+            st.activeInstruction?.context !== 'trailing';
+          const needDrawingSwitch =
+            minInt >= 58 &&
+            minInt <= 84 &&
+            m.teamScore === m.opponentScore &&
+            !st.drawingSwitchDone &&
+            Boolean(st.activeInstruction && st.activeInstruction.context !== 'drawing');
+
+          if (needLeadingSwitch || needTrailingSwitch || needDrawingSwitch) {
+            const nextInst = getDynamicTouchlineInstruction(save, {
+              minute: minInt,
+              teamScore: m.teamScore,
+              opponentScore: m.opponentScore,
+              excludeIds: st.instructionHistoryIds,
+              opponent: plan.opponent,
+            });
+            if (nextInst && nextInst.id !== st.activeInstruction?.id) {
+              st.activeInstruction = nextInst;
+              st.instructionHistoryIds.push(nextInst.id);
+              st.instructionSwitchCount += 1;
+              if (needLeadingSwitch) st.leadingSwitchDone = true;
+              if (needTrailingSwitch) st.trailingSwitchDone = true;
+              if (needDrawingSwitch) st.drawingSwitchDone = true;
+              st.goalsConcededAtInstrSwitch = m.opponentScore;
+              setActiveInstruction(nextInst);
+              setNeglectWarningText(null);
+              st.flash = {
+                text: 'คำสั่งใหม่ข้างสนาม!',
+                subText: nextInst.titleTh,
+                color: '#38BDF8',
+                ttl: 1.8,
+                maxTtl: 1.8,
+              };
+              showLiveBanner(
+                'spotlight',
+                'โค้ชตะโกนปรับแท็กติกข้างสนาม!',
+                `${nextInst.titleTh} — ${nextInst.conditionLabelTh}`,
+                '#38BDF8',
+                2100
+              );
+              setEvents((prev) => [
+                ...prev,
+                {
+                  minute: Math.min(90, Math.max(1, minInt)),
+                  type: 'KEY_PASS',
+                  text: `คำสั่งข้างสนาม (${minInt}'): โค้ชสั่ง "${nextInst.titleTh}" — ${nextInst.conditionLabelTh}`,
+                  isPlayerHighlight: true,
+                },
+              ]);
+            }
+          }
+        }
 
         const halfTimeReached =
           st.half === 1 &&
@@ -3938,15 +4366,15 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           setPhase('halftime');
           st.phase = 'halftime';
         } else if (fullTimeReached) {
-          if (st.pendingAmbientGoals.user > 0) {
-            const inc = st.pendingAmbientGoals.user;
+          const flushedUser = st.pendingAmbientGoals.user;
+          const flushedOpp = st.pendingAmbientGoals.opp;
+          if (flushedUser > 0) {
             st.pendingAmbientGoals.user = 0;
-            setTeamScore((s) => s + inc);
+            setTeamScore((s) => s + flushedUser);
           }
-          if (st.pendingAmbientGoals.opp > 0) {
-            const inc = st.pendingAmbientGoals.opp;
+          if (flushedOpp > 0) {
             st.pendingAmbientGoals.opp = 0;
-            setOpponentScore((s) => s + inc);
+            setOpponentScore((s) => s + flushedOpp);
           }
           st.ball.queuedLegs = [];
           setStoppageDisplay(null);
@@ -3954,6 +4382,53 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           setMatchStats({ ...st.stats });
 
           const metrics = liveMetricsRef.current;
+          const finalTeam = metrics.teamScore + flushedUser;
+          const finalOpp = metrics.opponentScore + flushedOpp;
+          const baseFinalRating = Number(Math.max(5.0, Math.min(10.0, metrics.rating)).toFixed(1));
+          const curInst = st.activeInstruction;
+          const instrEval = curInst
+            ? evaluateManagerInstructionProgress(curInst, {
+                rating: baseFinalRating,
+                playerGoals: metrics.playerGoals,
+                playerAssists: metrics.playerAssists,
+                goalsConceded: finalOpp,
+                teamScore: finalTeam,
+                opponentScore: finalOpp,
+                hasRedCard: st.stats.userReds > 0 || st.stats.playerReds > 0,
+                tacticalReport: {
+                  shotsOnTarget: st.stats.userShotsOnTarget,
+                  userShots: st.stats.userShots,
+                  passesCompleted: st.stats.userPassesCompleted,
+                  tacklesWon: st.stats.userTackles,
+                  interceptions: st.stats.userInterceptions,
+                  keyPasses: st.stats.userKeyPasses,
+                  boxEntries: st.stats.userBoxEntries,
+                  turnovers: st.stats.userTurnovers,
+                  foulsCommitted: st.stats.userFoulsCommitted,
+                  userYellows: st.stats.userYellows,
+                  userReds: st.stats.userReds,
+                  playerYellows: st.stats.playerYellows,
+                  playerReds: st.stats.playerReds,
+                  goalsConceded: finalOpp,
+                  goalsConcededSinceSwitch: Math.max(0, finalOpp - st.goalsConcededAtInstrSwitch),
+                  neglectStrikes: st.neglectStrikes,
+                  subbedOffMinute: st.subbedOffMinute,
+                  finalInstruction: curInst,
+                },
+                isClubCaptain: Boolean(plan.isClubCaptain),
+              })
+            : null;
+          const bonusRating =
+            instrEval?.completed && !st.instructionRatingApplied ? curInst?.ratingReward ?? 0.3 : 0;
+          const finalRating = Number(
+            Math.max(5.0, Math.min(10.0, baseFinalRating + bonusRating)).toFixed(1)
+          );
+          if (bonusRating > 0) {
+            st.instructionRatingApplied = true;
+            setInstructionRatingApplied(true);
+            setRating(finalRating);
+          }
+
           st.minuteFloat = 90;
           setMinute(90);
           sfx.playWhistle('fulltime');
@@ -3962,7 +4437,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             {
               minute: 90,
               type: 'FULLTIME',
-              text: `หมดเวลาการแข่งขัน! ${plan.club.name} ${metrics.teamScore} - ${metrics.opponentScore} ${plan.opponent.name} (เรตติ้งของคุณ: ${metrics.rating})`,
+              text: `หมดเวลาการแข่งขัน! ${plan.club.name} ${finalTeam} - ${finalOpp} ${plan.opponent.name} (เรตติ้งของคุณ: ${finalRating})`,
               isPlayerHighlight: false,
             },
           ]);
@@ -4098,7 +4573,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   sp.attackingSide,
                   isUserAtt ? plan.teamTactic : plan.opponentTactic,
                   swapped,
-                  true
+                  true,
+                  st.half === 2 ? st.halfTimeTactic : undefined,
+                  isUserAtt ? st.activeInstruction?.pitchBehavior : null
                 );
                 const receiver = st.players[targetIdx];
                 if (receiver) {
@@ -4199,12 +4676,16 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                       ? -0.05
                       : 0.02
                     : 0;
+                const tlFoulMult =
+                  def.side === 'user' && st.activeInstruction?.pitchBehavior
+                    ? st.activeInstruction.pitchBehavior.foulRiskMultiplier
+                    : 1;
                 const roll = Math.random();
                 const cleanThreshold = Math.max(
                   0.32,
                   Math.min(0.72, 0.48 + statDiff + shoutDefBonus + htDefShift)
                 );
-                const foulThreshold = cleanThreshold + 0.27;
+                const foulThreshold = Math.min(0.95, cleanThreshold + 0.27 * tlFoulMult);
                 const eventMin = Math.min(halfBase, Math.floor(st.minuteFloat));
 
                 if (roll < cleanThreshold) {
@@ -4212,8 +4693,12 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   sfx.playKick();
                   st.possession = def.side;
                   st.ball.carrierIdx = nearestDefIdx;
-                  if (def.side === 'user') st.stats.userTackles += 1;
-                  else st.stats.oppTackles += 1;
+                  if (def.side === 'user') {
+                    st.stats.userTackles += 1;
+                    if (def.isUser) st.stats.userInterceptions += 1;
+                  } else {
+                    st.stats.oppTackles += 1;
+                  }
                   setMatchStats({ ...st.stats });
 
                   st.rings.push({
@@ -4237,7 +4722,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                     def.side === 'user' ? plan.teamTactic : plan.opponentTactic,
                     swapped,
                     true,
-                    st.half === 2 ? st.halfTimeTactic : undefined
+                    st.half === 2 ? st.halfTimeTactic : undefined,
+                    def.side === 'user' ? st.activeInstruction?.pitchBehavior : null
                   );
                   const counterRec = st.players[counterTarget];
                   if (counterRec) {
@@ -4261,8 +4747,12 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   sfx.playFoul();
                   triggerShake(3.1, 0.22);
 
-                  if (def.side === 'user') st.stats.userFouls += 1;
-                  else st.stats.oppFouls += 1;
+                  if (def.side === 'user') {
+                    st.stats.userFouls += 1;
+                    if (def.isUser) st.stats.userFoulsCommitted += 1;
+                  } else {
+                    st.stats.oppFouls += 1;
+                  }
                   st.halfIncidentPoints += 0.35;
 
                   const cardRoll = Math.random();
@@ -4293,6 +4783,22 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                       if (def.side === 'user') st.stats.userReds += 1;
                       else st.stats.oppReds += 1;
                       if (def.isUser) st.stats.playerReds += 1;
+                    }
+                    if (def.isUser && st.activeInstruction) {
+                      const cautiousSet = new Set<ManagerInstructionId>([
+                        'defend_deep_block',
+                        'hold_possession_tempo',
+                        'midfield_tackle_cautious',
+                        'compact_wing_cover',
+                        'counter_outlet_hold',
+                        'disciplined_play',
+                      ]);
+                      if (cautiousSet.has(st.activeInstruction.id)) {
+                        registerNeglectStrike(
+                          'เข้าสกัดพลาดจนโดนใบเตือนสวนทางคำสั่งโค้ช',
+                          eventMin
+                        );
+                      }
                     }
                   }
 
@@ -4446,6 +4952,25 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 // Open-play mini tackle/interception effect on possession turnover
                 if (turnoverChallenge) {
                   const prevCarrier = st.players[st.ball.carrierIdx];
+                  if (prevCarrier?.isUser) {
+                    st.stats.userTurnovers += 1;
+                    const possessionOrderIds = new Set<ManagerInstructionId>([
+                      'hold_possession_tempo',
+                      'counter_outlet_hold',
+                      'disciplined_play',
+                    ]);
+                    if (
+                      st.activeInstruction &&
+                      possessionOrderIds.has(st.activeInstruction.id) &&
+                      st.stats.userTurnovers >= 3 &&
+                      st.stats.userTurnovers % 2 === 1
+                    ) {
+                      registerNeglectStrike(
+                        `เสียการครองบอลแล้ว ${st.stats.userTurnovers} ครั้ง ทั้งที่โค้ชกำชับให้เก็บบอลแน่นอน`,
+                        Math.floor(st.minuteFloat)
+                      );
+                    }
+                  }
                   const winningDef = st.players
                     .map((p, idx) => ({ p, idx, d: Math.hypot(p.x - st.ball.x, p.y - st.ball.y) }))
                     .filter(({ p }) => p.side === nextSide && p.role !== 'gk' && !p.sentOff)
@@ -4454,6 +4979,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   if (winningDef) {
                     // Always transfer carrier to the winning side so passes never originate from the losing side
                     st.ball.carrierIdx = winningDef.idx;
+                    if (winningDef.p.isUser) {
+                      st.stats.userInterceptions += 1;
+                    }
                     if (winningDef.d < 0.24) {
                       winningDef.p.vx += (st.ball.x - winningDef.p.x) * 3.2;
                       winningDef.p.vy += (st.ball.y - winningDef.p.y) * 3.2;
@@ -4482,7 +5010,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   activeTactic,
                   swapped,
                   false,
-                  st.half === 2 ? st.halfTimeTactic : undefined
+                  st.half === 2 ? st.halfTimeTactic : undefined,
+                  nextSide === 'user' ? st.activeInstruction?.pitchBehavior : null
                 );
                 const receiver = st.players[targetIdx];
                 if (receiver) {
@@ -4508,10 +5037,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                       ? -0.04
                       : 0.04
                     : 0;
+                const tlDribbleMult =
+                  nextSide === 'user' && st.activeInstruction?.pitchBehavior
+                    ? st.activeInstruction.pitchBehavior.dribbleTimerMultiplier
+                    : 1;
                 const tempoBase =
                   (activeTactic === 'possession' ? 0.38 : activeTactic === 'high_press' ? 0.44 : 0.54) +
                   htTempoShift;
-                st.ball.dribbleTimer = Math.max(0.24, tempoBase + Math.random() * 0.4);
+                st.ball.dribbleTimer = Math.max(0.22, (tempoBase + Math.random() * 0.4) * tlDribbleMult);
               }
             }
           } else {
@@ -4539,6 +5072,19 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             };
           }
 
+          // Track user box entries organically on the 2D pitch
+          const userPitchPlayer = st.players.find((p) => p.isUser);
+          if (
+            userPitchPlayer &&
+            !st.setPiece &&
+            st.minuteFloat - st.lastBoxEntryMin >= 6 &&
+            toCanonX(userPitchPlayer.x, swapped) >= 0.78 &&
+            Math.abs(toCanonY(userPitchPlayer.y, swapped) - 0.5) <= 0.24
+          ) {
+            st.lastBoxEntryMin = st.minuteFloat;
+            st.stats.userBoxEntries += 1;
+          }
+
           updateTeamShapeTargets(
             st.players,
             st.ball.x,
@@ -4552,7 +5098,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             upcomingHint,
             st.ball.activePass?.targetIdx ?? null,
             captainShoutActiveNow,
-            st.half === 2 ? st.halfTimeTactic : undefined
+            st.half === 2 ? st.halfTimeTactic : undefined,
+            st.activeInstruction?.pitchBehavior
           );
           if (st.celebration) {
             updateCelebrationTargets(st.players, st.celebration, st.simClock);
@@ -4590,8 +5137,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     effectiveProfile,
     oppKit,
     plan,
+    registerNeglectStrike,
     resetBallToCenterKickoff,
     resumeFromOutcome,
+    save,
+    showLiveBanner,
     spawnSparks,
     triggerGoalEffects,
     triggerShake,
@@ -4763,6 +5313,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               {player.nextMatchPressure && (
                 <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-amber-500/20 border border-amber-400/50 text-[10px] font-bold text-amber-300 shrink-0">
                   แรงกดดันสื่อ
+                </span>
+              )}
+              {player.nextMatchBenchRisk && (
+                <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-rose-500/20 border border-rose-400/50 text-[10px] font-bold text-rose-300 shrink-0">
+                  โค้ชจับตาหลังสัมภาษณ์
                 </span>
               )}
               <div className="text-slate-300 truncate min-w-0 flex items-center gap-1.5">
@@ -5321,48 +5876,100 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               </div>
             )}
 
-            {plan.managerInstruction && (() => {
-              const inst = plan.managerInstruction;
-              const liveDone =
-                inst.id === 'half_space_finish'
-                  ? playerGoals >= 1 || matchStats.userShotsOnTarget >= 3
-                  : inst.id === 'midfield_tempo'
-                  ? matchStats.userPassesCompleted >= 12 && rating >= 7.5
-                  : inst.id === 'high_press_defend'
-                  ? matchStats.userTackles >= 2 && opponentScore <= 1
-                  : matchStats.playerYellows === 0 && matchStats.playerReds === 0;
-              const liveProgress =
-                inst.id === 'half_space_finish'
-                  ? `เข้ากรอบ ${matchStats.userShotsOnTarget}/3 · ยิง ${playerGoals} ประตู`
-                  : inst.id === 'midfield_tempo'
-                  ? `จ่ายสำเร็จ ${matchStats.userPassesCompleted}/12 · เรตติ้ง ${rating.toFixed(1)}/7.5`
-                  : inst.id === 'high_press_defend'
-                  ? `สกัด ${matchStats.userTackles}/2 · เสีย ${opponentScore}/1 ประตู`
-                  : `ใบเหลือง ${matchStats.playerYellows} · ใบแดง ${matchStats.playerReds}`;
+            {activeInstruction && (() => {
+              const inst = activeInstruction;
+              const st = stateRef.current;
+              const liveEval = evaluateManagerInstructionProgress(inst, {
+                rating,
+                playerGoals,
+                playerAssists,
+                goalsConceded: opponentScore,
+                teamScore,
+                opponentScore,
+                hasRedCard: matchStats.userReds > 0 || matchStats.playerReds > 0,
+                tacticalReport: {
+                  shotsOnTarget: matchStats.userShotsOnTarget,
+                  userShots: matchStats.userShots,
+                  passesCompleted: matchStats.userPassesCompleted,
+                  tacklesWon: matchStats.userTackles,
+                  interceptions: matchStats.userInterceptions,
+                  keyPasses: matchStats.userKeyPasses,
+                  boxEntries: matchStats.userBoxEntries,
+                  turnovers: matchStats.userTurnovers,
+                  foulsCommitted: matchStats.userFoulsCommitted,
+                  userYellows: matchStats.userYellows,
+                  userReds: matchStats.userReds,
+                  playerYellows: matchStats.playerYellows,
+                  playerReds: matchStats.playerReds,
+                  goalsConceded: opponentScore,
+                  goalsConcededSinceSwitch: Math.max(0, opponentScore - st.goalsConcededAtInstrSwitch),
+                  neglectStrikes: st.neglectStrikes,
+                  subbedOffMinute,
+                  finalInstruction: inst,
+                },
+                isClubCaptain: Boolean(plan.isClubCaptain),
+              });
+              const liveDone = liveEval.completed;
+              const liveWarn = liveEval.violated || Boolean(neglectWarningText) || Boolean(subbedOffMinute);
+              const ctxTag =
+                inst.context === 'leading_late'
+                  ? 'นำอยู่ 65+'
+                  : inst.context === 'trailing'
+                  ? 'กำลังตามหลัง'
+                  : 'คุมทรงเกม';
               return (
                 <div
                   className={`rounded-xl border p-3.5 space-y-1.5 text-xs ${
-                    liveDone
+                    subbedOffMinute
+                      ? 'bg-rose-950/35 border-rose-500/60'
+                      : liveDone
                       ? 'bg-emerald-950/35 border-emerald-500/60'
+                      : liveWarn
+                      ? 'bg-amber-950/30 border-amber-500/55'
                       : 'bg-[#15202B] border-slate-800'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-emerald-300">
+                    <span
+                      className={`inline-flex items-center gap-1.5 font-bold ${
+                        subbedOffMinute
+                          ? 'text-rose-300'
+                          : liveDone
+                          ? 'text-emerald-300'
+                          : liveWarn
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                      }`}
+                    >
                       <Target className="w-3.5 h-3.5 shrink-0" />
-                      คำสั่งจากโค้ชข้างสนาม
+                      คำสั่งโค้ชข้างสนาม · {ctxTag}
                     </span>
                     <span
                       className={`font-mono-num font-bold text-[11px] ${
-                        liveDone ? 'text-emerald-300' : 'text-amber-300'
+                        subbedOffMinute
+                          ? 'text-rose-300'
+                          : liveDone
+                          ? 'text-emerald-300'
+                          : 'text-amber-300'
                       }`}
                     >
-                      {liveDone ? 'ตามเป้าแล้ว' : `+${inst.trustReward} Trust`}
+                      {subbedOffMinute
+                        ? `ถูกถอด น.${subbedOffMinute}'`
+                        : liveDone
+                        ? `ตามเป้า (+${inst.trustReward} Trust · +${(inst.ratingReward ?? 0.3).toFixed(1)} เรตติ้ง)`
+                        : `+${inst.trustReward} Trust · +${(inst.ratingReward ?? 0.3).toFixed(1)}`}
                     </span>
                   </div>
                   <div className="font-bold text-white">{inst.titleTh}</div>
                   <div className="text-[11px] text-slate-300">{inst.conditionLabelTh}</div>
-                  <div className="font-mono-num text-[11px] text-sky-300 pt-0.5">{liveProgress}</div>
+                  <div className="font-mono-num text-[11px] text-sky-300 pt-0.5">
+                    {liveEval.progressSummaryTh}
+                  </div>
+                  {neglectWarningText && (
+                    <div className="text-[11px] font-semibold text-amber-300 pt-0.5">
+                      {neglectWarningText}
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -5389,6 +5996,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                           ? 'text-emerald-300 font-semibold'
                           : ev.type === 'ASSIST' || ev.type === 'SAVE' || ev.type === 'TACKLE'
                           ? 'text-sky-300'
+                          : ev.type === 'SUB'
+                          ? 'text-rose-300 font-semibold'
                           : ev.type === 'YELLOW' || ev.type === 'CHANCE'
                           ? 'text-amber-300'
                           : 'text-slate-300'
