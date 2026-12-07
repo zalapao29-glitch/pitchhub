@@ -298,6 +298,13 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const shownCeremonyIdRef = useRef<string | null>(null);
   const shownCaptaincyIdRef = useRef<string | null>(null);
   const pendingIntlCampSummaryOpenRef = useRef(false);
+  const matchCompleteLockRef = useRef(false);
+
+  useEffect(() => {
+    if (activeLiveMatch) {
+      matchCompleteLockRef.current = false;
+    }
+  }, [activeLiveMatch]);
 
   // Transfer request modal state
   const [showRequestModal, setShowRequestModal] = useState(false);
@@ -1170,6 +1177,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   };
 
   const handleCompleteLiveMatch = (summary: InteractiveMatchSummary) => {
+    if (matchCompleteLockRef.current || !activeLiveMatch) return;
+    matchCompleteLockRef.current = true;
     if (summary.plan.isPreSeasonTrial) {
       const nextSave = commitPreSeasonTrialMatch(save, summary);
       setActiveLiveMatch(null);

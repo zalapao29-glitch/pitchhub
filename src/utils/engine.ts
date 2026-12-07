@@ -4666,7 +4666,7 @@ function advanceAllLeagueStandings(
     const leagueTotalMatches = getLeagueTotalMatches(league.id);
     const maxPlayedInLeague = Math.max(0, ...rows.map((r) => r.played));
 
-    if (maxPlayedInLeague >= leagueTotalMatches || week > leagueTotalMatches) {
+    if (maxPlayedInLeague >= leagueTotalMatches || week > leagueTotalMatches || maxPlayedInLeague >= week) {
       next[league.id] = sortStandingsRows(rows);
       continue;
     }
@@ -4790,17 +4790,29 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
 
     const pendingInterview = generatePostMatchInterview(save, injuryMatch);
 
+    const advancedInjurySave = advanceCalendar({
+      ...save,
+      player: nextPlayer,
+      standingsByLeague: nextStandings,
+      lastMatch: injuryMatch,
+      bankBalance: save.bankBalance + computeNetWeeklyWage(contract.wageWeekly, save.personalAgent).netWage,
+      pendingInterview,
+      careerRival: advanceCareerRivalMatchWeek(save),
+    });
+    const syncedInjurySave: CareerSave =
+      advancedInjurySave.season === save.season && advancedInjurySave.lastMatch
+        ? {
+            ...advancedInjurySave,
+            lastMatch: {
+              ...advancedInjurySave.lastMatch,
+              fatigueAfter: advancedInjurySave.player.fatigue,
+            },
+          }
+        : advancedInjurySave;
+
     return evaluateObjectiveProgress(
-      advanceCalendar({
-        ...save,
-        player: nextPlayer,
-        standingsByLeague: nextStandings,
-        lastMatch: injuryMatch,
-        bankBalance: save.bankBalance + computeNetWeeklyWage(contract.wageWeekly, save.personalAgent).netWage,
-        pendingInterview,
-        careerRival: advanceCareerRivalMatchWeek(save),
-      }),
-      { kind: 'MATCH', match: injuryMatch }
+      syncedInjurySave,
+      { kind: 'MATCH', match: syncedInjurySave.lastMatch ?? injuryMatch }
     );
   }
 
@@ -4891,21 +4903,33 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
 
     const pendingInterview = generatePostMatchInterview(save, benchedMatch);
 
+    const advancedBenchedSave = advanceCalendar({
+      ...save,
+      player: nextPlayer,
+      contract: {
+        ...contract,
+        managerRelation: clamp((contract.managerRelation ?? 25) + 1, 0, 100),
+      },
+      standingsByLeague: nextStandings,
+      lastMatch: benchedMatch,
+      bankBalance: save.bankBalance + computeNetWeeklyWage(contract.wageWeekly, save.personalAgent).netWage,
+      pendingInterview,
+      careerRival: advanceCareerRivalMatchWeek(save),
+    });
+    const syncedBenchedSave: CareerSave =
+      advancedBenchedSave.season === save.season && advancedBenchedSave.lastMatch
+        ? {
+            ...advancedBenchedSave,
+            lastMatch: {
+              ...advancedBenchedSave.lastMatch,
+              fatigueAfter: advancedBenchedSave.player.fatigue,
+            },
+          }
+        : advancedBenchedSave;
+
     return evaluateObjectiveProgress(
-      advanceCalendar({
-        ...save,
-        player: nextPlayer,
-        contract: {
-          ...contract,
-          managerRelation: clamp((contract.managerRelation ?? 25) + 1, 0, 100),
-        },
-        standingsByLeague: nextStandings,
-        lastMatch: benchedMatch,
-        bankBalance: save.bankBalance + computeNetWeeklyWage(contract.wageWeekly, save.personalAgent).netWage,
-        pendingInterview,
-        careerRival: advanceCareerRivalMatchWeek(save),
-      }),
-      { kind: 'MATCH', match: benchedMatch }
+      syncedBenchedSave,
+      { kind: 'MATCH', match: syncedBenchedSave.lastMatch ?? benchedMatch }
     );
   }
 
@@ -5093,6 +5117,18 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
   });
 }
 
+function getPlayedMinutesFatigueScale(
+  startsOnBench?: boolean,
+  subOnMinute?: number,
+  subbedOffMinute?: number | null
+): number {
+  if (!startsOnBench && subbedOffMinute == null) return 1;
+  const startMin = startsOnBench ? clamp(subOnMinute ?? 65, 1, 88) : 0;
+  const endMin = subbedOffMinute != null ? clamp(subbedOffMinute, startMin + 1, 90) : 90;
+  const mins = clamp(endMin - startMin, 1, 90);
+  return clamp(mins / 90, 0.25, 1);
+}
+
 function finalizePlayedMatch(
   save: CareerSave,
   params: {
@@ -5113,6 +5149,7 @@ function finalizePlayedMatch(
     instructionRatingApplied?: boolean;
     startsOnBench?: boolean;
     subOnMinute?: number;
+    subbedOffMinute?: number | null;
     matchInjuryWeeks?: number;
   }
 ): CareerSave {
@@ -5209,12 +5246,21 @@ function finalizePlayedMatch(
   const adaptationFatigueCut = player.lateCareerAdaptation?.postMatchFatigueReduction ?? 0;
   const nextOvr = calculateOvr(nextStats, player.primaryPos);
   const moraleShift = teamScore > opponentScore ? 2 : teamScore === opponentScore ? 1 : -3;
-  const subFatigueReduction = params.startsOnBench ? 3 : 0;
+  const playedMinutesScale = getPlayedMinutesFatigueScale(
+    params.startsOnBench,
+    params.subOnMinute,
+    params.subbedOffMinute ?? params.tacticalReport?.subbedOffMinute
+  );
+  const rawMatchExertion = Math.max(
+    1,
+    Math.round(
+      ((contract.role === 'Key Player' ? 12 : contract.role === 'Starter' ? 10 : 8) - 4) *
+        playedMinutesScale
+    )
+  );
   const nextFatigue = clamp(
     player.fatigue +
-      (contract.role === 'Key Player' ? 12 : contract.role === 'Starter' ? 10 : 8) -
-      4 -
-      subFatigueReduction +
+      rawMatchExertion +
       veteranFatiguePenalty +
       tacticFatigueDelta -
       staffSummary.postMatchFatigueReduction -
@@ -5494,31 +5540,43 @@ function finalizePlayedMatch(
   const pendingInterview = pressQuestion ? null : generatePostMatchInterview(save, matchResult);
   const nextRival = advanceCareerRivalMatchWeek(save);
 
+  const calendarAdvanced = advanceCalendar({
+    ...save,
+    player: updatedPlayer,
+    contract: {
+      ...contract,
+      managerTrust: nextManagerTrust,
+      managerRelation: nextManagerRelation,
+      boardRelation: nextBoardRelation,
+      tacticalFreedomUnlocked:
+        Boolean(contract.tacticalFreedomUnlocked) || nextManagerTrust >= 100,
+    },
+    standingsByLeague: nextStandings,
+    lastMatch: matchResult,
+    careerLogs: [...expiredGearLogs, ...logEntries, ...save.careerLogs].slice(0, 60),
+    bankBalance:
+      save.bankBalance +
+      computeNetWeeklyWage(contract.wageWeekly, save.personalAgent).netWage +
+      bonusEarned,
+    clubSquad: updatedSquad,
+    pendingInterview,
+    pendingInjuryEvent: postMatchPendingInjury,
+    careerRival: nextRival,
+  });
+  const syncedCalendarSave: CareerSave =
+    calendarAdvanced.season === save.season && calendarAdvanced.lastMatch
+      ? {
+          ...calendarAdvanced,
+          lastMatch: {
+            ...calendarAdvanced.lastMatch,
+            fatigueAfter: calendarAdvanced.player.fatigue,
+          },
+        }
+      : calendarAdvanced;
+
   let postMatchSave = evaluateObjectiveProgress(
-    advanceCalendar({
-      ...save,
-      player: updatedPlayer,
-      contract: {
-        ...contract,
-        managerTrust: nextManagerTrust,
-        managerRelation: nextManagerRelation,
-        boardRelation: nextBoardRelation,
-        tacticalFreedomUnlocked:
-          Boolean(contract.tacticalFreedomUnlocked) || nextManagerTrust >= 100,
-      },
-      standingsByLeague: nextStandings,
-      lastMatch: matchResult,
-      careerLogs: [...expiredGearLogs, ...logEntries, ...save.careerLogs].slice(0, 60),
-      bankBalance:
-        save.bankBalance +
-        computeNetWeeklyWage(contract.wageWeekly, save.personalAgent).netWage +
-        bonusEarned,
-      clubSquad: updatedSquad,
-      pendingInterview,
-      pendingInjuryEvent: postMatchPendingInjury,
-      careerRival: nextRival,
-    }),
-    { kind: 'MATCH', match: matchResult }
+    syncedCalendarSave,
+    { kind: 'MATCH', match: syncedCalendarSave.lastMatch ?? matchResult }
   );
 
   const sponsorBase = postMatchSave.lastMatch?.sponsorReport;
@@ -6078,22 +6136,34 @@ export function prepareLiveMatch(
 
     const pendingInterview = generatePostMatchInterview(save, benchedMatch);
 
+    const advancedLiveBenchSave = advanceCalendar({
+      ...save,
+      player: nextPlayer,
+      contract: {
+        ...save.contract,
+        managerRelation: clamp(managerRel + 1, 0, 100),
+      },
+      standingsByLeague: nextStandings,
+      lastMatch: benchedMatch,
+      bankBalance: save.bankBalance + computeNetWeeklyWage(save.contract.wageWeekly, save.personalAgent).netWage,
+      pendingInterview,
+    });
+    const syncedLiveBenchSave: CareerSave =
+      advancedLiveBenchSave.season === save.season && advancedLiveBenchSave.lastMatch
+        ? {
+            ...advancedLiveBenchSave,
+            lastMatch: {
+              ...advancedLiveBenchSave.lastMatch,
+              fatigueAfter: advancedLiveBenchSave.player.fatigue,
+            },
+          }
+        : advancedLiveBenchSave;
+
     return {
       mode: 'direct',
       nextSave: evaluateObjectiveProgress(
-        advanceCalendar({
-          ...save,
-          player: nextPlayer,
-          contract: {
-            ...save.contract,
-            managerRelation: clamp(managerRel + 1, 0, 100),
-          },
-          standingsByLeague: nextStandings,
-          lastMatch: benchedMatch,
-          bankBalance: save.bankBalance + computeNetWeeklyWage(save.contract.wageWeekly, save.personalAgent).netWage,
-          pendingInterview,
-        }),
-        { kind: 'MATCH', match: benchedMatch }
+        syncedLiveBenchSave,
+        { kind: 'MATCH', match: syncedLiveBenchSave.lastMatch ?? benchedMatch }
       ),
     };
   }
@@ -6780,6 +6850,7 @@ export function commitInteractiveMatch(
     instructionRatingApplied: summary.instructionRatingApplied,
     startsOnBench: plan.startsOnBench,
     subOnMinute: plan.subOnMinute,
+    subbedOffMinute: summary.subbedOffMinute ?? summary.tacticalReport?.subbedOffMinute,
     matchInjuryWeeks: summary.matchInjuryWeeks,
   });
 }
@@ -14197,7 +14268,7 @@ export function commitNationalTeamMatch(
   const finalRating = Number(Math.max(5.0, Math.min(10.0, rating)).toFixed(1));
   const idx = camp.currentFixtureIndex;
   const currentFx = camp.fixtures[idx];
-  if (!currentFx) return save;
+  if (!currentFx || currentFx.played) return save;
 
   const currentStage = camp.currentStage ?? (camp.isKnockout && !camp.groupStandings ? 'sf' : 'group');
   const isKnockoutMatch = currentStage !== 'group';
@@ -14269,23 +14340,27 @@ export function commitNationalTeamMatch(
     const rowMap = new Map<string, NationalTeamGroupRow>(
       nextGroupStandings.map((r) => [r.countryCode, r])
     );
-    applyMatchToGroupMap(
-      rowMap,
-      camp.countryCode,
-      currentFx.opponentCountryCode,
-      teamScore,
-      opponentScore
-    );
+    if ((rowMap.get(camp.countryCode)?.played ?? 0) <= idx) {
+      applyMatchToGroupMap(
+        rowMap,
+        camp.countryCode,
+        currentFx.opponentCountryCode,
+        teamScore,
+        opponentScore
+      );
+    }
 
     // Simulate the parallel match in the 4-team group so all 4 teams stay synced
     const opponentsInOrder = updatedFixtures.slice(0, 3).map((f) => f.opponentCountryCode);
     const otherOppCodes = opponentsInOrder.filter((c) => c !== currentFx.opponentCountryCode);
     if (otherOppCodes.length === 2) {
       const [cA, cB] = otherOppCodes;
-      const rA = rowMap.get(cA)?.rating ?? 72;
-      const rB = rowMap.get(cB)?.rating ?? 72;
-      const simOther = simulateNationalNeutralScore(rA, rB, false);
-      applyMatchToGroupMap(rowMap, cA, cB, simOther.scoreA, simOther.scoreB);
+      if ((rowMap.get(cA)?.played ?? 0) <= idx && (rowMap.get(cB)?.played ?? 0) <= idx) {
+        const rA = rowMap.get(cA)?.rating ?? 72;
+        const rB = rowMap.get(cB)?.rating ?? 72;
+        const simOther = simulateNationalNeutralScore(rA, rB, false);
+        applyMatchToGroupMap(rowMap, cA, cB, simOther.scoreA, simOther.scoreB);
+      }
     }
 
     nextGroupStandings = sortNationalGroupRows(Array.from(rowMap.values()));
@@ -14654,9 +14729,15 @@ export function commitNationalTeamMatch(
   const longevitySummary = getLongevitySummary(player);
   const veteranFatiguePenalty = getVeteranFatiguePenalty(player);
   const adaptationFatigueCut = player.lateCareerAdaptation?.postMatchFatigueReduction ?? 0;
+  const intlMinutesScale = getPlayedMinutesFatigueScale(
+    plan.startsOnBench,
+    plan.subOnMinute,
+    summary.subbedOffMinute ?? summary.tacticalReport?.subbedOffMinute
+  );
+  const intlExertion = Math.max(2, Math.round(9 * intlMinutesScale));
   const nextFatigue = clamp(
     player.fatigue +
-      9 +
+      intlExertion +
       veteranFatiguePenalty -
       staffSummary.postMatchFatigueReduction -
       longevitySummary.postMatchFatigueReduction -
@@ -14672,12 +14753,43 @@ export function commitNationalTeamMatch(
   );
   const nextReputation = clamp((player.reputation ?? 40) + repBonus, 0, 100);
 
+  const isFinalKnockoutMatch = currentStage === 'final' && camp.isKnockout;
+  const intlAppearanceAndResultBonus =
+    Math.round(
+      ((wonMatch ? 6000 : teamScore === opponentScore ? 3500 : 1500) * (isSenior ? 1.5 : 1) +
+        playerGoals * (isSenior ? 3000 : 1800)) /
+        100
+    ) * 100;
+  const intlStageOrTitleBonus = wonTournament
+    ? camp.tournamentId === 'world_cup'
+      ? 120000
+      : isSenior
+      ? 55000
+      : 30000
+    : isFinalKnockoutMatch
+    ? camp.tournamentId === 'world_cup'
+      ? 50000
+      : isSenior
+      ? 24000
+      : 12000
+    : isKnockoutMatch && wonMatch
+    ? isSenior
+      ? 18000
+      : 10000
+    : !camp.hasKnockoutStage &&
+      campFinished &&
+      worldCupQualifiedGain &&
+      !prevIntl.worldCupQualified
+    ? 25000
+    : 0;
+  const intlMatchBonus = intlAppearanceAndResultBonus + intlStageOrTitleBonus;
+
   const matchLog: CareerLogEntry = {
     id: `nt_m_${save.season}_${save.week}_${idx}_${Date.now()}`,
     season: save.season,
     week: save.week,
     type: 'NATIONAL',
-    text: `${camp.tournamentNameTh} (${currentFx.roundLabel}): ${camp.teamNameTh} ${teamScore}-${opponentScore}${decidedByPenalties ? (wonMatch ? ' (ชนะจุดโทษ)' : ' (แพ้จุดโทษ)') : ''} ${currentFx.opponentNameTh} | ยิง ${playerGoals} จ่าย ${playerAssists} (เรต ${finalRating})`,
+    text: `${camp.tournamentNameTh} (${currentFx.roundLabel}): ${camp.teamNameTh} ${teamScore}-${opponentScore}${decidedByPenalties ? (wonMatch ? ' (ชนะจุดโทษ)' : ' (แพ้จุดโทษ)') : ''} ${currentFx.opponentNameTh} | ยิง ${playerGoals} จ่าย ${playerAssists} (เรต ${finalRating}) +€${intlMatchBonus.toLocaleString()}`,
   };
 
   const logs = [matchLog, ...save.careerLogs];
@@ -14733,8 +14845,11 @@ export function commitNationalTeamMatch(
     ovrAfter: player.ovr,
     fatigueAfter: nextFatigue,
     moraleAfter: nextMorale,
+    bonusEarned: intlMatchBonus,
     spotlightTitle: competitionLabel,
-    spotlightMetExpectation: wonMatch,
+    spotlightMetExpectation:
+      wonMatch || (currentStage === 'group' && teamScore === opponentScore && finalRating >= 7.2),
+    spotlightBonusEarned: intlMatchBonus,
     competitionLabel,
     isInternational: true,
     hasRedCard,
@@ -14782,6 +14897,7 @@ export function commitNationalTeamMatch(
       nextMatchPressure: false,
       nextMatchBenchRisk: false,
     },
+    bankBalance: save.bankBalance + intlMatchBonus,
     lastMatch: intlMatchResult,
     activeIntlCallup: campFinished ? null : completedCampSnapshot,
     lastIntlCampResult: campFinished ? completedCampSnapshot : save.lastIntlCampResult,
@@ -15766,6 +15882,7 @@ export function commitEuropeanMatch(
 ): CareerSave {
   const pending = save.pendingEuropeanMatch;
   if (!pending || !save.europeanCompetitions) {
+    if (summary.plan.isEuropeanCup) return save;
     return commitInteractiveMatch(save, summary);
   }
 
@@ -15814,6 +15931,10 @@ export function commitEuropeanMatch(
   const targetComp = isChampCup
     ? save.europeanCompetitions.championsCup
     : save.europeanCompetitions.europaCup;
+
+  if (pending.roundIndex < targetComp.completedRounds) {
+    return save;
+  }
 
   const updatedComp = simulateEuropeanRound(targetComp, pending.roundIndex, {
     clubId: club.id,
@@ -15925,9 +16046,11 @@ export function commitEuropeanMatch(
 
   const motm = finalRating >= 8.4 || (playerGoals >= 2 && wonMatch);
   const winPrizeBonus = wonMatch ? (isChampCup ? 10000 : 6000) : 0;
+  const euroChampionBonus = wonEuropeanTitle ? (isChampCup ? 100000 : 50000) : 0;
   const totalEuroMoney =
     pending.bonusMoney +
     winPrizeBonus +
+    euroChampionBonus +
     (contract.appearanceBonus ?? 0) +
     playerGoals * (contract.goalBonus ?? 0);
   const repGain = Math.min(
@@ -15939,9 +16062,15 @@ export function commitEuropeanMatch(
   const longevitySummary = getLongevitySummary(player);
   const veteranFatiguePenalty = getVeteranFatiguePenalty(player);
   const adaptationFatigueCut = player.lateCareerAdaptation?.postMatchFatigueReduction ?? 0;
+  const euroMinutesScale = getPlayedMinutesFatigueScale(
+    plan.startsOnBench,
+    plan.subOnMinute,
+    summary.subbedOffMinute ?? summary.tacticalReport?.subbedOffMinute
+  );
+  const euroExertion = Math.max(2, Math.round(7 * euroMinutesScale));
   const nextFatigue = clamp(
     player.fatigue +
-      7 +
+      euroExertion +
       veteranFatiguePenalty -
       staffSummary.postMatchFatigueReduction -
       longevitySummary.postMatchFatigueReduction -
@@ -15988,8 +16117,9 @@ export function commitEuropeanMatch(
     moraleAfter: nextMorale,
     bonusEarned: totalEuroMoney,
     spotlightTitle: competitionLabel,
-    spotlightMetExpectation: wonMatch,
-    spotlightBonusEarned: pending.bonusMoney + winPrizeBonus,
+    spotlightMetExpectation:
+      wonMatch || (pending.round === 'group' && teamScore === opponentScore && finalRating >= 7.2),
+    spotlightBonusEarned: pending.bonusMoney + winPrizeBonus + euroChampionBonus,
     competitionLabel,
     isEuropeanCup: true,
     hasRedCard,

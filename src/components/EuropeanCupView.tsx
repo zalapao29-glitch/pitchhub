@@ -58,18 +58,93 @@ export const EuropeanCupView: React.FC<EuropeanCupViewProps> = ({
     return activeTournament.groups.filter((g) => g.name === selectedGroupFilter);
   }, [activeTournament.groups, selectedGroupFilter]);
 
+  const playerInThisCup = isChamp ? playerInChampions : playerInEuropa;
+
+  const playerEliminationOrStatus = useMemo(() => {
+    if (!playerInThisCup) return null;
+    const roundsDone = activeTournament.completedRounds;
+    if (roundsDone < 6) {
+      return `รอบแบ่งกลุ่ม (${roundsDone}/6 นัด)`;
+    }
+    if (roundsDone >= 10) {
+      if (
+        activeTournament.championClubId &&
+        resolveClubId(activeTournament.championClubId) === playerClubId
+      ) {
+        return 'ครองแชมป์ยุโรปสมบูรณ์!';
+      }
+      if (
+        activeTournament.runnerUpClubId &&
+        resolveClubId(activeTournament.runnerUpClubId) === playerClubId
+      ) {
+        return 'รองแชมป์ (จบรอบชิงชนะเลิศ)';
+      }
+    }
+
+    // Check if player failed to qualify from Group Stage
+    const playerGrp = activeTournament.groups.find((g) =>
+      g.rows.some((r) => resolveClubId(r.clubId) === playerClubId)
+    );
+    if (playerGrp) {
+      const sorted = sortEuropeanGroupRows(playerGrp.rows);
+      const grpPos = sorted.findIndex((r) => resolveClubId(r.clubId) === playerClubId);
+      if (grpPos >= 2) {
+        return `ตกรอบแบ่งกลุ่ม (อันดับ ${grpPos + 1} ${playerGrp.name})`;
+      }
+    }
+
+    const findMatch = (list: EuropeanKnockoutMatch[]) =>
+      list.find(
+        (m) =>
+          resolveClubId(m.homeClubId) === playerClubId ||
+          resolveClubId(m.awayClubId) === playerClubId
+      );
+
+    const r16m = findMatch(activeTournament.knockout.r16);
+    if (r16m?.played && r16m.winnerClubId && resolveClubId(r16m.winnerClubId) !== playerClubId) {
+      return 'ตกรอบ 16 ทีมสุดท้าย (R16)';
+    }
+    const qfm = findMatch(activeTournament.knockout.qf);
+    if (qfm?.played && qfm.winnerClubId && resolveClubId(qfm.winnerClubId) !== playerClubId) {
+      return 'ตกรอบ 8 ทีมสุดท้าย (QF)';
+    }
+    const sfm = findMatch(activeTournament.knockout.sf);
+    if (sfm?.played && sfm.winnerClubId && resolveClubId(sfm.winnerClubId) !== playerClubId) {
+      return 'ตกรอบรองชนะเลิศ (SF)';
+    }
+    const fm = activeTournament.knockout.final;
+    if (
+      fm?.played &&
+      (resolveClubId(fm.homeClubId) === playerClubId || resolveClubId(fm.awayClubId) === playerClubId)
+    ) {
+      return fm.winnerClubId && resolveClubId(fm.winnerClubId) === playerClubId
+        ? 'ครองแชมป์ยุโรปสมบูรณ์!'
+        : 'รองแชมป์ (จบรอบชิงชนะเลิศ)';
+    }
+
+    return roundsDone === 6
+      ? 'เข้ารอบ 16 ทีมสุดท้าย (รอแข่งขัน)'
+      : roundsDone === 7
+      ? 'เข้ารอบ 8 ทีมสุดท้าย (รอแข่งขัน)'
+      : roundsDone === 8
+      ? 'เข้ารอบรองชนะเลิศ (รอแข่งขัน)'
+      : roundsDone === 9
+      ? 'เข้าสู่รอบชิงชนะเลิศ (รอแข่งขัน)'
+      : 'จบทัวร์นาเมนต์แล้ว';
+  }, [activeTournament, playerClubId, playerInThisCup]);
+
   const roundProgressLabel =
     activeTournament.completedRounds >= 10
-      ? 'จบฤดูกาลแล้ว (ได้แชมป์ประจำปี)'
+      ? 'จบทัวร์นาเมนต์แล้ว (ตัดสินแชมป์เรียบร้อย)'
       : activeTournament.completedRounds < 6
       ? `รอบแบ่งกลุ่ม (${activeTournament.completedRounds}/6 นัด)`
       : activeTournament.completedRounds === 6
-      ? 'เตรียมเตะรอบ 16 ทีมสุดท้าย'
+      ? 'กำลังเข้าสู่รอบ 16 ทีมสุดท้าย'
       : activeTournament.completedRounds === 7
-      ? 'เตรียมเตะรอบ 8 ทีมสุดท้าย'
+      ? 'กำลังเข้าสู่รอบ 8 ทีมสุดท้าย'
       : activeTournament.completedRounds === 8
-      ? 'เตรียมเตะรอบรองชนะเลิศ'
-      : 'เตรียมเตะรอบชิงชนะเลิศ';
+      ? 'กำลังเข้าสู่รอบรองชนะเลิศ'
+      : 'กำลังเข้าสู่รอบชิงชนะเลิศ';
 
   const euroCareer = save.player.europeanCareer;
   const totalEuroApps =
@@ -242,8 +317,10 @@ export const EuropeanCupView: React.FC<EuropeanCupViewProps> = ({
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {playerInChampions || playerInEuropa
-                      ? playerGroupName
-                        ? `อยู่ใน ${playerGroupName} · สถานะทัวร์นาเมนต์: ${roundProgressLabel}`
+                      ? playerInThisCup && playerEliminationOrStatus
+                        ? playerGroupName
+                          ? `อยู่ใน ${playerGroupName} · สถานะทีม: ${playerEliminationOrStatus}`
+                          : `สถานะทีม: ${playerEliminationOrStatus}`
                         : `สถานะทัวร์นาเมนต์: ${roundProgressLabel}`
                       : 'ทำอันดับ Top 1-6 ในลีกใหญ่ยุโรปเพื่อคว้าตั๋วเข้าร่วมฤดูกาลหน้า'}
                   </div>

@@ -1951,6 +1951,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
   const [matchInjuryWeeks, setMatchInjuryWeeks] = useState<number>(0);
   const [activeSubBoard, setActiveSubBoard] = useState<SubstitutionBoardBanner | null>(null);
   const subBoardTimerRef = useRef<number | null>(null);
+  const confirmSubmittedRef = useRef(false);
   const [instructionRatingApplied, setInstructionRatingApplied] = useState(false);
   const [neglectWarningText, setNeglectWarningText] = useState<string | null>(null);
   const [matchStats, setMatchStats] = useState<MatchStatsState>({
@@ -2390,6 +2391,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       const oldJersey = userP?.jersey ?? player.avatar.squadNumber;
       const newJersey = pickFreshSubJersey(st.players, 'user');
       if (userP) {
+        const subOffFitness = Math.max(0, Math.min(100, Math.round(userP.stamina)));
+        setUserFitness(subOffFitness);
         userP.isUser = false;
         userP.jersey = newJersey;
         userP.yellowCards = 0;
@@ -3169,10 +3172,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
   };
 
   const handleSkipToFullTime = () => {
-    if (phase === 'fulltime') return;
+    const st = stateRef.current;
+    if (phase === 'fulltime' || st.phase === 'fulltime') return;
+    st.phase = 'fulltime';
     sfx.playWhistle('fulltime');
 
-    const st = stateRef.current;
     st.setPiece = null;
     setStoppageDisplay(null);
     setStoppageElapsed(0);
@@ -3252,7 +3256,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     st.captainShoutActive = false;
     setCaptainShoutRemainingMin(0);
 
-    // Project open-play passes/tackles for remaining unplayed minutes when skipping early
+    // Project open-play passes/tackles & remaining stamina drain for unplayed minutes when skipping early
     const remainRatio = Math.max(0, Math.min(1, (90 - st.minuteFloat) / 90));
     if (remainRatio > 0.08) {
       const tacticPassMult =
@@ -3265,6 +3269,29 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         st.stats.userShots += Math.round(remainRatio * 3);
         st.stats.userShotsOnTarget += Math.round(remainRatio * 1.5);
       }
+    }
+    const skipUserP = st.players.find((p) => p.isUser);
+    if (skipUserP && !skipUserP.sentOff && st.subbedOffMinute === null && st.subbedOn) {
+      const roleRate = skipUserP.role === 'mid' ? 0.34 : skipUserP.role === 'att' ? 0.31 : 0.25;
+      const mentalRate =
+        st.liveTactics.mentality === 'attacking'
+          ? 1.15
+          : st.liveTactics.mentality === 'defensive'
+          ? 0.85
+          : 1.0;
+      const phyMit = Math.max(0.7, 1.18 - effectiveProfile.stats.physical * 0.005);
+      const drainPerMin = roleRate * mentalRate * phyMit;
+      let simStamina = skipUserP.stamina;
+      if (st.half === 1 && st.minuteFloat < 45) {
+        simStamina = Math.max(10, simStamina - (45 - st.minuteFloat) * drainPerMin);
+        simStamina = Math.min(100, simStamina + (100 - simStamina) * 0.8);
+        simStamina = Math.max(10, simStamina - 45 * drainPerMin);
+      } else {
+        const remMins = Math.max(0, 90 - st.minuteFloat);
+        simStamina = Math.max(10, simStamina - remMins * drainPerMin);
+      }
+      skipUserP.stamina = simStamina;
+      setUserFitness(Math.max(0, Math.min(100, Math.round(simStamina))));
     }
     setMatchStats({ ...st.stats });
 
@@ -3344,6 +3371,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
   };
 
   const handleConfirmResult = () => {
+    if (confirmSubmittedRef.current) return;
+    confirmSubmittedRef.current = true;
     sfx.playTap();
     const st = stateRef.current;
     const hasRedCard =

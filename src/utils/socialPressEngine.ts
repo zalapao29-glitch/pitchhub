@@ -352,8 +352,15 @@ export function buildPostMatchSocialFeed(
     return posts;
   }
 
-  // --- CASE 3: SUPER HAT-TRICK (4-5+ GOALS) OR BLOWOUT WIN (4+ GOAL DIFF) ---
-  if (sig.isSuperHatTrick || (sig.won && sig.goalDiff >= 4 && match.playerGoals >= 2)) {
+  // --- CASE 3: SUPER HAT-TRICK (4-5+ GOALS) OR DOMINANT BLOWOUT WIN (3-4+ GOAL DIFF) ---
+  if (
+    sig.isSuperHatTrick ||
+    (sig.won && sig.goalDiff >= 4 && match.playerGoals >= 2) ||
+    (!sig.isHatTrick &&
+      sig.won &&
+      sig.goalDiff >= 3 &&
+      (match.playerGoals >= 2 || (match.playerGoals + match.playerAssists >= 2 && sig.isSolidStar)))
+  ) {
     const mediaAcc = pickAccount('media_insider', usedAccountIds);
     const memeAcc = pickAccount('meme_fan', usedAccountIds);
     const statsAcc = pickAccount(sig.isEuropeanLeague ? 'euro_local' : 'stats_tactics', usedAccountIds, sig.league.countryCode);
@@ -463,8 +470,12 @@ export function buildPostMatchSocialFeed(
     return posts;
   }
 
-  // --- CASE 6: SUPERSTAR RATING (8.5+) OR WINNING GOAL ---
-  if (sig.isSuperstarRating || sig.isWinningGoal) {
+  // --- CASE 6: SUPERSTAR RATING (8.5+), WINNING GOAL, OR STRONG MULTI-CONTRIBUTION WIN ---
+  if (
+    sig.isSuperstarRating ||
+    sig.isWinningGoal ||
+    (sig.won && sig.isSolidStar && (match.playerGoals >= 1 || match.playerAssists >= 1))
+  ) {
     const mediaAcc = pickAccount(sig.isEuropeanLeague ? 'euro_media' : 'media_insider', usedAccountIds, sig.league.countryCode);
     const fanAcc = pickAccount('meme_fan', usedAccountIds);
     const thirdAcc = sig.isEuropeanLeague
@@ -472,9 +483,13 @@ export function buildPostMatchSocialFeed(
       : pickAccount('stats_tactics', usedAccountIds);
 
     const headlinePerf = sig.isBrace
-      ? `เหมา 2 ประตูสุดเฉียบ`
-      : sig.isWinningGoal
+      ? `เหมา ${match.playerGoals} ประตูสุดเฉียบ`
+      : sig.isWinningGoal && sig.goalDiff <= 2
       ? `ซัดประตูชัยตัดสินเกม`
+      : sig.won && match.playerGoals >= 1 && sig.goalDiff >= 3
+      ? `ยิงช่วยทีมถล่มขาด ${scoreText}`
+      : match.playerGoals >= 1
+      ? `ทำประตูสำคัญช่วยทีม`
       : `โชว์ฟอร์มระดับมาสเตอร์คลาส เรตติ้ง ${ratingStr}`;
 
     const ntFanLines = isInternational
@@ -504,7 +519,7 @@ export function buildPostMatchSocialFeed(
           `ตัวเลขยืนยันชัด: ${player.name} สร้างอันตรายในแดนสุดท้ายต่อเนื่อง เกม ${scoreText} แนวรับคู่แข่งรับมือแทบไม่ไหว`,
         ];
 
-    pushPost(fanAcc, 'hype', pickRandom(ntFanLines), 1.95, 'แฟนคลับทีมชาติ');
+    pushPost(fanAcc, 'hype', pickRandom(ntFanLines), 1.95, isInternational ? 'แฟนคลับทีมชาติ' : fanAcc.roleBadge);
     pushPost(mediaAcc, 'praise', pickRandom(mediaLines), 1.7);
     pushPost(thirdAcc, 'praise', pickRandom(thirdLines), 1.45);
     return posts;
@@ -765,7 +780,11 @@ export function buildBigMatchPressQuestion(
   const isEuropeanCup = Boolean(ctx?.isEuropeanCup ?? match.isEuropeanCup);
   const isDerby = Boolean(ctx?.isDerby ?? match.isDerby);
   const isBigMatch = Boolean(ctx?.isBigMatch);
-  const isGoalBlitz = match.playerGoals >= 2 || (sig.won && sig.goalDiff >= 4);
+  const isGoalBlitz =
+    match.playerGoals >= 2 ||
+    (sig.won && (sig.goalDiff >= 4 || (sig.goalDiff >= 3 && sig.isSolidStar)));
+  const isDominantWin =
+    sig.won && (match.playerGoals >= 2 || (sig.goalDiff >= 3 && sig.isSolidStar) || sig.isSuperstarRating);
   const isTransferRumor = Boolean(ctx?.rumorClubName);
   const isNextDerby = Boolean(ctx?.isNextMatchDerby && ctx?.nextDerbyOpponentName);
   const isTitleRace = isLateSeason && clubRank > 0 && clubRank <= 3;
@@ -793,13 +812,31 @@ export function buildBigMatchPressQuestion(
     triggerBadgeLabel = `ประตูชัยนาทีบาป (${sig.lastPlayerGoalMin}')`;
   } else if (isInternational) {
     triggerReason = 'NATIONAL';
-    triggerBadgeLabel = sig.lost ? 'ความพ่ายแพ้ศึกทีมชาติ' : 'ศึกทีมชาติ';
+    triggerBadgeLabel = sig.lost
+      ? 'ความพ่ายแพ้ศึกทีมชาติ'
+      : isDominantWin && match.playerGoals >= 2
+      ? `ฟอร์มร้อนแรงทีมชาติ (${match.playerGoals} ประตู)`
+      : isDominantWin
+      ? 'ชัยชนะสุดหรูศึกทีมชาติ'
+      : 'ศึกทีมชาติ';
   } else if (isEuropeanCup) {
     triggerReason = 'EUROPEAN';
-    triggerBadgeLabel = sig.lost ? 'พ่ายแพ้เวทียุโรป' : 'ฟุตบอลถ้วยยุโรป';
+    triggerBadgeLabel = sig.lost
+      ? 'พ่ายแพ้เวทียุโรป'
+      : isDominantWin && match.playerGoals >= 2
+      ? `ถล่มเวทียุโรป (${match.playerGoals} ประตู)`
+      : isDominantWin
+      ? 'ฟอร์มเด่นเวทียุโรป'
+      : 'ฟุตบอลถ้วยยุโรป';
   } else if (isDerby) {
     triggerReason = 'DERBY';
-    triggerBadgeLabel = sig.lost ? 'พ่ายศึกดาร์บี้แมตช์' : 'ศึกดาร์บี้แมตช์';
+    triggerBadgeLabel = sig.lost
+      ? 'พ่ายศึกดาร์บี้แมตช์'
+      : isDominantWin && match.playerGoals >= 2
+      ? `ฮีโร่ดาร์บี้แมตช์ (${match.playerGoals} ประตู)`
+      : isDominantWin
+      ? 'ชัยชนะขาดลอยศึกดาร์บี้'
+      : 'ศึกดาร์บี้แมตช์';
   } else if (sig.lost) {
     triggerReason = 'LOSS_PRESSURE';
     triggerBadgeLabel = sig.goalDiff <= -2 ? 'ความพ่ายแพ้ยับเยิน' : 'กดดันหนักหลังพ่ายแพ้';
@@ -808,7 +845,7 @@ export function buildBigMatchPressQuestion(
     triggerBadgeLabel = 'บทพิสูจน์หลังท้าทายสื่อ';
   } else if (isGoalBlitz) {
     triggerReason = 'GOAL_BLITZ';
-    triggerBadgeLabel = match.playerGoals >= 2 ? 'ฟอร์มยิงประตูสุดร้อนแรง' : 'ชัยชนะถล่มทลาย';
+    triggerBadgeLabel = match.playerGoals >= 2 ? `ฟอร์มยิงประตูสุดร้อนแรง (${match.playerGoals}G)` : 'ชัยชนะถล่มทลาย';
   } else if (isNextDerby) {
     triggerReason = 'NEXT_DERBY';
     triggerBadgeLabel = 'โหมโรงดาร์บี้นัดหน้า';
@@ -1071,10 +1108,16 @@ export function buildBigMatchPressQuestion(
     }
 
     case 'GOAL_BLITZ': {
-      question = pickRandom([
-        `เกมรุกวันนี้ดุดันมาก (${scoreStr}) คุณมีส่วนร่วมกับการเจาะแนวรับ ${opp.name} อย่างต่อเนื่อง รู้สึกอย่างไรกับฟอร์มตอนนี้?`,
-        `${save.player.name} คุณทำเอาแฟนบอล ${club.shortCode} สะใจสุดๆ หลังเกม ${scoreStr} คุณมองมาตรฐานของตัวเองตอนนี้เป็นอย่างไร?`,
-      ]);
+      question =
+        match.playerGoals >= 2
+          ? pickRandom([
+              `${save.player.name}! คุณเพิ่งซัดไป ${match.playerGoals} ประตู (เรตติ้ง ${ratingStr}) พาทีมปิดเกม ${scoreStr} ได้อย่างเฉียบขาด อะไรทำให้เกมรุกวันนี้ลงตัวขนาดนี้?`,
+              `ฟอร์มระดับพระเอกของสนาม (${match.playerGoals}G · เรตติ้ง ${ratingStr}) ในชัยชนะ ${scoreStr}! คุณมองมาตรฐานของตัวเองตอนนี้เป็นอย่างไร?`,
+            ])
+          : pickRandom([
+              `เกมรุกวันนี้ดุดันมาก (${scoreStr}) คุณมีส่วนร่วมกับการเจาะแนวรับ ${opp.name} อย่างต่อเนื่อง รู้สึกอย่างไรกับฟอร์มตอนนี้?`,
+              `${save.player.name} คุณทำเอาแฟนบอล ${club.shortCode} สะใจสุดๆ หลังเกม ${scoreStr} (เรตติ้ง ${ratingStr}) คุณมองมาตรฐานของตัวเองตอนนี้เป็นอย่างไร?`,
+            ]);
       humbleQuote = `จังหวะเกมรุกไหลลื่นเพราะแท็กติกโค้ชและการเคลื่อนที่ของเพื่อนทุกคน ผมดีใจที่ได้เป็นฟันเฟืองช่วยทีมครับ`;
       confidentQuote = `พอผมเข้าฝักแล้วไม่มีกองหลังคนไหนในลีกเอาผมอยู่หรอก วันนี้ผมแบกเกมรุกของทีมไว้คนเดียวแบบชัดเจน`;
       profQuote = `ยิงได้เยอะก็จริง แต่หลายจังหวะผู้ตัดสินยังเป่าตัดฟาวล์แปลกๆ และถ้าโค้ชเปิดเกมรุกเร็วกว่านี้เราคงยิงขาดกว่านี้อีก`;
@@ -1190,15 +1233,24 @@ export function buildBigMatchPressQuestion(
     case 'NATIONAL': {
       question = sig.lost
         ? `ความพ่ายแพ้ในเสื้อทีมชาติ (${scoreStr} · เรตติ้ง ${ratingStr}) ทำให้แฟนบอลทั้งประเทศผิดหวังอย่างมาก คุณจะตอบคำถามเรื่องผลงานวันนี้ว่าอย่างไร?`
+        : isDominantWin
+        ? pickRandom([
+            `ฟอร์มสุดร้อนแรงในเสื้อทีมชาติ! ${scoreStr} โดยคุณ${match.playerGoals >= 2 ? `เหมาคนเดียว ${match.playerGoals} ประตู` : 'คุมเกมรุกโดดเด่น'} (เรตติ้ง ${ratingStr}) รู้สึกอย่างไรกับการพาชาติคว้าชัยสวยงามใน ${stageName}?`,
+            `แฟนบอลทั้งประเทศต่างยกนิ้วให้ผลงานเรตติ้ง ${ratingStr} ของคุณในชัยชนะ ${scoreStr} รายการ ${stageName}! อะไรคือจุดเปลี่ยนที่ทำให้ทีมชาติเล่นได้เหนือชั้นขนาดนี้?`,
+          ])
         : pickRandom([
             `หลังจบเกมระดับทีมชาติในรายการ ${stageName} (${scoreStr}) คุณประเมินผลงานของตัวเองก่อนเกมสำคัญนัดต่อไปอย่างไร?`,
             `แฟนบอลทั้งประเทศจับตามองผลงานของคุณในเสื้อทีมชาติวันนี้ (เรตติ้ง ${ratingStr}) คุณรู้สึกอย่างไรกับบทบาทในทีม?`,
           ]);
       humbleQuote = sig.lost
         ? `วันนี้ผมและทีมเล่นไม่ดีพอจริงๆ ครับ ขอโทษแฟนบอลทั้งประเทศและโค้ช เราจะรับผิดชอบและเร่งปรับตัวให้เร็วที่สุด`
+        : isDominantWin
+        ? `การยิงประตูและคว้าชัยชนะให้ทีมชาติได้ขนาดนี้เป็นเพราะเพื่อนร่วมทีมทุกคนช่วยกันวิ่งและเปิดพื้นที่ให้ครับ ธงบนหน้าอกคือพลังใจสำคัญ`
         : `การรับใช้ชาติคือเกียรติยศสูงสุดครับ ทุกอย่างเกิดขึ้นได้เพราะเพื่อนร่วมทีมชาติทุกคนช่วยกันสู้เพื่อธงบนหน้าอก`;
       confidentQuote = sig.lost
         ? `ในส่วนของผม ผมทุ่มเทเต็มร้อยแล้ว แต่จังหวะเกมระดับชาติต้องพึ่งทุกคนในทีมให้เข้าขากันมากกว่านี้`
+        : isDominantWin
+        ? `เมื่อจังหวะเข้าทางผม เกมระดับทีมชาติก็หยุดผมยาก! วันนี้ผมแสดงให้เห็นแล้วว่าทีมฝากความหวังไว้ที่ผมได้เต็มร้อย`
         : `เกมระดับนานาชาตินี่แหละคือเวทีที่ผมโดดเด่นที่สุด! แฟนบอลทั้งประเทศรู้ดีว่าเมื่อบอลอยู่ที่ผม เกมรุกจะอันตรายทันที`;
       profQuote = sig.lost
         ? `แท็กติกทีมชาติวันนี้ช้าและระวังตัวเกินไป แถมกรรมการเป่าตัดสินค้านสายตาหลายจังหวะ จนเราไม่สามารถเล่นเกมถนัดได้เลย`
@@ -1209,12 +1261,19 @@ export function buildBigMatchPressQuestion(
     case 'EUROPEAN': {
       question = sig.lost
         ? `ความพ่ายแพ้ในค่ำคืนยุโรป (${stageName} · ${scoreStr}) สร้างแรงกดดันมหาศาลต่อทีม คุณมองความผิดพลาดในเกมนี้อย่างไร?`
+        : isDominantWin
+        ? pickRandom([
+            `ค่ำคืนสุดมหัศจรรย์บนเวทียุโรป! คุณโชว์ฟอร์มเรตติ้ง ${ratingStr}${match.playerGoals >= 2 ? ` พร้อมซัด ${match.playerGoals} ประตู` : ''} พาทีมชนะ ${scoreStr} ใน ${stageName} รู้สึกอย่างไรกับเสียงชื่นชมจากทั่วยุโรป?`,
+            `ทั้งทวีปกำลังพูดถึงฟอร์มของคุณในเกม ${scoreStr} (${stageName} · เรต ${ratingStr})! นี่คือฟอร์มที่ดีที่สุดของคุณในถ้วยยุโรปเลยหรือเปล่า?`,
+          ])
         : pickRandom([
             `ค่ำคืนฟุตบอลยุโรป (${stageName}) เต็มไปด้วยสายตาจากแฟนบอลทั่วทวีป หลังเกม ${scoreStr} คุณมองก้าวต่อไปของทีมอย่างไร?`,
             `จังหวะความเร็วในเวทียุโรปต่างจากเกมลีกพอสมควร คุณพอใจกับบทบาทของตัวเอง (เรตติ้ง ${ratingStr}) ค่ำคืนนี้แค่ไหน?`,
           ]);
       humbleQuote = sig.lost
         ? `เวทียุโรปลงโทษทุกความผิดพลาด วันนี้เราพลาดเองและผมก็ต้องรับผิดชอบเต็มๆ เพื่อช่วยโค้ชกู้สถานการณ์ในนัดหน้า`
+        : isDominantWin
+        ? `ชัยชนะขาดลอยบนเวทียุโรปแบบนี้มาจากแท็กติกและการช่วยกันเพรสซิ่งของเพื่อนทั้งทีมครับ ผมแค่จบสกอร์ตามจังหวะที่เพื่อนสร้างให้`
         : `เวทียุโรปไม่มีเกมง่ายเลยครับ เราต้องขอบคุณทีมงานและเพื่อนร่วมทีมที่ช่วยกันสู้ทุกตารางนิ้วในสนาม`;
       confidentQuote = sig.lost
         ? `เกมยุโรปต้องใช้คุณภาพระดับท็อป ซึ่งวันนี้ผมพยายามสร้างความแตกต่างเต็มที่แล้ว แต่รายละเอียดของทีมยังไม่เฉียบพอ`
@@ -1228,6 +1287,11 @@ export function buildBigMatchPressQuestion(
     case 'DERBY': {
       question = sig.lost
         ? `ความพ่ายแพ้ในศึกดาร์บี้แมตช์ต่อคู่ปรับตลอดกาล ${opp.name} (${match.teamScore}-${match.opponentScore}) เป็นเรื่องที่แฟนบอลรับไม่ได้ คุณอยากพูดอะไรหลังเกมนี้?`
+        : isDominantWin
+        ? pickRandom([
+            `ชัยชนะสุดเด็ดขาดในศึกดาร์บี้! ${scoreStr} โดยคุณทำเรตติ้งสูงถึง ${ratingStr}${match.playerGoals >= 2 ? ` และซัด ${match.playerGoals} ประตู` : ''} สะใจแค่ไหนที่ได้ถล่มคู่ปรับตลอดกาลแบบไร้ข้อกังขา?`,
+            `เสียงเฮในเกมดาร์บี้กับ ${opp.name} (${scoreStr}) ดังสนั่นทั้งเมือง! คุณอยากส่งสารอะไรถึงแฟนบอลหลังโชว์ฟอร์มฮีโร่เรตติ้ง ${ratingStr}?`,
+          ])
         : pickRandom([
             `ศึกดาร์บี้แมตช์กับ ${opp.name} เพิ่งจบลงด้วยสกอร์ ${match.teamScore}-${match.opponentScore} ท่ามกลางความเดือดสุดขีด คุณรู้สึกอย่างไรหลังจบเกม?`,
             `เกมดาร์บี้ตัดสินกันที่หัวใจและศักดิ์ศรี! หลังผ่าน 90 นาทีอันดุเดือดกับ ${opp.name} คุณมองฟอร์มของตัวเองและทีมอย่างไร?`,
@@ -1246,12 +1310,23 @@ export function buildBigMatchPressQuestion(
 
     case 'BIG_MATCH':
     default: {
-      question = pickRandom([
-        `เกมใหญ่ที่มีเดิมพันสูงกับ ${opp.name} จบลงด้วยสกอร์ ${match.teamScore}-${match.opponentScore} คุณประเมินผลงานตัวเอง (เรตติ้ง ${ratingStr}) และทีมวันนี้อย่างไร?`,
-        `ความเข้มข้นของบิ๊กแมตช์วันนี้ทำให้แฟนบอลนั่งไม่ติดเลย คุณอยากสะท้อนมุมมองหลังจบ 90 นาทีนี้อย่างไรบ้าง?`,
-      ]);
-      humbleQuote = `เกมระดับนี้ทุกคนต้องช่วยกันเล่นทั้งเกมรับและเกมรุกเป็นหนึ่งเดียว ผมภูมิใจที่ได้สู้เคียงข้างเพื่อนร่วมทีมครับ`;
-      confidentQuote = `ผมเกิดมาเพื่อเกมเดิมพันสูงแบบนี้เสมอ นัดต่อไปไม่ว่าจะเจอทีมไหน ผมพร้อมโชว์ฟอร์มเด่นกว่าใครในสนามแน่นอน!`;
+      question = sig.lost
+        ? `เกมใหญ่กับ ${opp.name} จบลงด้วยความพ่ายแพ้ ${match.teamScore}-${match.opponentScore} (เรตติ้ง ${ratingStr}) คุณมองว่าอะไรคือจุดที่ทีมต้องเร่งแก้ไข?`
+        : isDominantWin
+        ? pickRandom([
+            `ฟอร์มระดับบิ๊กแมตช์! คุณทำเรตติ้ง ${ratingStr}${match.playerGoals >= 2 ? ` พร้อมซัด ${match.playerGoals} ประตู` : ''} พาทีมชนะ ${scoreStr} เหนือ ${opp.name} รู้สึกอย่างไรกับผลงานวันนี้?`,
+            `ชัยชนะสำคัญเหนือ ${opp.name} (${scoreStr}) ยกระดับความมั่นใจของทีมทันที คุณประเมินฟอร์มตัวเอง (เรตติ้ง ${ratingStr}) วันนี้อย่างไร?`,
+          ])
+        : pickRandom([
+            `เกมใหญ่ที่มีเดิมพันสูงกับ ${opp.name} จบลงด้วยสกอร์ ${match.teamScore}-${match.opponentScore} คุณประเมินผลงานตัวเอง (เรตติ้ง ${ratingStr}) และทีมวันนี้อย่างไร?`,
+            `ความเข้มข้นของบิ๊กแมตช์วันนี้ทำให้แฟนบอลนั่งไม่ติดเลย คุณอยากสะท้อนมุมมองหลังจบ 90 นาทีนี้อย่างไรบ้าง?`,
+          ]);
+      humbleQuote = sig.lost
+        ? `เกมระดับนี้ความผิดพลาดเล็กน้อยก็ตัดสินผลได้เลยครับ ผมและเพื่อนร่วมทีมต้องกลับไปแก้ไขข้อบกพร่องร่วมกัน`
+        : `เกมระดับนี้ทุกคนต้องช่วยกันเล่นทั้งเกมรับและเกมรุกเป็นหนึ่งเดียว ผมภูมิใจที่ได้สู้เคียงข้างเพื่อนร่วมทีมครับ`;
+      confidentQuote = sig.lost
+        ? `วันนี้ผมทุ่มเทเกินร้อยแล้ว แต่เกมระดับนี้ทุกคนต้องเฉียบคมเท่ากันหมด นัดหน้าผมจะกลับมาพาทีมทวงคืนชัยชนะ`
+        : `ผมเกิดมาเพื่อเกมเดิมพันสูงแบบนี้เสมอ นัดต่อไปไม่ว่าจะเจอทีมไหน ผมพร้อมโชว์ฟอร์มเด่นกว่าใครในสนามแน่นอน!`;
       profQuote = `พูดตามตรงวันนี้แท็กติกทีมยังขาดความกล้าได้กล้าเสีย แถมจังหวะฟาวล์สำคัญหลายครั้งผู้ตัดสินก็ตัดสินค้านสายตาแฟนบอลมาก`;
       break;
     }

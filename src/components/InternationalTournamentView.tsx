@@ -362,9 +362,19 @@ export const InternationalTournamentView: React.FC<InternationalTournamentViewPr
                     {activeCamp.status === 'pending'
                       ? 'รอตอบรับหมายเรียก'
                       : activeCamp.status === 'accepted'
-                      ? 'กำลังแข่งขัน'
+                      ? activeCamp.currentStage === 'qf'
+                        ? 'กำลังแข่งขัน · รอบ 8 ทีมสุดท้าย'
+                        : activeCamp.currentStage === 'sf'
+                        ? 'กำลังแข่งขัน · รอบรองชนะเลิศ'
+                        : activeCamp.currentStage === 'final'
+                        ? 'กำลังแข่งขัน · รอบชิงชนะเลิศ'
+                        : 'กำลังแข่งขัน · รอบแบ่งกลุ่ม'
                       : activeCamp.wonTournament
                       ? 'แชมป์ทัวร์นาเมนต์!'
+                      : activeCamp.eliminatedInStage
+                      ? `จบเส้นทาง: ${activeCamp.eliminatedInStage}`
+                      : activeCamp.currentStage === 'final' && activeCamp.hasKnockoutStage
+                      ? 'รองแชมป์ (จบรอบชิงชนะเลิศ)'
                       : 'จบการแข่งขัน'}
                   </strong>
                 </span>
@@ -602,9 +612,17 @@ export const InternationalTournamentView: React.FC<InternationalTournamentViewPr
                     ? `สิ้นสุดเส้นทาง: ${activeCamp.eliminatedInStage}`
                     : activeCamp.wonTournament
                     ? 'ครองแชมป์สมบูรณ์!'
+                    : activeCamp.status === 'completed' && activeCamp.currentStage === 'final'
+                    ? 'รองแชมป์ (จบรอบชิงชนะเลิศ)'
                     : activeCamp.currentStage === 'group'
                     ? 'กำลังชิงตั๋วรอบแบ่งกลุ่ม (Top 2 เข้ารอบ 8 ทีม)'
-                    : `รอบปัจจุบัน: ${activeCamp.currentStage?.toUpperCase()}`}
+                    : activeCamp.currentStage === 'qf'
+                    ? 'รอบปัจจุบัน: รอบ 8 ทีมสุดท้าย (QF)'
+                    : activeCamp.currentStage === 'sf'
+                    ? 'รอบปัจจุบัน: รอบรองชนะเลิศ (SF)'
+                    : activeCamp.currentStage === 'final'
+                    ? 'รอบปัจจุบัน: รอบชิงชนะเลิศ (Final)'
+                    : 'รอบน็อกเอาต์'}
                 </span>
               </div>
 
