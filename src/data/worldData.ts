@@ -1,9 +1,9 @@
 import { Club, Country, League } from '../types/game';
 import { CLUBS, LEGACY_CLUB_ID_MAP } from './clubs';
-import { CONTINENTS, COUNTRIES, POSITIONS } from './countries';
+import { CONTINENTS, COUNTRIES, INTL_ONLY_COUNTRIES, POSITIONS } from './countries';
 import { LEAGUES } from './leagues';
 
-export { CONTINENTS, POSITIONS, COUNTRIES, LEAGUES, CLUBS, LEGACY_CLUB_ID_MAP };
+export { CONTINENTS, POSITIONS, COUNTRIES, INTL_ONLY_COUNTRIES, LEAGUES, CLUBS, LEGACY_CLUB_ID_MAP };
 
 export function resolveClubId(id: string): string {
   if (CLUBS.some((c) => c.id === id)) return id;
@@ -12,7 +12,22 @@ export function resolveClubId(id: string): string {
 }
 
 export function getCountryByCode(code: string): Country {
-  return COUNTRIES.find((c) => c.code === code) || COUNTRIES[0];
+  if (!code) return COUNTRIES[0];
+  const upper = code.toUpperCase();
+  const found =
+    COUNTRIES.find((c) => c.code === code || c.code === upper) ??
+    INTL_ONLY_COUNTRIES.find((c) => c.code === code || c.code === upper);
+  if (found) return found;
+  return {
+    code: upper,
+    nameTh: upper,
+    nameEn: upper,
+    flag: '🏳️',
+    continent: 'Asia',
+    isEU: false,
+    isASEAN: false,
+    footballRank: 65,
+  };
 }
 
 export const FREE_AGENT_LEAGUE: League = {
@@ -59,13 +74,20 @@ const VIRTUAL_NT_COLORS: Record<string, { primary: string; secondary: string }> 
   IDN: { primary: '#B91C1C', secondary: '#FFFFFF' },
   MAS: { primary: '#FACC15', secondary: '#0F172A' },
   SGP: { primary: '#EF4444', secondary: '#FFFFFF' },
+  PHI: { primary: '#1D4ED8', secondary: '#FACC15' },
   AUS: { primary: '#FACC15', secondary: '#15803D' },
+  SAU: { primary: '#15803D', secondary: '#FFFFFF' },
   KSA: { primary: '#15803D', secondary: '#FFFFFF' },
   IRN: { primary: '#F8FAFC', secondary: '#16A34A' },
+  IRQ: { primary: '#15803D', secondary: '#111827' },
   QAT: { primary: '#7F1D1D', secondary: '#FFFFFF' },
   UZB: { primary: '#0284C7', secondary: '#FFFFFF' },
   BRA: { primary: '#FACC15', secondary: '#16A34A' },
   ARG: { primary: '#38BDF8', secondary: '#FFFFFF' },
+  COL: { primary: '#FACC15', secondary: '#1D4ED8' },
+  URU: { primary: '#38BDF8', secondary: '#111827' },
+  CHI: { primary: '#DC2626', secondary: '#1D4ED8' },
+  ECU: { primary: '#FACC15', secondary: '#1E3A8A' },
   FRA: { primary: '#1E40AF', secondary: '#EF4444' },
   ESP: { primary: '#DC2626', secondary: '#FACC15' },
   ENG: { primary: '#F8FAFC', secondary: '#1E3A8A' },
@@ -73,8 +95,23 @@ const VIRTUAL_NT_COLORS: Record<string, { primary: string; secondary: string }> 
   POR: { primary: '#B91C1C', secondary: '#15803D' },
   NED: { primary: '#F97316', secondary: '#1E293B' },
   ITA: { primary: '#2563EB', secondary: '#FFFFFF' },
+  BEL: { primary: '#DC2626', secondary: '#FACC15' },
+  CRO: { primary: '#F8FAFC', secondary: '#DC2626' },
   USA: { primary: '#1E3A8A', secondary: '#DC2626' },
   MEX: { primary: '#15803D', secondary: '#DC2626' },
+  CAN: { primary: '#DC2626', secondary: '#FFFFFF' },
+  CRC: { primary: '#DC2626', secondary: '#1D4ED8' },
+  PAN: { primary: '#DC2626', secondary: '#1E3A8A' },
+  JAM: { primary: '#FACC15', secondary: '#15803D' },
+  MAR: { primary: '#C1272D', secondary: '#006233' },
+  SEN: { primary: '#F8FAFC', secondary: '#00853F' },
+  NGA: { primary: '#008751', secondary: '#FFFFFF' },
+  EGY: { primary: '#CE1126', secondary: '#111827' },
+  CIV: { primary: '#F97316', secondary: '#15803D' },
+  RSA: { primary: '#FACC15', secondary: '#007A4D' },
+  NZL: { primary: '#111827', secondary: '#FFFFFF' },
+  FIJ: { primary: '#38BDF8', secondary: '#111827' },
+  PNG: { primary: '#DC2626', secondary: '#FACC15' },
 };
 
 export function getClubById(id: string): Club {

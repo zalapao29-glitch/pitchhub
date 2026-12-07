@@ -5387,6 +5387,22 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           setMinute(45);
           sfx.playWhistle('halftime');
           st.flash = { text: 'HALF TIME', color: '#E2E8F0', ttl: 1.0, maxTtl: 1.0 };
+
+          // Halftime Fitness Recovery: recover 80% of missing fitness, capped at 100%
+          for (const p of st.players) {
+            if (p.sentOff || p.subbedOut) continue;
+            if (p.isUser && !st.subbedOn) continue;
+            const currentFitness = Math.max(0, Math.min(100, p.stamina));
+            const missingFitness = 100 - currentFitness;
+            const recoveredFitness = missingFitness * 0.8;
+            p.stamina = Math.min(100, currentFitness + recoveredFitness);
+          }
+          const curUserHt = st.players.find((p) => p.isUser);
+          if (curUserHt && st.subbedOn && st.subbedOffMinute === null) {
+            const recoveredUserFit = Math.max(0, Math.min(100, Math.round(curUserHt.stamina)));
+            setUserFitness(recoveredUserFit);
+          }
+
           const metrics = liveMetricsRef.current;
           const outfieldHt = st.players.filter(
             (p) => p.side === 'user' && !p.sentOff && !p.subbedOut && p.role !== 'gk' && (p.isUser ? st.subbedOn : true)

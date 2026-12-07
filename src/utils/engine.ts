@@ -1,5 +1,6 @@
 import {
   CLUBS,
+  COUNTRIES,
   FREE_AGENT_CLUB,
   FREE_AGENT_LEAGUE,
   LEAGUES,
@@ -3856,13 +3857,14 @@ export function migrateSave(raw: CareerSave): CareerSave {
     unlockedMilestones: migratedMilestones,
     unlockedTraits: migratedTraits,
     seasonHistory: migratedSeasonHistory,
-    activeIntlCallup: raw.activeIntlCallup ?? null,
-    lastIntlCampResult: raw.lastIntlCampResult ?? null,
-    lastIntlTournamentSnapshot:
+    activeIntlCallup: sanitizeNationalTeamCallup(raw.activeIntlCallup),
+    lastIntlCampResult: sanitizeNationalTeamCallup(raw.lastIntlCampResult),
+    lastIntlTournamentSnapshot: sanitizeNationalTeamCallup(
       raw.lastIntlTournamentSnapshot ??
-      raw.activeIntlCallup ??
-      raw.lastIntlCampResult ??
-      null,
+        raw.activeIntlCallup ??
+        raw.lastIntlCampResult ??
+        null
+    ),
     europeanCompetitions: hasValidEuroState
       ? raw.europeanCompetitions
       : createEuropeanSeasonState(currentSeasonNum, mergedStandings, expectedTotalWeeks),
@@ -13353,6 +13355,19 @@ const NATIONAL_TEAM_COLORS: Record<string, { primary: string; secondary: string 
   RSA: { primary: '#FACC15', secondary: '#007A4D' },
   AUS: { primary: '#FACC15', secondary: '#006847' },
   NZL: { primary: '#111827', secondary: '#FFFFFF' },
+  IRQ: { primary: '#15803D', secondary: '#111827' },
+  UZB: { primary: '#0284C7', secondary: '#FFFFFF' },
+  QAT: { primary: '#7F1D1D', secondary: '#FFFFFF' },
+  KSA: { primary: '#006C35', secondary: '#FFFFFF' },
+  MAS: { primary: '#FACC15', secondary: '#0F172A' },
+  SGP: { primary: '#EF4444', secondary: '#FFFFFF' },
+  PHI: { primary: '#1D4ED8', secondary: '#FACC15' },
+  ECU: { primary: '#FACC15', secondary: '#1E3A8A' },
+  CRC: { primary: '#DC2626', secondary: '#1D4ED8' },
+  PAN: { primary: '#DC2626', secondary: '#1E3A8A' },
+  JAM: { primary: '#FACC15', secondary: '#15803D' },
+  FIJ: { primary: '#38BDF8', secondary: '#111827' },
+  PNG: { primary: '#DC2626', secondary: '#FACC15' },
 };
 
 const INTL_OPPONENTS_POOL: Record<
@@ -13586,11 +13601,167 @@ function getOpponentPoolForTournament(
       ? getAllIntlOpponentsFlat().filter((o) => o.rating >= 72)
       : INTL_OPPONENTS_POOL[poolKey] || INTL_OPPONENTS_POOL.asia;
 
-  const excluded = new Set(excludeCodes);
-  const filtered = base.filter((o) => !excluded.has(o.code));
-  if (filtered.length >= 6) return filtered;
-  const fallback = getAllIntlOpponentsFlat().filter((o) => !excluded.has(o.code));
-  return [...filtered, ...fallback.filter((f) => !filtered.some((x) => x.code === f.code))];
+  const excluded = new Set(excludeCodes.map((c) => c.toUpperCase()));
+  const seen = new Set<string>();
+  const uniquePool: { code: string; nameTh: string; rating: number }[] = [];
+
+  for (const o of base) {
+    const code = o.code.toUpperCase();
+    if (excluded.has(code) || seen.has(code)) continue;
+    seen.add(code);
+    uniquePool.push({ ...o, code });
+  }
+  if (uniquePool.length >= 6) return uniquePool;
+
+  for (const o of getAllIntlOpponentsFlat()) {
+    const code = o.code.toUpperCase();
+    if (excluded.has(code) || seen.has(code)) continue;
+    seen.add(code);
+    uniquePool.push({ ...o, code });
+  }
+  if (uniquePool.length >= 6) return uniquePool;
+
+  for (const c of COUNTRIES) {
+    const code = c.code.toUpperCase();
+    if (excluded.has(code) || seen.has(code)) continue;
+    seen.add(code);
+    uniquePool.push({ code, nameTh: `ทีมชาติ${c.nameTh}`, rating: clamp(c.footballRank, 55, 89) });
+  }
+  return uniquePool;
+}
+
+function pickDistinctIntlOpponents(
+  countryContinent: string,
+  tournamentId: NationalTeamTournamentId,
+  count: number,
+  excludeCodes: string[]
+): { code: string; nameTh: string; rating: number }[] {
+  const excluded = new Set(excludeCodes.map((c) => c.toUpperCase()));
+  const candidates = getOpponentPoolForTournament(countryContinent, tournamentId, Array.from(excluded));
+  const shuffled = [...candidates].sort(() => Math.random() - 0.5);
+  const picked: { code: string; nameTh: string; rating: number }[] = [];
+  const used = new Set<string>(excluded);
+
+  for (const cand of shuffled) {
+    const code = cand.code.toUpperCase();
+    if (used.has(code)) continue;
+    used.add(code);
+    picked.push({ ...cand, code });
+    if (picked.length >= count) break;
+  }
+
+  if (picked.length < count) {
+    for (const c of COUNTRIES) {
+      const code = c.code.toUpperCase();
+      if (used.has(code)) continue;
+      used.add(code);
+      picked.push({
+        code,
+        nameTh: `ทีมชาติ${c.nameTh}`,
+        rating: clamp(c.footballRank, 55, 89),
+      });
+      if (picked.length >= count) break;
+    }
+  }
+
+  return picked;
+}
+
+function sanitizeNationalTeamCallup(
+  callup: NationalTeamCallup | null | undefined
+): NationalTeamCallup | null {
+  if (!callup) return null;
+  const ownCode = (callup.countryCode || 'THA').toUpperCase();
+  const country = getCountryByCode(ownCode);
+  const tierShift = callup.tier === 'U23' ? -6 : 0;
+
+  let nextStandings = callup.groupStandings
+    ? callup.groupStandings.map((r) => ({ ...r, countryCode: r.countryCode.toUpperCase() }))
+    : undefined;
+
+  if (nextStandings && nextStandings.length > 0) {
+    const seenCodes = new Set<string>();
+    const deduped: NationalTeamGroupRow[] = [];
+    for (const row of nextStandings) {
+      const isPlayer = Boolean(row.isPlayerTeam) || row.countryCode === ownCode;
+      if (row.countryCode === ownCode && !isPlayer) continue;
+      if (seenCodes.has(row.countryCode)) continue;
+      seenCodes.add(row.countryCode);
+      const rowCountry = getCountryByCode(row.countryCode);
+      deduped.push({
+        ...row,
+        teamNameTh:
+          row.teamNameTh ||
+          (callup.tier === 'U23' ? `ทีมชาติ${rowCountry.nameTh} U23` : `ทีมชาติ${rowCountry.nameTh}`),
+        isPlayerTeam: isPlayer,
+      });
+    }
+    if (deduped.length < 4) {
+      const extras = pickDistinctIntlOpponents(
+        country.continent,
+        callup.tournamentId,
+        4 - deduped.length,
+        Array.from(seenCodes)
+      );
+      for (const opp of extras) {
+        deduped.push({
+          countryCode: opp.code,
+          teamNameTh: callup.tier === 'U23' ? `${opp.nameTh} U23` : opp.nameTh,
+          rating: clamp(opp.rating + tierShift, 55, 89),
+          played: 0,
+          won: 0,
+          drawn: 0,
+          lost: 0,
+          gf: 0,
+          ga: 0,
+          points: 0,
+          isPlayerTeam: false,
+        });
+      }
+    }
+    nextStandings = sortNationalGroupRows(deduped);
+  }
+
+  const usedFixtureOpps = new Set<string>([ownCode]);
+  const nextFixtures = (callup.fixtures || []).map((fx) => {
+    const oppCode = (fx.opponentCountryCode || '').toUpperCase();
+    if (oppCode && oppCode !== ownCode && (!nextStandings || fx.matchIndex >= 3 || !usedFixtureOpps.has(oppCode))) {
+      usedFixtureOpps.add(oppCode);
+      return { ...fx, opponentCountryCode: oppCode };
+    }
+    const replacementFromGroup = nextStandings?.find(
+      (r) => r.countryCode !== ownCode && !usedFixtureOpps.has(r.countryCode)
+    );
+    if (replacementFromGroup) {
+      usedFixtureOpps.add(replacementFromGroup.countryCode);
+      return {
+        ...fx,
+        opponentCountryCode: replacementFromGroup.countryCode,
+        opponentNameTh: replacementFromGroup.teamNameTh,
+        opponentRating: replacementFromGroup.rating,
+      };
+    }
+    const [fallbackOpp] = pickDistinctIntlOpponents(
+      country.continent,
+      callup.tournamentId,
+      1,
+      Array.from(usedFixtureOpps)
+    );
+    usedFixtureOpps.add(fallbackOpp.code);
+    return {
+      ...fx,
+      opponentCountryCode: fallbackOpp.code,
+      opponentNameTh: callup.tier === 'U23' ? `${fallbackOpp.nameTh} U23` : fallbackOpp.nameTh,
+      opponentRating: clamp(fallbackOpp.rating + tierShift, 55, 89),
+    };
+  });
+
+  return {
+    ...callup,
+    countryCode: ownCode,
+    groupStandings: nextStandings,
+    fixtures: nextFixtures,
+  };
 }
 
 export function evaluateNationalTeamCallup(
@@ -13698,13 +13869,7 @@ export function evaluateNationalTeamCallup(
     hasKnockoutStage = false;
   }
 
-  const pool = getOpponentPoolForTournament(country.continent, tournamentId, [country.code]);
-  const shuffled = [...pool].sort(() => Math.random() - 0.5);
-  const groupOpponents = [
-    shuffled[0] ?? { code: 'VNM', nameTh: 'ทีมชาติเวียดนาม', rating: 67 },
-    shuffled[1] ?? { code: 'IDN', nameTh: 'ทีมชาติอินโดนีเซีย', rating: 66 },
-    shuffled[2] ?? { code: 'AUS', nameTh: 'ทีมชาติออสเตรเลีย', rating: 76 },
-  ];
+  const groupOpponents = pickDistinctIntlOpponents(country.continent, tournamentId, 3, [country.code]);
 
   const tierRatingShift = tier === 'U23' ? -6 : 0;
   const teamNameTh =
@@ -13855,11 +14020,29 @@ export function declineNationalTeamCallup(save: CareerSave): CareerSave {
 export function prepareNationalTeamLiveMatch(save: CareerSave): LiveMatchPlan | null {
   const camp = save.activeIntlCallup;
   if (!camp || camp.status !== 'accepted') return null;
-  const fixture = camp.fixtures[camp.currentFixtureIndex];
-  if (!fixture) return null;
+  const rawFixture = camp.fixtures[camp.currentFixtureIndex];
+  if (!rawFixture) return null;
 
   const { player } = save;
   const country = getCountryByCode(camp.countryCode);
+  const safeOpponentCode =
+    rawFixture.opponentCountryCode && rawFixture.opponentCountryCode !== camp.countryCode
+      ? rawFixture.opponentCountryCode
+      : pickDistinctIntlOpponents(country.continent, camp.tournamentId, 1, [camp.countryCode])[0]?.code ??
+        'JPN';
+  const safeOpponentCountry = getCountryByCode(safeOpponentCode);
+  const fixture: NationalTeamMatchFixture =
+    safeOpponentCode === rawFixture.opponentCountryCode
+      ? rawFixture
+      : {
+          ...rawFixture,
+          opponentCountryCode: safeOpponentCode,
+          opponentNameTh:
+            camp.tier === 'U23'
+              ? `ทีมชาติ${safeOpponentCountry.nameTh} U23`
+              : `ทีมชาติ${safeOpponentCountry.nameTh}`,
+        };
+
   const myColors = getNationalTeamColors(camp.countryCode);
   const oppColors = getNationalTeamColors(fixture.opponentCountryCode);
   const effectiveProfile = getEffectivePlayerStats(player);
@@ -14136,19 +14319,22 @@ export function commitNationalTeamMatch(
         // Qualified Top 2 -> Build 8-team Quarter-Finals!
         const otherQualifier =
           nextGroupStandings.find((r, rIdx) => rIdx < 2 && r.countryCode !== camp.countryCode) ??
+          nextGroupStandings.find((r) => r.countryCode !== camp.countryCode) ??
           nextGroupStandings[1];
-        const excludeCodes = nextGroupStandings.map((r) => r.countryCode);
-        const extraPool = [...getOpponentPoolForTournament(country.continent, camp.tournamentId, excludeCodes)].sort(
-          () => Math.random() - 0.5
+        const excludeCodes = Array.from(
+          new Set([camp.countryCode, ...nextGroupStandings.map((r) => r.countryCode)])
         );
-        const qOpps = Array.from({ length: 6 }, (_, i) => {
-          const picked = extraPool[i] ?? getAllIntlOpponentsFlat()[i % 8];
-          return {
-            code: picked.code,
-            nameTh: camp.tier === 'U23' ? `${picked.nameTh} U23` : picked.nameTh,
-            rating: clamp(picked.rating + (camp.tier === 'U23' ? -6 : 0), 55, 89),
-          };
-        });
+        const pickedOpps = pickDistinctIntlOpponents(
+          country.continent,
+          camp.tournamentId,
+          6,
+          excludeCodes
+        );
+        const qOpps = pickedOpps.map((picked) => ({
+          code: picked.code,
+          nameTh: camp.tier === 'U23' ? `${picked.nameTh} U23` : picked.nameTh,
+          rating: clamp(picked.rating + (camp.tier === 'U23' ? -6 : 0), 55, 89),
+        }));
 
         const qfOpp = qOpps[0];
         const qfMatches: NationalTeamBracketMatch[] = [

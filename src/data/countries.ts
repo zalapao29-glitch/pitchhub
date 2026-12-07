@@ -70,3 +70,20 @@ export const COUNTRIES: Country[] = [
   { code: 'NZL', nameTh: 'นิวซีแลนด์', nameEn: 'New Zealand', flag: '🇳🇿', continent: 'Oceania', isEU: false, isASEAN: false, footballRank: 58 },
   { code: 'FIJ', nameTh: 'ฟิจิ', nameEn: 'Fiji', flag: '🇫🇯', continent: 'Oceania', isEU: false, isASEAN: false, footballRank: 38 },
 ];
+
+export const INTL_ONLY_COUNTRIES: Country[] = [
+  // Asia / ASEAN opponents
+  { code: 'IRQ', nameTh: 'อิรัก', nameEn: 'Iraq', flag: '🇮🇶', continent: 'Asia', isEU: false, isASEAN: false, footballRank: 72 },
+  { code: 'UZB', nameTh: 'อุซเบกิสถาน', nameEn: 'Uzbekistan', flag: '🇺🇿', continent: 'Asia', isEU: false, isASEAN: false, footballRank: 72 },
+  { code: 'QAT', nameTh: 'กาตาร์', nameEn: 'Qatar', flag: '🇶🇦', continent: 'Asia', isEU: false, isASEAN: false, footballRank: 73 },
+  { code: 'KSA', nameTh: 'ซาอุดีอาระเบีย', nameEn: 'Saudi Arabia', flag: '🇸🇦', continent: 'Asia', isEU: false, isASEAN: false, footballRank: 74 },
+  { code: 'MAS', nameTh: 'มาเลเซีย', nameEn: 'Malaysia', flag: '🇲🇾', continent: 'Asia', isEU: false, isASEAN: true, footballRank: 63 },
+  { code: 'SGP', nameTh: 'สิงคโปร์', nameEn: 'Singapore', flag: '🇸🇬', continent: 'Asia', isEU: false, isASEAN: true, footballRank: 60 },
+  { code: 'PHI', nameTh: 'ฟิลิปปินส์', nameEn: 'Philippines', flag: '🇵🇭', continent: 'Asia', isEU: false, isASEAN: true, footballRank: 61 },
+
+  // South America / CONCACAF / Oceania opponents
+  { code: 'ECU', nameTh: 'เอกวาดอร์', nameEn: 'Ecuador', flag: '🇪🇨', continent: 'South America', isEU: false, isASEAN: false, footballRank: 75 },
+  { code: 'PAN', nameTh: 'ปานามา', nameEn: 'Panama', flag: '🇵🇦', continent: 'North & Central America', isEU: false, isASEAN: false, footballRank: 70 },
+  { code: 'PNG', nameTh: 'ปาปัวนิวกินี', nameEn: 'Papua New Guinea', flag: '🇵🇬', continent: 'Oceania', isEU: false, isASEAN: false, footballRank: 57 },
+];
+
