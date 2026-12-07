@@ -7252,9 +7252,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         />
       )}
       {/* Full Match Report Modal */}
-      {showMatchReport && save.lastMatch && (
+      {showMatchReport && (save.lastMatch ?? save.matchHistory?.[0]) && (
         <MatchReportModal
-          match={save.lastMatch}
+          match={(save.lastMatch ?? save.matchHistory![0])!}
+          matchHistory={save.matchHistory}
           eventMeta={EVENT_META}
           visibleCount={isSimulating ? visibleEventCount : undefined}
           playerName={player.name}

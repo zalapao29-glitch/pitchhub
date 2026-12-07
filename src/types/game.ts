@@ -1028,11 +1028,49 @@ export interface SeasonAwardsCeremony {
   claimed: boolean;
 }
 
+export type MatchEventKind =
+  | 'kickoff'
+  | 'halftime'
+  | 'stoppage'
+  | 'goal'
+  | 'assist'
+  | 'key_pass'
+  | 'tackle'
+  | 'save'
+  | 'yellow_card'
+  | 'red_card'
+  | 'substitution'
+  | 'foul'
+  | 'offside'
+  | 'chance'
+  | 'coach_note'
+  | 'fulltime';
+
+export interface MatchSubstitutionDetail {
+  inPlayerId?: string;
+  inPlayerName?: string;
+  inJersey?: number;
+  outPlayerId?: string;
+  outPlayerName?: string;
+  outJersey?: number;
+  reason?: string;
+}
+
 export interface MatchEvent {
   minute: number;
   type: 'KICKOFF' | 'GOAL' | 'ASSIST' | 'KEY_PASS' | 'TACKLE' | 'SAVE' | 'YELLOW' | 'CHANCE' | 'SUB' | 'FULLTIME';
   text: string;
   isPlayerHighlight: boolean;
+  playerId?: string;
+  playerName?: string;
+  jerseyNumber?: number;
+  teamId?: string;
+  teamShortCode?: string;
+  teamSide?: 'user' | 'opp';
+  isUserPlayer?: boolean;
+  cardType?: 'yellow' | 'red';
+  eventKind?: MatchEventKind;
+  substitution?: MatchSubstitutionDetail;
 }
 
 export interface MatchSpotlight {
@@ -1125,6 +1163,7 @@ export interface BigMatchPressQuestion {
 }
 
 export interface MatchResult {
+  matchId?: string;
   week: number;
   season: number;
   clubId: string;
@@ -1626,6 +1665,7 @@ export interface CareerSave {
   standingsByLeague: Record<string, LeagueStandingRow[]>;
   pendingOffers: TransferOffer[];
   lastMatch: MatchResult | null;
+  matchHistory?: MatchResult[];
   careerLogs: CareerLogEntry[];
   bankBalance: number;
   teamFormation?: FormationType;
@@ -1845,6 +1885,7 @@ export interface ActiveSponsorContract {
   warningsCount: number;
   poorFormStreak: number;
   redCardStrikes: number;
+  disciplineVerified?: boolean;
   lastWarningText?: string;
   totalEarned: number;
 }

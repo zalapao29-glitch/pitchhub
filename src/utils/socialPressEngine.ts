@@ -4,7 +4,9 @@ import {
   BigMatchPressTrigger,
   CareerSave,
   League,
+  MatchEvent,
   MatchResult,
+  MatchTacticalReport,
   PostMatchInterview,
   PostMatchInterviewOption,
   PostMatchSocialPost,
@@ -12,6 +14,35 @@ import {
   SocialRoleBadge,
 } from '../types/game';
 import { getClubById, getCountryByCode, getLeagueById } from '../data/worldData';
+
+export function isUserPlayerRedCardEvent(ev: MatchEvent, userPlayerId?: string): boolean {
+  const isRed = ev.cardType === 'red' || ev.eventKind === 'red_card' || ev.text.includes('ใบแดง');
+  if (!isRed) return false;
+  if (ev.isUserPlayer === true) return true;
+  if (userPlayerId && ev.playerId === userPlayerId) return true;
+  return false;
+}
+
+export function didUserPlayerGetRedCard(params: {
+  userPlayerId?: string;
+  hasRedCard?: boolean;
+  tacticalReport?: MatchTacticalReport;
+  events?: MatchEvent[];
+}): boolean {
+  const events = params.events ?? [];
+  const hasUserRedEvent = events.some((ev) =>
+    isUserPlayerRedCardEvent(ev, params.userPlayerId)
+  );
+  if (params.tacticalReport) {
+    return params.tacticalReport.playerReds > 0 || hasUserRedEvent;
+  }
+  if (hasUserRedEvent) return true;
+  const hasAnyRedEvent = events.some(
+    (ev) => ev.cardType === 'red' || ev.eventKind === 'red_card' || ev.text.includes('ใบแดง')
+  );
+  if (hasAnyRedEvent) return false;
+  return Boolean(params.hasRedCard);
+}
 
 export interface SocialPressContext {
   isDerby?: boolean;
@@ -193,13 +224,21 @@ function analyzeMatchSignals(save: CareerSave, match: MatchResult, ctx?: SocialP
     (goalDiff === 1 || match.playerGoals >= match.teamScore || lastPlayerGoalMin >= lastOppGoalMin);
   const isLateWinner = won && match.playerGoals > 0 && lastPlayerGoalMin >= 85 && isWinningGoal;
 
+  const hasUserRedEvent = match.events.some((ev) =>
+    isUserPlayerRedCardEvent(ev, save.player.name)
+  );
+  const hasAnyRedEvent = match.events.some(
+    (ev) => ev.cardType === 'red' || ev.text.includes('ใบแดง')
+  );
   const hasRedCard =
-    Boolean(ctx?.hasRedCard ?? match.hasRedCard) ||
-    match.events.some(
-      (ev) => ev.text.includes('ใบแดง') && (ev.isPlayerHighlight || ev.text.includes(club.shortCode))
-    );
+    hasUserRedEvent ||
+    (!hasAnyRedEvent && Boolean(ctx?.hasRedCard ?? match.hasRedCard));
   const hasYellowCard = match.events.some(
-    (ev) => ev.type === 'YELLOW' && ev.isPlayerHighlight && !ev.text.includes('ใบแดง')
+    (ev) =>
+      ev.type === 'YELLOW' &&
+      ev.isPlayerHighlight &&
+      ev.cardType !== 'red' &&
+      !ev.text.includes('ใบแดง')
   );
 
   return {

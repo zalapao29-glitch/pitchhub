@@ -48,6 +48,7 @@ import {
   getEffectivePlayerStats,
   getTargetGoalCoords,
   isShotCoordinateRealistic,
+  isUserPlayerRedCardEvent,
   resolveMatchDecision,
   resolvePlayerSlotInFormation,
 } from '../utils/engine';
@@ -2025,6 +2026,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           {
             minute: 1,
             type: 'KICKOFF',
+            eventKind: 'kickoff',
+            teamId: plan.club.id,
+            teamShortCode: plan.club.shortCode,
+            teamSide: 'user',
+            isUserPlayer: !startsOnBenchMode,
             text: `${
               plan.isPreSeasonTrial ? 'เริ่มเกมคัดตัวปรีซีซั่น!' : 'เริ่มเกม!'
             } ${plan.club.name} (${plan.teamFormation} · ${TACTICS_META[plan.teamTactic].shortLabel}) ดวล ${plan.opponent.name} (${plan.opponentFormation})`,
@@ -2450,6 +2456,23 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         {
           minute: clampedMin,
           type: 'SUB',
+          eventKind: 'substitution',
+          teamId: plan.club.id,
+          teamShortCode: plan.club.shortCode,
+          teamSide: 'user',
+          playerId: player.name,
+          playerName: player.name,
+          jerseyNumber: oldJersey,
+          isUserPlayer: true,
+          substitution: {
+            inPlayerId: `${plan.club.shortCode}_#${newJersey}`,
+            inPlayerName: `ตัวสำรอง #${newJersey}`,
+            inJersey: newJersey,
+            outPlayerId: player.name,
+            outPlayerName: player.name,
+            outJersey: oldJersey,
+            reason: reasonDetailTh,
+          },
           text: `เปลี่ยนตัว! ${plan.club.shortCode} ถอด ${player.name} (#${oldJersey}) ออก และส่ง #${newJersey} ลงแทนในนาทีที่ ${clampedMin}' (${reasonDetailTh})`,
           isPlayerHighlight: true,
         },
@@ -2538,6 +2561,23 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         {
           minute: clampedMin,
           type: 'SUB',
+          eventKind: 'substitution',
+          teamId: side === 'user' ? plan.club.id : plan.opponent.id,
+          teamShortCode: teamCode,
+          teamSide: side,
+          playerId: `${teamCode}_#${newJersey}`,
+          playerName: `${teamCode} #${newJersey}`,
+          jerseyNumber: newJersey,
+          isUserPlayer: false,
+          substitution: {
+            inPlayerId: `${teamCode}_#${newJersey}`,
+            inPlayerName: `${teamCode} #${newJersey}`,
+            inJersey: newJersey,
+            outPlayerId: `${teamCode}_#${oldJersey}`,
+            outPlayerName: `${teamCode} #${oldJersey}`,
+            outJersey: oldJersey,
+            reason: reasonTh,
+          },
           text: `เปลี่ยนตัว ${teamCode} (${clampedMin}'): #${newJersey} ลงแทน #${oldJersey} (${reasonTh})`,
           isPlayerHighlight: false,
         },
@@ -2571,6 +2611,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           {
             minute: clampedMin,
             type: 'CHANCE',
+            eventKind: 'coach_note',
+            teamId: plan.club.id,
+            teamShortCode: plan.club.shortCode,
+            teamSide: 'user',
+            playerId: player.name,
+            playerName: player.name,
+            jerseyNumber: player.avatar.squadNumber,
+            isUserPlayer: true,
             text: `โค้ชข้างสนามส่งสัญญาณเตือน ${player.name}: ${reasonTh}`,
             isPlayerHighlight: true,
           },
@@ -2764,6 +2812,10 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       {
         minute: 46,
         type: 'KICKOFF',
+        eventKind: 'kickoff',
+        teamId: plan.club.id,
+        teamShortCode: plan.club.shortCode,
+        teamSide: 'user',
         text: `เริ่มครึ่งหลัง! AI โค้ชวางแผน "${htAiPlan.headlineTh}" (${htAiPlan.reasonTh})`,
         isPlayerHighlight: modeChangedAtHt,
       },
@@ -2823,6 +2875,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       {
         minute: Math.min(90, Math.floor(startMin)),
         type: 'KEY_PASS',
+        eventKind: 'coach_note',
+        teamId: plan.club.id,
+        teamShortCode: plan.club.shortCode,
+        teamSide: 'user',
+        playerId: player.name,
+        playerName: player.name,
+        jerseyNumber: player.avatar.squadNumber,
+        isUserPlayer: true,
         text: `กัปตันทีม ${player.name} ใช้สกิล "ปลุกใจเพื่อนร่วมทีม (Captain's Shout)" เพิ่มความดุดันและพลังใจทั้งทีม 15 นาที!`,
         isPlayerHighlight: true,
       },
@@ -3204,10 +3264,28 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     if (!st.subbedOn && st.subOnMinute !== null) {
       st.subbedOn = true;
       setIsWaitingOnBench(false);
+      const replacedJersey = pickFreshSubJersey(st.players, 'user');
       extraEvents.push({
         minute: st.subOnMinute,
         type: 'SUB',
-        text: `เปลี่ยนตัวลงสนาม (${st.subOnMinute}'): โค้ชส่ง ${player.name} ลงสนามจากม้านั่งสำรอง!`,
+        eventKind: 'substitution',
+        teamId: plan.club.id,
+        teamShortCode: plan.club.shortCode,
+        teamSide: 'user',
+        playerId: player.name,
+        playerName: player.name,
+        jerseyNumber: player.avatar.squadNumber,
+        isUserPlayer: true,
+        substitution: {
+          inPlayerId: player.name,
+          inPlayerName: player.name,
+          inJersey: player.avatar.squadNumber,
+          outPlayerId: `${plan.club.shortCode}_#${replacedJersey}`,
+          outPlayerName: `${plan.club.shortCode} #${replacedJersey}`,
+          outJersey: replacedJersey,
+          reason: 'ส่งตัวสำรองลงสนาม',
+        },
+        text: `เปลี่ยนตัวลงสนาม (${st.subOnMinute}'): ${plan.club.shortCode} ส่ง #${player.avatar.squadNumber} ${player.name} ลงแทน #${replacedJersey}`,
         isPlayerHighlight: true,
       });
     }
@@ -3309,7 +3387,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           goalsConceded: finalOpp,
           teamScore: finalTeam,
           opponentScore: finalOpp,
-          hasRedCard: st.stats.userReds > 0 || st.stats.playerReds > 0,
+          hasRedCard: st.stats.playerReds > 0,
           tacticalReport: {
             shotsOnTarget: st.stats.userShotsOnTarget,
             userShots: st.stats.userShots,
@@ -3361,6 +3439,10 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         {
           minute: 90,
           type: 'FULLTIME' as const,
+          eventKind: 'fulltime' as const,
+          teamId: plan.club.id,
+          teamShortCode: plan.club.shortCode,
+          teamSide: 'user' as const,
           text: `หมดเวลาการแข่งขัน! ${plan.club.name} ${finalTeam} - ${finalOpp} ${plan.opponent.name} (เรตติ้งของคุณ: ${finalRating})`,
           isPlayerHighlight: false,
         },
@@ -3375,14 +3457,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     confirmSubmittedRef.current = true;
     sfx.playTap();
     const st = stateRef.current;
+    const sortedEvents = [...events].sort((a, b) => a.minute - b.minute);
     const hasRedCard =
-      matchStats.userReds > 0 ||
+      st.stats.playerReds > 0 ||
       matchStats.playerReds > 0 ||
-      events.some(
-        (ev) =>
-          ev.text.includes('ใบแดง') &&
-          (ev.isPlayerHighlight || ev.text.includes(plan.club.shortCode))
-      );
+      sortedEvents.some((ev) => isUserPlayerRedCardEvent(ev, player.name));
     onComplete({
       plan,
       teamScore,
@@ -3390,7 +3469,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       playerGoals,
       playerAssists,
       rating,
-      events,
+      events: sortedEvents,
       hasRedCard,
       halfTimeTactic: st.half === 2 ? halfTimeTactic : 'balanced',
       liveTactics: st.liveTactics,
@@ -4437,6 +4516,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             {
               minute: eventMin,
               type: 'CHANCE',
+              eventKind: 'offside',
+              teamId: meta.attackingSide === 'user' ? plan.club.id : plan.opponent.id,
+              teamShortCode: attCode,
+              teamSide: meta.attackingSide,
+              playerId: meta.receiverIsUser ? player.name : `${attCode}_#${meta.receiverJersey}`,
+              playerName: meta.receiverIsUser ? player.name : `${attCode} #${meta.receiverJersey}`,
+              jerseyNumber: meta.receiverJersey,
+              isUserPlayer: meta.receiverIsUser,
               text: `ล้ำหน้า! (OFFSIDE) ${attCode} #${meta.receiverJersey} ยืนล้ำแนวรับ ${defCode} เป่าหยุดเกมให้ฟรีคิกตั้งเกมใหม่`,
               isPlayerHighlight: meta.receiverIsUser || meta.passerIsUser,
             },
@@ -5013,6 +5100,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             {
               minute: 45,
               type: 'KICKOFF',
+              eventKind: 'stoppage',
               text: `ผู้ตัดสินที่ 4 ชูป้ายทดเวลาบาดเจ็บครึ่งแรก +${added} นาที`,
               isPlayerHighlight: false,
             },
@@ -5029,6 +5117,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             {
               minute: 90,
               type: 'KICKOFF',
+              eventKind: 'stoppage',
               text: `ผู้ตัดสินที่ 4 ชูป้ายทดเวลาบาดเจ็บครึ่งหลัง +${added} นาที`,
               isPlayerHighlight: false,
             },
@@ -5180,7 +5269,24 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             {
               minute: st.subOnMinute!,
               type: 'SUB',
-              text: `เปลี่ยนตัวลงสนาม (${st.subOnMinute}'): โค้ชส่ง ${player.name} ลงสนามจากม้านั่งสำรอง!`,
+              eventKind: 'substitution',
+              teamId: plan.club.id,
+              teamShortCode: plan.club.shortCode,
+              teamSide: 'user',
+              playerId: player.name,
+              playerName: player.name,
+              jerseyNumber: player.avatar.squadNumber,
+              isUserPlayer: true,
+              substitution: {
+                inPlayerId: player.name,
+                inPlayerName: player.name,
+                inJersey: player.avatar.squadNumber,
+                outPlayerId: `${plan.club.shortCode}_#${replacedJersey}`,
+                outPlayerName: `${plan.club.shortCode} #${replacedJersey}`,
+                outJersey: replacedJersey,
+                reason: 'ส่งตัวสำรองลงสนาม',
+              },
+              text: `เปลี่ยนตัวลงสนาม (${st.subOnMinute}'): ${plan.club.shortCode} ส่ง #${player.avatar.squadNumber} ${player.name} ลงแทน #${replacedJersey}`,
               isPlayerHighlight: true,
             },
           ]);
@@ -5344,6 +5450,10 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               {
                 minute: Math.min(90, Math.max(1, minInt)),
                 type: 'KEY_PASS',
+                eventKind: 'coach_note',
+                teamId: plan.club.id,
+                teamShortCode: plan.club.shortCode,
+                teamSide: 'user',
                 text: `${nextAiPlan.bannerTitleTh} (${minInt}'): ${nextAiPlan.reasonTh}${
                   switchedInstruction ? ` [คำสั่งใหม่: ${switchedInstruction.titleTh}]` : ''
                 }`,
@@ -5460,6 +5570,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             {
               minute: 45,
               type: 'KICKOFF',
+              eventKind: 'halftime',
               text: `หมดครึ่งแรก! ${plan.club.name} ${metrics.teamScore} - ${metrics.opponentScore} ${plan.opponent.name}`,
               isPlayerHighlight: false,
             },
@@ -5495,7 +5606,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 goalsConceded: finalOpp,
                 teamScore: finalTeam,
                 opponentScore: finalOpp,
-                hasRedCard: st.stats.userReds > 0 || st.stats.playerReds > 0,
+                hasRedCard: st.stats.playerReds > 0,
                 tacticalReport: {
                   shotsOnTarget: st.stats.userShotsOnTarget,
                   userShots: st.stats.userShots,
@@ -5538,6 +5649,10 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             {
               minute: 90,
               type: 'FULLTIME',
+              eventKind: 'fulltime',
+              teamId: plan.club.id,
+              teamShortCode: plan.club.shortCode,
+              teamSide: 'user',
               text: `หมดเวลาการแข่งขัน! ${plan.club.name} ${finalTeam} - ${finalOpp} ${plan.opponent.name} (เรตติ้งของคุณ: ${finalRating})`,
               isPlayerHighlight: false,
             },
@@ -5609,11 +5724,29 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                     st.pendingAmbientGoals.opp += 1;
                   }
                   const attName = isUserAtt ? plan.club.name : plan.opponent.name;
+                  const attCode = isUserAtt ? plan.club.shortCode : plan.opponent.shortCode;
+                  const attTeamId = isUserAtt ? plan.club.id : plan.opponent.id;
                   setEvents((prev) => [
                     ...prev,
                     {
                       minute: eventMin,
                       type: 'GOAL',
+                      eventKind: 'goal',
+                      teamId: attTeamId,
+                      teamShortCode: attCode,
+                      teamSide: sp.attackingSide,
+                      playerId: taker?.isUser
+                        ? player.name
+                        : taker
+                        ? `${attCode}_#${taker.jersey}`
+                        : undefined,
+                      playerName: taker?.isUser
+                        ? player.name
+                        : taker
+                        ? `${attCode} #${taker.jersey}`
+                        : attName,
+                      jerseyNumber: taker?.jersey,
+                      isUserPlayer: Boolean(taker?.isUser),
                       text:
                         sp.kind === 'PENALTY'
                           ? `ลูกจุดโทษ! ${attName} สังหารไม่พลาดเสียบมุมตาข่าย!`
@@ -5640,11 +5773,29 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   } else {
                     st.stats.oppShotsOnTarget += 1;
                   }
+                  const attCode = isUserAtt ? plan.club.shortCode : plan.opponent.shortCode;
+                  const attTeamId = isUserAtt ? plan.club.id : plan.opponent.id;
                   setEvents((prev) => [
                     ...prev,
                     {
                       minute: eventMin,
                       type: 'CHANCE',
+                      eventKind: 'chance',
+                      teamId: attTeamId,
+                      teamShortCode: attCode,
+                      teamSide: sp.attackingSide,
+                      playerId: taker?.isUser
+                        ? player.name
+                        : taker
+                        ? `${attCode}_#${taker.jersey}`
+                        : undefined,
+                      playerName: taker?.isUser
+                        ? player.name
+                        : taker
+                        ? `${attCode} #${taker.jersey}`
+                        : undefined,
+                      jerseyNumber: taker?.jersey,
+                      isUserPlayer: Boolean(taker?.isUser),
                       text:
                         sp.kind === 'PENALTY'
                           ? `ผู้รักษาประตูพุ่งปัดจุดโทษไว้ได้อย่างเหลือเชื่อ!`
@@ -6030,11 +6181,28 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                         : cardType === 'yellow'
                         ? ` (#${dDef.jersey} รับใบเหลือง)`
                         : '';
+                    const foulTeamId = dDef.side === 'user' ? plan.club.id : plan.opponent.id;
+                    const defPlayerId = dDef.isUser ? player.name : `${foulTeamName}_#${dDef.jersey}`;
+                    const defPlayerName = dDef.isUser ? player.name : `${foulTeamName} #${dDef.jersey}`;
                     setEvents((prev) => [
                       ...prev,
                       {
                         minute: eventMin,
                         type: cardType ? 'YELLOW' : 'CHANCE',
+                        eventKind:
+                          cardType === 'red'
+                            ? 'red_card'
+                            : cardType === 'yellow'
+                            ? 'yellow_card'
+                            : 'foul',
+                        teamId: foulTeamId,
+                        teamShortCode: foulTeamName,
+                        teamSide: dDef.side,
+                        playerId: defPlayerId,
+                        playerName: defPlayerName,
+                        jerseyNumber: dDef.jersey,
+                        isUserPlayer: Boolean(dDef.isUser),
+                        cardType: cardType ?? undefined,
                         text: inBox
                           ? `ฟาวล์ในเขตโทษ! ${foulTeamName} เสียจุดโทษให้ ${attTeamName}${cardSuffix}`
                           : `ดวล 1v1 ฟาวล์! ${foulTeamName} เสียฟรีคิกให้ ${attTeamName}${cardSuffix}${
@@ -6073,7 +6241,12 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               let nearestDefIdx = -1;
               let nearestDist = 999;
               st.players.forEach((p, idx) => {
-                if (p.side !== carrier.side && p.role !== 'gk' && !p.sentOff) {
+                if (
+                  p.side !== carrier.side &&
+                  p.role !== 'gk' &&
+                  !p.sentOff &&
+                  !(p.isUser && !st.subbedOn)
+                ) {
                   const d = Math.hypot((p.x - carrier.x) * 1.65, p.y - carrier.y);
                   if (d < nearestDist) {
                     nearestDist = d;
@@ -6119,7 +6292,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               // Quick release when an opponent presses closely into tackling distance
               if (carrier) {
                 const nearestOppDist = st.players.reduce((best, opp) => {
-                  if (opp.side === carrier.side || opp.role === 'gk' || opp.sentOff) return best;
+                  if (
+                    opp.side === carrier.side ||
+                    opp.role === 'gk' ||
+                    opp.sentOff ||
+                    (opp.isUser && !st.subbedOn)
+                  ) {
+                    return best;
+                  }
                   const d = Math.hypot((opp.x - carrier.x) * 1.65, opp.y - carrier.y);
                   return Math.min(best, d);
                 }, 999);
@@ -7272,7 +7452,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                           goalsConceded: opponentScore,
                           teamScore,
                           opponentScore,
-                          hasRedCard: matchStats.userReds > 0 || matchStats.playerReds > 0,
+                          hasRedCard: matchStats.playerReds > 0,
                           tacticalReport: {
                             shotsOnTarget: matchStats.userShotsOnTarget,
                             userShots: matchStats.userShots,

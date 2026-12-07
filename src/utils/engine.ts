@@ -152,6 +152,8 @@ import {
   buildPostMatchSocialFeed,
   buildPressReactionSocialPosts,
   buildVariedPostMatchInterview,
+  didUserPlayerGetRedCard,
+  isUserPlayerRedCardEvent,
 } from './socialPressEngine';
 
 import {
@@ -170,6 +172,7 @@ import {
 
 export {
   SPONSOR_BRANDS,
+  didUserPlayerGetRedCard,
   ensureSquadBonds,
   evaluateSponsorEligibility,
   findDirectPositionRival,
@@ -179,6 +182,7 @@ export {
   getSponsorPortfolioSummary,
   getTeamChemistrySummary,
   hasLuxurySponsorHalo,
+  isUserPlayerRedCardEvent,
   signSponsorContract,
   solveStartingXI,
   terminateSponsorContract,
@@ -187,6 +191,39 @@ export {
 export const SAVE_STORAGE_KEY = 'pitchpro_career_save_v1';
 export const HALL_OF_FAME_STORAGE_KEY = 'pitchpro_hall_of_fame_v1';
 export const SEASON_TOTAL_WEEKS = 34;
+const MATCH_HISTORY_LIMIT = 20;
+
+function buildMatchRecordId(match: MatchResult): string {
+  if (match.matchId) return match.matchId;
+  const compTag = match.isInternational
+    ? 'intl'
+    : match.isEuropeanCup
+    ? 'euro'
+    : match.isPreSeasonTrial
+    ? 'trial'
+    : 'league';
+  const compDetail = (match.competitionLabel ?? '').replace(/\s+/g, '_').slice(0, 24);
+  return `m_s${match.season}_w${match.week}_${compTag}_${match.clubId}_${match.opponentId}_${compDetail}`;
+}
+
+function syncLastMatchIntoHistory(save: CareerSave): CareerSave {
+  if (!save.lastMatch) return save;
+  const sortedEvents = [...(save.lastMatch.events ?? [])].sort((a, b) => a.minute - b.minute);
+  const matchId = buildMatchRecordId(save.lastMatch);
+  const normalizedLast: MatchResult = {
+    ...save.lastMatch,
+    matchId,
+    events: sortedEvents,
+  };
+  const existing = save.matchHistory ?? [];
+  const filtered = existing.filter((m) => buildMatchRecordId(m) !== matchId);
+  const nextHistory = [normalizedLast, ...filtered].slice(0, MATCH_HISTORY_LIMIT);
+  return {
+    ...save,
+    lastMatch: normalizedLast,
+    matchHistory: nextHistory,
+  };
+}
 
 export interface FormationSlot {
   pos: Position;
@@ -1506,6 +1543,7 @@ export function evaluateManagerInstructionProgress(
     tacticalReport?: MatchTacticalReport;
     events?: MatchEvent[];
     isClubCaptain?: boolean;
+    userPlayerId?: string;
   }
 ): {
   completed: boolean;
@@ -1520,9 +1558,18 @@ export function evaluateManagerInstructionProgress(
   const rep = params.tacticalReport;
   const events = params.events ?? [];
   const yellowCountFromEvents = events.filter(
-    (e) => e.isPlayerHighlight && (e.type === 'YELLOW' || e.text.includes('ใบเหลือง'))
+    (e) =>
+      e.isPlayerHighlight &&
+      e.cardType !== 'red' &&
+      !e.text.includes('ใบแดง') &&
+      (e.type === 'YELLOW' || e.text.includes('ใบเหลือง'))
   ).length;
-  const redCountFromEvents = params.hasRedCard ? 1 : 0;
+  const userHasRedCard = didUserPlayerGetRedCard({
+    userPlayerId: params.userPlayerId,
+    hasRedCard: params.hasRedCard,
+    tacticalReport: rep,
+    events,
+  });
 
   const shotsOnTarget = rep
     ? rep.shotsOnTarget
@@ -1541,7 +1588,7 @@ export function evaluateManagerInstructionProgress(
   const boxEntries = rep?.boxEntries ?? (shotsOnTarget + params.playerGoals);
   const turnovers = rep?.turnovers ?? (params.rating < 6.2 ? 3 : 1);
   const playerYellows = rep ? rep.playerYellows : yellowCountFromEvents;
-  const playerReds = rep ? rep.playerReds : redCountFromEvents;
+  const playerReds = rep ? rep.playerReds : userHasRedCard ? 1 : 0;
   const assists = params.playerAssists ?? 0;
   const concededSinceSwitch = rep?.goalsConcededSinceSwitch ?? params.goalsConceded;
   const neglectStrikes = rep?.neglectStrikes ?? 0;
@@ -1554,7 +1601,7 @@ export function evaluateManagerInstructionProgress(
   switch (instruction.id) {
     case 'defend_deep_block': {
       completed =
-        !params.hasRedCard &&
+        !userHasRedCard &&
         playerReds === 0 &&
         (concededSinceSwitch === 0 || (params.goalsConceded <= 1 && tacklesWon >= 2));
       progressSummaryTh = `เสียเพิ่ม ${concededSinceSwitch} ลูก · สกัด ${tacklesWon} ครั้ง · ใบแดง ${playerReds}`;
@@ -1566,7 +1613,7 @@ export function evaluateManagerInstructionProgress(
       break;
     }
     case 'midfield_tackle_cautious': {
-      completed = tacklesWon >= 2 && playerYellows === 0 && playerReds === 0 && !params.hasRedCard;
+      completed = tacklesWon >= 2 && playerYellows === 0 && playerReds === 0 && !userHasRedCard;
       progressSummaryTh = `สกัด/ตัดบอล ${tacklesWon}/2 · เหลือง ${playerYellows} · แดง ${playerReds}`;
       break;
     }
@@ -1653,7 +1700,7 @@ export function evaluateManagerInstructionProgress(
     }
     case 'disciplined_play':
     default: {
-      completed = playerYellows === 0 && playerReds === 0 && !params.hasRedCard && turnovers <= 2;
+      completed = playerYellows === 0 && playerReds === 0 && !userHasRedCard && turnovers <= 2;
       progressSummaryTh =
         playerYellows === 0 && playerReds === 0
           ? `0 เหลือง · 0 แดง · เสียบอล ${turnovers}/2`
@@ -1676,7 +1723,7 @@ export function evaluateManagerInstructionProgress(
     ) {
       violated = true;
       violationReasonTh = `ละเลยคำสั่งข้างสนามซ้ำซากจนถูกโค้ชเปลี่ยนตัวออกในนาทีที่ ${subbedOffMinute}'`;
-    } else if (isCautiousOrder && (playerYellows >= 1 || playerReds >= 1 || params.hasRedCard)) {
+    } else if (isCautiousOrder && (playerYellows >= 1 || playerReds >= 1 || userHasRedCard)) {
       violated = true;
       violationReasonTh = 'โค้ชสั่งให้เล่นรัดกุมและระวังใบเตือน แต่กลับโดนใบเหลือง/แดงในเกม';
     } else if (isCautiousOrder && turnovers >= 3) {
@@ -1685,7 +1732,7 @@ export function evaluateManagerInstructionProgress(
     } else if (neglectStrikes >= strikeLimit) {
       violated = true;
       violationReasonTh = 'เลือกเล่นสวนทางแท็กติกที่โค้ชสั่งข้างสนามซ้ำหลายจังหวะ';
-    } else if (playerReds >= 1 || params.hasRedCard || (params.rating < 6.1 && params.playerGoals === 0 && assists === 0)) {
+    } else if (playerReds >= 1 || userHasRedCard || (params.rating < 6.1 && params.playerGoals === 0 && assists === 0)) {
       violated = true;
       violationReasonTh = 'ผลงานต่ำกว่ามาตรฐานและไม่สนองต่อบทบาทที่โค้ชมอบหมาย';
     }
@@ -1730,6 +1777,7 @@ export function evaluateManagerInstructionResult(
     tacticalReport: params.tacticalReport,
     events: params.events,
     isClubCaptain: isCaptain,
+    userPlayerId: save.player.name,
   });
 
   const { completed, violated, progressSummaryTh, violationReasonTh } = evalOut;
@@ -3284,6 +3332,7 @@ export function createNewCareer(
     standingsByLeague: initialStandings,
     pendingOffers: [],
     lastMatch: null,
+    matchHistory: [],
     careerLogs: [
       {
         id: 'init_fa_1',
@@ -3616,18 +3665,50 @@ export function migrateSave(raw: CareerSave): CareerSave {
     });
   }
 
-  const migratedLastMatch = raw.lastMatch
-    ? (() => {
-        const matchClub = getClubById(resolveClubId(raw.lastMatch.clubId));
-        const oppClub = getClubById(resolveClubId(raw.lastMatch.opponentId));
-        return {
-          ...raw.lastMatch,
-          clubId: matchClub.id,
-          opponentId: oppClub.id,
-          opponentName: oppClub.name,
-        };
-      })()
-    : null;
+  const sanitizeMatchRecord = (m: MatchResult): MatchResult => {
+    const matchClub = getClubById(resolveClubId(m.clubId));
+    const oppClub = getClubById(resolveClubId(m.opponentId));
+    const sortedEvents = [...(m.events ?? [])].sort((a, b) => a.minute - b.minute);
+    const hasVerifiedUserRed = sortedEvents.some((ev) =>
+      isUserPlayerRedCardEvent(ev, raw.player.name)
+    );
+    const sanitizedHasRedCard = Boolean(m.hasRedCard) && hasVerifiedUserRed;
+    const sanitizedPressQuestion =
+      !sanitizedHasRedCard &&
+      m.pressQuestion?.triggerReason === 'DISCIPLINE_CRISIS' &&
+      !m.pressQuestion.answeredOptionId
+        ? null
+        : m.pressQuestion;
+    const normalized: MatchResult = {
+      ...m,
+      clubId: matchClub.id,
+      opponentId: oppClub.id,
+      opponentName: oppClub.name,
+      events: sortedEvents,
+      hasRedCard: sanitizedHasRedCard,
+      pressQuestion: sanitizedPressQuestion,
+    };
+    return {
+      ...normalized,
+      matchId: buildMatchRecordId(normalized),
+    };
+  };
+
+  const migratedLastMatch = raw.lastMatch ? sanitizeMatchRecord(raw.lastMatch) : null;
+  const rawMatchHistory = Array.isArray(raw.matchHistory)
+    ? raw.matchHistory.map(sanitizeMatchRecord)
+    : [];
+  const migratedMatchHistory = (() => {
+    const base = migratedLastMatch
+      ? [
+          migratedLastMatch,
+          ...rawMatchHistory.filter(
+            (m) => buildMatchRecordId(m) !== buildMatchRecordId(migratedLastMatch)
+          ),
+        ]
+      : rawMatchHistory;
+    return base.slice(0, MATCH_HISTORY_LIMIT);
+  })();
 
   const existingSeasonRatings = Array.isArray(raw.player.seasonRatings)
     ? raw.player.seasonRatings
@@ -3837,6 +3918,7 @@ export function migrateSave(raw: CareerSave): CareerSave {
     standingsByLeague: mergedStandings,
     pendingOffers: migratedOffers,
     lastMatch: migratedLastMatch,
+    matchHistory: migratedMatchHistory,
     careerLogs: migratedLogs,
     teamFormation: raw.teamFormation ?? '4-3-3',
     teamTactic: raw.teamTactic ?? 'possession',
@@ -4760,12 +4842,21 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
         {
           minute: 1,
           type: 'KICKOFF',
+          eventKind: 'kickoff',
+          teamId: club.id,
+          teamShortCode: club.shortCode,
+          teamSide: 'user',
+          isUserPlayer: false,
           text: `พักรักษาอาการบาดเจ็บ (เหลือ ${nextInjury} สัปดาห์) ชมเกมข้างสนาม: ${club.name} พบ ${opponent.name}`,
           isPlayerHighlight: false,
         },
         {
           minute: 90,
           type: 'FULLTIME',
+          eventKind: 'fulltime',
+          teamId: club.id,
+          teamShortCode: club.shortCode,
+          teamSide: 'user',
           text: `จบเกม ${isHome ? club.name : opponent.name} ${isHome ? teamBase : oppBase} - ${
             isHome ? oppBase : teamBase
           } ${isHome ? opponent.name : club.name}`,
@@ -4810,9 +4901,11 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
           }
         : advancedInjurySave;
 
-    return evaluateObjectiveProgress(
-      syncedInjurySave,
-      { kind: 'MATCH', match: syncedInjurySave.lastMatch ?? injuryMatch }
+    return syncLastMatchIntoHistory(
+      evaluateObjectiveProgress(
+        syncedInjurySave,
+        { kind: 'MATCH', match: syncedInjurySave.lastMatch ?? injuryMatch }
+      )
     );
   }
 
@@ -4873,6 +4966,14 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
         {
           minute: 1,
           type: 'KICKOFF',
+          eventKind: 'coach_note',
+          teamId: club.id,
+          teamShortCode: club.shortCode,
+          teamSide: 'user',
+          playerId: player.name,
+          playerName: player.name,
+          jerseyNumber: player.avatar.squadNumber,
+          isUserPlayer: true,
           text: benchedDueToPress
             ? `ผลจากบทสัมภาษณ์วิจารณ์แท็กติก/ผู้ตัดสินในนัดก่อน ผู้จัดการทีมสั่งดรอปคุณเป็นตัวสำรองในเกมนี้`
             : `ความสัมพันธ์กับผู้จัดการทีมตึงเครียด (${contract.managerRelation}/100) คุณถูกดรอปเป็นตัวสำรองไม่ได้ลงสนาม`,
@@ -4881,6 +4982,10 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
         {
           minute: 90,
           type: 'FULLTIME',
+          eventKind: 'fulltime',
+          teamId: club.id,
+          teamShortCode: club.shortCode,
+          teamSide: 'user',
           text: `จบเกม ${club.name} ${teamBase} - ${oppBase} ${opponent.name} (โอกาสลงตัวจริงปัจจุบัน ${startingChance}%)`,
           isPlayerHighlight: false,
         },
@@ -4927,9 +5032,11 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
           }
         : advancedBenchedSave;
 
-    return evaluateObjectiveProgress(
-      syncedBenchedSave,
-      { kind: 'MATCH', match: syncedBenchedSave.lastMatch ?? benchedMatch }
+    return syncLastMatchIntoHistory(
+      evaluateObjectiveProgress(
+        syncedBenchedSave,
+        { kind: 'MATCH', match: syncedBenchedSave.lastMatch ?? benchedMatch }
+      )
     );
   }
 
@@ -5006,6 +5113,11 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     {
       minute: 1,
       type: 'KICKOFF',
+      eventKind: 'kickoff',
+      teamId: club.id,
+      teamShortCode: club.shortCode,
+      teamSide: 'user',
+      isUserPlayer: !simStartsOnBench,
       text: simStartsOnBench
         ? `เริ่มเกม! ${isHome ? club.name : opponent.name} พบ ${isHome ? opponent.name : club.name} (${player.name} ออกสตาร์ตที่ม้านั่งสำรอง)`
         : `เริ่มเกม! ${isHome ? club.name : opponent.name} เปิดบ้านรับการมาเยือนของ ${
@@ -5018,7 +5130,21 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     events.push({
       minute: simSubOnMinute,
       type: 'SUB',
-      text: `เปลี่ยนตัว! ${player.name} ถูกส่งลงสนามเป็นตัวสำรองในนาทีที่ ${simSubOnMinute}' เพื่อพลิกเกมให้ ${club.name}`,
+      eventKind: 'substitution',
+      teamId: club.id,
+      teamShortCode: club.shortCode,
+      teamSide: 'user',
+      playerId: player.name,
+      playerName: player.name,
+      jerseyNumber: player.avatar.squadNumber,
+      isUserPlayer: true,
+      substitution: {
+        inPlayerId: player.name,
+        inPlayerName: player.name,
+        inJersey: player.avatar.squadNumber,
+        reason: 'ส่งตัวสำรองลงสนาม',
+      },
+      text: `เปลี่ยนตัว! ${player.name} (#${player.avatar.squadNumber}) ถูกส่งลงสนามเป็นตัวสำรองในนาทีที่ ${simSubOnMinute}' เพื่อพลิกเกมให้ ${club.name}`,
       isPlayerHighlight: true,
     });
   }
@@ -5036,6 +5162,14 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     events.push({
       minute: pickMin(activeStartMin, 89),
       type: 'GOAL',
+      eventKind: 'goal',
+      teamId: club.id,
+      teamShortCode: club.shortCode,
+      teamSide: 'user',
+      playerId: player.name,
+      playerName: player.name,
+      jerseyNumber: player.avatar.squadNumber,
+      isUserPlayer: true,
       text: `GOOOAL! ${player.name} ซัดประตูสุดคมให้ ${club.name} เฮลั่นสนาม!`,
       isPlayerHighlight: true,
     });
@@ -5045,6 +5179,14 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     events.push({
       minute: pickMin(activeStartMin, 88),
       type: 'ASSIST',
+      eventKind: 'assist',
+      teamId: club.id,
+      teamShortCode: club.shortCode,
+      teamSide: 'user',
+      playerId: player.name,
+      playerName: player.name,
+      jerseyNumber: player.avatar.squadNumber,
+      isUserPlayer: true,
       text: `แอสซิสต์สุดสวย! ${player.name} จ่ายทะลุช่องให้เพื่อนร่วมทีมยิงเข้าไปไม่เหลือ`,
       isPlayerHighlight: true,
     });
@@ -5054,6 +5196,14 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     events.push({
       minute: pickMin(Math.max(activeStartMin, 18), 86),
       type: 'SAVE',
+      eventKind: 'save',
+      teamId: club.id,
+      teamShortCode: club.shortCode,
+      teamSide: 'user',
+      playerId: player.name,
+      playerName: player.name,
+      jerseyNumber: player.avatar.squadNumber,
+      isUserPlayer: true,
       text: `ซูเปอร์เซฟ! ${player.name} พุ่งปัดลูกยิงจ่อๆ ช่วยเซฟให้ ${club.name} รอดพ้นการเสียประตู`,
       isPlayerHighlight: true,
     });
@@ -5061,6 +5211,14 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     events.push({
       minute: pickMin(Math.max(activeStartMin, 22), 87),
       type: 'TACKLE',
+      eventKind: 'tackle',
+      teamId: club.id,
+      teamShortCode: club.shortCode,
+      teamSide: 'user',
+      playerId: player.name,
+      playerName: player.name,
+      jerseyNumber: player.avatar.squadNumber,
+      isUserPlayer: true,
       text: `จังหวะสำคัญ! ${player.name} อ่านเกมขาด เข้าสกัดบอลแม่นยำหยุดเกมรุกคู่แข่ง`,
       isPlayerHighlight: true,
     });
@@ -5068,6 +5226,14 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     events.push({
       minute: pickMin(Math.max(activeStartMin, 20), 87),
       type: 'KEY_PASS',
+      eventKind: 'key_pass',
+      teamId: club.id,
+      teamShortCode: club.shortCode,
+      teamSide: 'user',
+      playerId: player.name,
+      playerName: player.name,
+      jerseyNumber: player.avatar.squadNumber,
+      isUserPlayer: true,
       text: `${player.name} สร้างโอกาสทอง จ่ายคิลเลอร์พาสทะลุแนวรับ ${opponent.name}`,
       isPlayerHighlight: true,
     });
@@ -5077,6 +5243,15 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     events.push({
       minute: pickMin(Math.max(activeStartMin, 35), 86),
       type: 'YELLOW',
+      eventKind: 'yellow_card',
+      cardType: 'yellow',
+      teamId: club.id,
+      teamShortCode: club.shortCode,
+      teamSide: 'user',
+      playerId: player.name,
+      playerName: player.name,
+      jerseyNumber: player.avatar.squadNumber,
+      isUserPlayer: true,
       text: `ผู้ตัดสินควักใบเหลืองเตือน ${player.name} จากจังหวะเข้าปะทะหนัก`,
       isPlayerHighlight: true,
     });
@@ -5086,6 +5261,13 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     events.push({
       minute: pickMin(15, 85),
       type: 'CHANCE',
+      eventKind: 'goal',
+      teamId: opponent.id,
+      teamShortCode: opponent.shortCode,
+      teamSide: 'opp',
+      playerId: `${opponent.shortCode}_TEAM`,
+      playerName: opponent.name,
+      isUserPlayer: false,
       text: `${opponent.name} โต้กลับเร็วและเจาะแนวรับทำประตูได้สำเร็จ`,
       isPlayerHighlight: false,
     });
@@ -5094,6 +5276,10 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
   events.push({
     minute: 90,
     type: 'FULLTIME',
+    eventKind: 'fulltime',
+    teamId: club.id,
+    teamShortCode: club.shortCode,
+    teamSide: 'user',
     text: `หมดเวลาการแข่งขัน! ${club.name} ${teamScore} - ${opponentScore} ${opponent.name} (เรตติ้งของคุณ: ${rating})`,
     isPlayerHighlight: false,
   });
@@ -5184,6 +5370,7 @@ function finalizePlayedMatch(
         tacticalReport: params.tacticalReport,
         events,
         isClubCaptain: Boolean(player.isClubCaptain),
+        userPlayerId: player.name,
       })
     : null;
   const instrRatingBonus =
@@ -5418,13 +5605,12 @@ function finalizePlayedMatch(
   );
 
   const isDerby = spotlight?.kind === 'derby';
-  const hasRedCard =
-    Boolean(params.hasRedCard) ||
-    events.some(
-      (ev) =>
-        ev.text.includes('ใบแดง') &&
-        (ev.isPlayerHighlight || ev.text.includes(club.shortCode))
-    );
+  const hasRedCard = didUserPlayerGetRedCard({
+    userPlayerId: player.name,
+    hasRedCard: params.hasRedCard,
+    tacticalReport: params.tacticalReport,
+    events,
+  });
 
   const baseMatchResult: MatchResult = {
     week,
@@ -5644,7 +5830,7 @@ function finalizePlayedMatch(
     lateSeason: save.week >= Math.round(save.totalWeeksInSeason * 0.72),
   });
 
-  return evaluateCaptaincyAppointment(postMatchSave);
+  return syncLastMatchIntoHistory(evaluateCaptaincyAppointment(postMatchSave));
 }
 
 function buildDecisionPrompt(
@@ -5973,6 +6159,13 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
       event: {
         minute: m,
         type: 'GOAL',
+        eventKind: 'goal',
+        teamId: club.id,
+        teamShortCode: club.shortCode,
+        teamSide: 'user',
+        playerId: `${club.shortCode}_TEAM`,
+        playerName: `ผู้เล่น ${club.shortCode}`,
+        isUserPlayer: false,
         text: `เพื่อนร่วมทีม ${club.name} ต่อบอลตามแผน ${teamFormation} จบสกอร์เป็นประตู!`,
         isPlayerHighlight: false,
       },
@@ -5988,6 +6181,13 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
       event: {
         minute: m,
         type: 'CHANCE',
+        eventKind: 'goal',
+        teamId: opponent.id,
+        teamShortCode: opponent.shortCode,
+        teamSide: 'opp',
+        playerId: `${opponent.shortCode}_TEAM`,
+        playerName: opponent.name,
+        isUserPlayer: false,
         text: `${opponent.name} (${oppTactics.formation}) เจาะแนวรับยิงประตูได้สำเร็จ`,
         isPlayerHighlight: false,
       },
@@ -6009,6 +6209,11 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
         {
           minute: 1,
           type: 'KICKOFF',
+          eventKind: 'kickoff',
+          teamId: club.id,
+          teamShortCode: club.shortCode,
+          teamSide: 'user',
+          isUserPlayer: false,
           text: `เริ่มเกม! ${club.name} พบ ${opponent.name} — คุณรอโอกาสอยู่ที่ม้านั่งสำรอง`,
           isPlayerHighlight: false,
         },
@@ -6107,6 +6312,14 @@ export function prepareLiveMatch(
         {
           minute: 1,
           type: 'KICKOFF',
+          eventKind: 'coach_note',
+          teamId: club.id,
+          teamShortCode: club.shortCode,
+          teamSide: 'user',
+          playerId: save.player.name,
+          playerName: save.player.name,
+          jerseyNumber: save.player.avatar.squadNumber,
+          isUserPlayer: true,
           text: benchedDueToPress
             ? `ผลจากบทสัมภาษณ์วิจารณ์แท็กติก/ผู้ตัดสินในนัดก่อน ผู้จัดการทีมสั่งดรอปคุณเป็นตัวสำรองในเกมนี้`
             : `ความสัมพันธ์กับผู้จัดการทีมตึงเครียด (${managerRel}/100) คุณถูกดรอปเป็นตัวสำรองไม่ได้ลงสนาม`,
@@ -6115,6 +6328,10 @@ export function prepareLiveMatch(
         {
           minute: 90,
           type: 'FULLTIME',
+          eventKind: 'fulltime',
+          teamId: club.id,
+          teamShortCode: club.shortCode,
+          teamSide: 'user',
           text: `จบเกม ${club.name} ${teamBase} - ${oppBase} ${opponent.name} (โอกาสลงตัวจริงปัจจุบัน ${startingChance}%)`,
           isPlayerHighlight: false,
         },
@@ -6161,9 +6378,11 @@ export function prepareLiveMatch(
 
     return {
       mode: 'direct',
-      nextSave: evaluateObjectiveProgress(
-        syncedLiveBenchSave,
-        { kind: 'MATCH', match: syncedLiveBenchSave.lastMatch ?? benchedMatch }
+      nextSave: syncLastMatchIntoHistory(
+        evaluateObjectiveProgress(
+          syncedLiveBenchSave,
+          { kind: 'MATCH', match: syncedLiveBenchSave.lastMatch ?? benchedMatch }
+        )
       ),
     };
   }
@@ -6463,6 +6682,16 @@ export function resolveMatchDecision(
   const traitTag = `${traitPart}${shoutPart}${halfTimePart}`;
   const hasSpeedster = probEval.triggeredTraits.some((t) => t.id === 'speedster');
 
+  const outcomeKindMap: Record<MatchDecisionOutcome['outcomeType'], MatchEvent['eventKind']> = {
+    GOAL: 'goal',
+    ASSIST: 'assist',
+    KEY_PASS: 'key_pass',
+    TACKLE: 'tackle',
+    SAVE: 'save',
+    YELLOW: 'yellow_card',
+    CHANCE: 'chance',
+  };
+
   const makeOutcome = (
     outcomeType: MatchDecisionOutcome['outcomeType'],
     teamGoalDelta: number,
@@ -6488,6 +6717,15 @@ export function resolveMatchDecision(
     event: {
       minute: prompt.minute,
       type: outcomeType,
+      eventKind: outcomeKindMap[outcomeType],
+      teamId: plan.club.id,
+      teamShortCode: plan.club.shortCode,
+      teamSide: 'user',
+      playerId: player.name,
+      playerName: player.name,
+      jerseyNumber: player.avatar.squadNumber,
+      isUserPlayer: true,
+      cardType: outcomeType === 'YELLOW' ? 'yellow' : undefined,
       text: `${detail}${traitTag}`,
       isPlayerHighlight: true,
     },
@@ -6816,6 +7054,11 @@ export function commitInteractiveMatch(
     normalizedEvents.unshift({
       minute: 1,
       type: 'KICKOFF',
+      eventKind: 'kickoff',
+      teamId: plan.club.id,
+      teamShortCode: plan.club.shortCode,
+      teamSide: 'user',
+      isUserPlayer: !plan.startsOnBench,
       text: `เริ่มเกม! ${plan.isHome ? plan.club.name : plan.opponent.name} เปิดบ้านรับการมาเยือนของ ${
         plan.isHome ? plan.opponent.name : plan.club.name
       }`,
@@ -6826,6 +7069,10 @@ export function commitInteractiveMatch(
     normalizedEvents.push({
       minute: 90,
       type: 'FULLTIME',
+      eventKind: 'fulltime',
+      teamId: plan.club.id,
+      teamShortCode: plan.club.shortCode,
+      teamSide: 'user',
       text: `หมดเวลาการแข่งขัน! ${plan.club.name} ${teamScore} - ${opponentScore} ${plan.opponent.name} (เรตติ้งของคุณ: ${finalRating})`,
       isPlayerHighlight: false,
     });
@@ -7065,6 +7312,13 @@ export function preparePreSeasonTrialMatch(save: CareerSave): LiveMatchPlan {
       event: {
         minute: 26,
         type: 'GOAL',
+        eventKind: 'goal',
+        teamId: trialClub.id,
+        teamShortCode: trialClub.shortCode,
+        teamSide: 'user',
+        playerId: `${trialClub.shortCode}_TEAM`,
+        playerName: 'FA Trial XI',
+        isUserPlayer: false,
         text: `เพื่อนร่วมทีมชุดคัดตัว FA Trial XI ยิงประตูขึ้นนำ ${opponent.name} ต่อหน้าแมวมอง!`,
         isPlayerHighlight: false,
       },
@@ -7079,6 +7333,13 @@ export function preparePreSeasonTrialMatch(save: CareerSave): LiveMatchPlan {
       event: {
         minute: 44,
         type: 'CHANCE',
+        eventKind: 'goal',
+        teamId: opponent.id,
+        teamShortCode: opponent.shortCode,
+        teamSide: 'opp',
+        playerId: `${opponent.shortCode}_TEAM`,
+        playerName: opponent.name,
+        isUserPlayer: false,
         text: `${opponent.name} อาศัยความเข้าขาเจาะแนวรับยิงประตูได้`,
         isPlayerHighlight: false,
       },
@@ -7157,6 +7418,10 @@ export function commitPreSeasonTrialMatch(
     normalizedEvents.push({
       minute: 90,
       type: 'FULLTIME',
+      eventKind: 'fulltime',
+      teamId: plan.club.id,
+      teamShortCode: plan.club.shortCode,
+      teamSide: 'user',
       text: `จบเกมคัดตัวปรีซีซั่น! FA Trial XI ${teamScore} - ${opponentScore} ${plan.opponent.name} (เรตติ้ง ${finalRating})`,
       isPlayerHighlight: false,
     });
@@ -7186,7 +7451,7 @@ export function commitPreSeasonTrialMatch(
     isPreSeasonTrial: true,
   };
 
-  return {
+  return syncLastMatchIntoHistory({
     ...save,
     preSeasonRoutineDoneThisWeek: true,
     preSeasonStats: {
@@ -7215,7 +7480,7 @@ export function commitPreSeasonTrialMatch(
       },
       ...save.careerLogs,
     ].slice(0, 60),
-  };
+  });
 }
 
 export function simulatePreSeasonTrialMatch(save: CareerSave): CareerSave {
@@ -7235,6 +7500,11 @@ export function simulatePreSeasonTrialMatch(save: CareerSave): CareerSave {
     {
       minute: 1,
       type: 'KICKOFF',
+      eventKind: 'kickoff',
+      teamId: plan.club.id,
+      teamShortCode: plan.club.shortCode,
+      teamSide: 'user',
+      isUserPlayer: true,
       text: `เริ่มเกมคัดตัวปรีซีซั่น! FA Trial XI พบ ${plan.opponent.name} ต่อหน้าแมวมองหลายสโมสร`,
       isPlayerHighlight: false,
     },
@@ -7243,6 +7513,14 @@ export function simulatePreSeasonTrialMatch(save: CareerSave): CareerSave {
     events.push({
       minute: 37,
       type: 'GOAL',
+      eventKind: 'goal',
+      teamId: plan.club.id,
+      teamShortCode: plan.club.shortCode,
+      teamSide: 'user',
+      playerId: save.player.name,
+      playerName: save.player.name,
+      jerseyNumber: save.player.avatar.squadNumber,
+      isUserPlayer: true,
       text: `GOOOAL! ${save.player.name} ซัดประตูโชว์แมวมองในเกมคัดตัว!`,
       isPlayerHighlight: true,
     });
@@ -7251,6 +7529,14 @@ export function simulatePreSeasonTrialMatch(save: CareerSave): CareerSave {
     events.push({
       minute: 66,
       type: 'ASSIST',
+      eventKind: 'assist',
+      teamId: plan.club.id,
+      teamShortCode: plan.club.shortCode,
+      teamSide: 'user',
+      playerId: save.player.name,
+      playerName: save.player.name,
+      jerseyNumber: save.player.avatar.squadNumber,
+      isUserPlayer: true,
       text: `แอสซิสต์! ${save.player.name} จ่ายบอลเฉียบคมให้เพื่อนจบสกอร์`,
       isPlayerHighlight: true,
     });
@@ -7258,6 +7544,10 @@ export function simulatePreSeasonTrialMatch(save: CareerSave): CareerSave {
   events.push({
     minute: 90,
     type: 'FULLTIME',
+    eventKind: 'fulltime',
+    teamId: plan.club.id,
+    teamShortCode: plan.club.shortCode,
+    teamSide: 'user',
     text: `จบเกมคัดตัว! FA Trial XI ${teamScore} - ${opponentScore} ${plan.opponent.name} (เรตติ้ง ${rating.toFixed(1)})`,
     isPlayerHighlight: false,
   });
@@ -12688,32 +12978,34 @@ export function resolvePostMatchInterview(
     };
   }
 
-  const nextSave = evaluatePlayerTraits(
-    evaluateObjectiveProgress(
-      {
-        ...save,
-        player: {
-          ...player,
-          morale: nextMorale,
-          fatigue: nextFatigue,
-          reputation: nextReputation,
-          teammateRelation: nextTeammate,
-          nextMatchPressure: addedPressure ? true : player.nextMatchPressure,
-          nextMatchBenchRisk: addedBenchRisk ? true : player.nextMatchBenchRisk,
+  const nextSave = syncLastMatchIntoHistory(
+    evaluatePlayerTraits(
+      evaluateObjectiveProgress(
+        {
+          ...save,
+          player: {
+            ...player,
+            morale: nextMorale,
+            fatigue: nextFatigue,
+            reputation: nextReputation,
+            teammateRelation: nextTeammate,
+            nextMatchPressure: addedPressure ? true : player.nextMatchPressure,
+            nextMatchBenchRisk: addedBenchRisk ? true : player.nextMatchBenchRisk,
+          },
+          contract: {
+            ...contract,
+            managerRelation: nextManager,
+            boardRelation: nextBoard,
+          },
+          lastMatch: nextLastMatch,
+          pendingInterview: {
+            ...interview,
+            outcome,
+          },
+          careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
         },
-        contract: {
-          ...contract,
-          managerRelation: nextManager,
-          boardRelation: nextBoard,
-        },
-        lastMatch: nextLastMatch,
-        pendingInterview: {
-          ...interview,
-          outcome,
-        },
-        careerLogs: [logEntry, ...save.careerLogs].slice(0, 60),
-      },
-      { kind: 'OFF_PITCH' }
+        { kind: 'OFF_PITCH' }
+      )
     )
   );
 
@@ -12904,6 +13196,7 @@ export function resolveBigMatchPressAnswer(
 
   nextSave = evaluateObjectiveProgress(nextSave, { kind: 'OFF_PITCH' });
   nextSave = evaluatePlayerTraits(nextSave);
+  nextSave = syncLastMatchIntoHistory(nextSave);
 
   return {
     nextSave,
@@ -14816,13 +15109,12 @@ export function commitNationalTeamMatch(
     finalSummaryText: campFinished ? finalSummaryText : undefined,
   };
 
-  const hasRedCard =
-    Boolean(summary.hasRedCard) ||
-    summary.events.some(
-      (ev) =>
-        ev.text.includes('ใบแดง') &&
-        (ev.isPlayerHighlight || ev.text.includes(plan.club.shortCode))
-    );
+  const hasRedCard = didUserPlayerGetRedCard({
+    userPlayerId: player.name,
+    hasRedCard: summary.hasRedCard,
+    tacticalReport: summary.tacticalReport,
+    events: summary.events,
+  });
   const hadNextMatchPressure = Boolean(player.nextMatchPressure);
   const competitionLabel = `${camp.tournamentNameTh} · ${currentFx.roundLabel}`;
 
@@ -14866,6 +15158,7 @@ export function commitNationalTeamMatch(
     pressQuestion: generateBigMatchPressQuestion(save, intlBaseResult, {
       isInternational: true,
       competitionLabel,
+      hasRedCard,
     }),
   };
 
@@ -14937,7 +15230,7 @@ export function commitNationalTeamMatch(
     motm: intlMatchResult.motm,
   });
 
-  return nextSave;
+  return syncLastMatchIntoHistory(nextSave);
 }
 
 // ============================================================
@@ -15825,12 +16118,21 @@ export function resolveInjuredEuropeanMatch(save: CareerSave): CareerSave {
       {
         minute: 1,
         type: 'KICKOFF',
+        eventKind: 'kickoff',
+        teamId: club.id,
+        teamShortCode: club.shortCode,
+        teamSide: 'user',
+        isUserPlayer: false,
         text: `พักรักษาอาการบาดเจ็บ (อดช่วยทีมใน ${pending.competitionNameTh} ${pending.roundLabel})`,
         isPlayerHighlight: false,
       },
       {
         minute: 90,
         type: 'FULLTIME',
+        eventKind: 'fulltime',
+        teamId: club.id,
+        teamShortCode: club.shortCode,
+        teamSide: 'user',
         text: `จบเกม ${pending.competitionNameTh}: ${club.name} ${teamScore}-${opponentScore} ${opponent.name}`,
         isPlayerHighlight: false,
       },
@@ -15862,7 +16164,7 @@ export function resolveInjuredEuropeanMatch(save: CareerSave): CareerSave {
     text: `${pending.competitionNameTh} (${pending.roundLabel}): ${club.name} ${teamScore}-${opponentScore} ${opponent.name} (พักอาการบาดเจ็บ)`,
   };
 
-  return {
+  return syncLastMatchIntoHistory({
     ...save,
     player: {
       ...save.player,
@@ -15873,7 +16175,7 @@ export function resolveInjuredEuropeanMatch(save: CareerSave): CareerSave {
     pendingEuropeanMatch: null,
     lastMatch: injuredMatch,
     careerLogs: [log, ...save.careerLogs].slice(0, 60),
-  };
+  });
 }
 
 export function commitEuropeanMatch(
@@ -15903,6 +16205,7 @@ export function commitEuropeanMatch(
         tacticalReport: summary.tacticalReport,
         events: summary.events,
         isClubCaptain: Boolean(player.isClubCaptain),
+        userPlayerId: player.name,
       })
     : null;
   const euroInstrRatingBonus =
@@ -16086,13 +16389,12 @@ export function commitEuropeanMatch(
   );
   const nextReputation = clamp((player.reputation ?? 10) + repGain, 0, 100);
 
-  const hasRedCard =
-    Boolean(summary.hasRedCard) ||
-    summary.events.some(
-      (ev) =>
-        ev.text.includes('ใบแดง') &&
-        (ev.isPlayerHighlight || ev.text.includes(club.shortCode))
-    );
+  const hasRedCard = didUserPlayerGetRedCard({
+    userPlayerId: player.name,
+    hasRedCard: summary.hasRedCard,
+    tacticalReport: summary.tacticalReport,
+    events: summary.events,
+  });
   const hadNextMatchPressure = Boolean(player.nextMatchPressure);
   const competitionLabel = `${pending.competitionNameTh} · ${pending.roundLabel}`;
 
@@ -16136,6 +16438,7 @@ export function commitEuropeanMatch(
     pressQuestion: generateBigMatchPressQuestion(save, baseEuroResult, {
       isEuropeanCup: true,
       competitionLabel,
+      hasRedCard,
     }),
     halfTimeTacticUsed: summary.halfTimeTactic,
   };
@@ -16299,7 +16602,7 @@ export function commitEuropeanMatch(
     motm,
   });
 
-  return nextSave;
+  return syncLastMatchIntoHistory(nextSave);
 }
 
 // =====================================================================

@@ -153,15 +153,27 @@ export function sanitizeActiveSponsors(raw?: ActiveSponsorContract[]): ActiveSpo
     const def = getSponsorBrandById(item.brandId);
     if (!def || seenCategories.has(def.category)) continue;
     seenCategories.add(def.category);
+    const rawWarnings = Math.max(0, item.warningsCount || 0);
+    const rawRedStrikes = Math.max(0, item.redCardStrikes || 0);
+    const needsDisciplineCleanup =
+      !item.disciplineVerified &&
+      (rawRedStrikes > 0 || Boolean(item.lastWarningText?.includes('ใบแดง')));
+    const cleanedWarnings = needsDisciplineCleanup
+      ? Math.max(0, rawWarnings - Math.max(rawRedStrikes, item.lastWarningText?.includes('ใบแดง') ? 1 : 0))
+      : rawWarnings;
     cleaned.push({
       brandId: def.id,
       category: def.category,
       signedSeason: item.signedSeason || 1,
       signedWeek: item.signedWeek || 1,
-      warningsCount: Math.max(0, item.warningsCount || 0),
+      warningsCount: cleanedWarnings,
       poorFormStreak: Math.max(0, item.poorFormStreak || 0),
-      redCardStrikes: Math.max(0, item.redCardStrikes || 0),
-      lastWarningText: item.lastWarningText,
+      redCardStrikes: needsDisciplineCleanup ? 0 : rawRedStrikes,
+      disciplineVerified: true,
+      lastWarningText:
+        needsDisciplineCleanup && item.lastWarningText?.includes('ใบแดง')
+          ? undefined
+          : item.lastWarningText,
       totalEarned: Math.max(0, item.totalEarned || 0),
     });
     if (cleaned.length >= 2) break;
@@ -222,6 +234,7 @@ export function signSponsorContract(
     warningsCount: 0,
     poorFormStreak: 0,
     redCardStrikes: 0,
+    disciplineVerified: true,
     totalEarned: 0,
   };
   nextActive.push(newContract);
@@ -432,10 +445,22 @@ export function evaluateSponsorPostMatch(
     goalBonusPaid += matchGoalPay;
     motmBonusPaid += matchMotmPay;
 
-    let nextWarnings = contract.warningsCount;
+    const needsCleanup =
+      !contract.disciplineVerified &&
+      (contract.redCardStrikes > 0 || Boolean(contract.lastWarningText?.includes('ใบแดง')));
+    let nextWarnings = needsCleanup
+      ? Math.max(
+          0,
+          contract.warningsCount -
+            Math.max(contract.redCardStrikes, contract.lastWarningText?.includes('ใบแดง') ? 1 : 0)
+        )
+      : contract.warningsCount;
     let nextStreak = contract.poorFormStreak;
-    let nextRedStrikes = contract.redCardStrikes;
-    let lastWarningText = contract.lastWarningText;
+    let nextRedStrikes = needsCleanup ? 0 : contract.redCardStrikes;
+    let lastWarningText =
+      needsCleanup && contract.lastWarningText?.includes('ใบแดง')
+        ? undefined
+        : contract.lastWarningText;
     let terminatedReason: string | null = null;
 
     if (opts.hasRedCard) {
@@ -497,6 +522,9 @@ export function evaluateSponsorPostMatch(
       nextStreak = 0;
       if (opts.rating >= 8.2 && nextWarnings > 0) {
         nextWarnings = Math.max(0, nextWarnings - 1);
+        if (nextWarnings === 0) {
+          nextRedStrikes = 0;
+        }
         lastWarningText =
           nextWarnings === 0
             ? undefined
@@ -523,6 +551,7 @@ export function evaluateSponsorPostMatch(
         warningsCount: nextWarnings,
         poorFormStreak: nextStreak,
         redCardStrikes: nextRedStrikes,
+        disciplineVerified: true,
         lastWarningText,
         totalEarned: contract.totalEarned + matchPay,
       });

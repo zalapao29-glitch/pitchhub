@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -13,6 +13,7 @@ import {
   Heart,
   HeartHandshake,
   HeartPulse,
+  History,
   Lock,
   MessageCircle,
   MessageSquareQuote,
@@ -1128,11 +1129,48 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
 
 interface MatchReportModalProps {
   match: MatchResult;
+  matchHistory?: MatchResult[];
   eventMeta: Record<MatchEvent['type'], { label: string; toneClass: string }>;
   visibleCount?: number;
   playerName?: string;
   onAnswerPressQuestion?: (optionId: BigMatchPressStyle) => void;
   onClose: () => void;
+}
+
+function getMatchRecordKey(m: MatchResult): string {
+  if (m.matchId) return m.matchId;
+  return `s${m.season}_w${m.week}_${m.clubId}_${m.opponentId}_${m.competitionLabel ?? ''}`;
+}
+
+function resolveTimelineEventLabel(
+  ev: MatchEvent,
+  eventMeta: Record<MatchEvent['type'], { label: string; toneClass: string }>
+): { label: string; toneClass: string } {
+  if (ev.eventKind === 'red_card' || ev.cardType === 'red') {
+    return { label: 'ใบแดง', toneClass: 'text-rose-400 font-bold' };
+  }
+  if (ev.eventKind === 'yellow_card' || ev.cardType === 'yellow') {
+    return { label: 'ใบเหลือง', toneClass: 'text-amber-400' };
+  }
+  if (ev.eventKind === 'substitution' || ev.type === 'SUB') {
+    return { label: 'เปลี่ยนตัว', toneClass: 'text-sky-300' };
+  }
+  if (ev.eventKind === 'foul') {
+    return { label: 'ฟาวล์', toneClass: 'text-amber-300' };
+  }
+  if (ev.eventKind === 'offside') {
+    return { label: 'ล้ำหน้า', toneClass: 'text-slate-400' };
+  }
+  if (ev.eventKind === 'halftime') {
+    return { label: 'พักครึ่ง', toneClass: 'text-slate-400' };
+  }
+  if (ev.eventKind === 'stoppage') {
+    return { label: 'ทดเวลา', toneClass: 'text-emerald-300' };
+  }
+  if (ev.eventKind === 'coach_note') {
+    return { label: 'แท็กติกโค้ช', toneClass: 'text-sky-300' };
+  }
+  return eventMeta[ev.type];
 }
 
 const PRESS_STYLE_ICON: Record<BigMatchPressStyle, React.ReactNode> = {
@@ -1185,27 +1223,77 @@ const SENTIMENT_CARD_STYLE: Record<
 
 export const MatchReportModal: React.FC<MatchReportModalProps> = ({
   match,
+  matchHistory,
   eventMeta,
   visibleCount,
   playerName,
   onAnswerPressQuestion,
   onClose,
 }) => {
-  const club = getClubById(match.clubId);
-  const opp = getClubById(match.opponentId);
-  const highlights = match.events.filter(
-    (ev) => ev.isPlayerHighlight || ev.type === 'FULLTIME' || (match.rating === 0 && ev.type === 'KICKOFF')
-  );
-  const allShownEvents = highlights.length > 0 ? highlights : match.events;
-  const shownEvents =
-    typeof visibleCount === 'number' ? allShownEvents.slice(0, visibleCount) : allShownEvents;
+  const latestKey = getMatchRecordKey(match);
+  const historyList = useMemo(() => {
+    const raw = matchHistory && matchHistory.length > 0 ? matchHistory : [match];
+    const seen = new Set<string>([latestKey]);
+    const list: MatchResult[] = [match];
+    for (const item of raw) {
+      const key = getMatchRecordKey(item);
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(item);
+      }
+    }
+    return list;
+  }, [latestKey, match, matchHistory]);
 
-  const press = match.pressQuestion;
+  const [selectedMatchKey, setSelectedMatchKey] = useState<string>(latestKey);
+  const [timelineMode, setTimelineMode] = useState<'all' | 'highlights'>('all');
+
+  useEffect(() => {
+    setSelectedMatchKey(latestKey);
+  }, [latestKey]);
+
+  const activeMatch =
+    historyList.find((m) => getMatchRecordKey(m) === selectedMatchKey) ?? match;
+  const isViewingLatest = getMatchRecordKey(activeMatch) === latestKey;
+
+  const club = getClubById(activeMatch.clubId);
+  const opp = getClubById(activeMatch.opponentId);
+  const sortedEvents = useMemo(
+    () => [...(activeMatch.events ?? [])].sort((a, b) => a.minute - b.minute),
+    [activeMatch.events]
+  );
+  const highlights = useMemo(
+    () =>
+      sortedEvents.filter(
+        (ev) =>
+          ev.isPlayerHighlight ||
+          ev.type === 'FULLTIME' ||
+          (activeMatch.rating === 0 && ev.type === 'KICKOFF')
+      ),
+    [activeMatch.rating, sortedEvents]
+  );
+  const isAnimatedPlayback = typeof visibleCount === 'number' && isViewingLatest;
+  const effectiveTimelineEvents =
+    isAnimatedPlayback || timelineMode === 'highlights'
+      ? highlights.length > 0
+        ? highlights
+        : sortedEvents
+      : sortedEvents;
+  const shownEvents = isAnimatedPlayback
+    ? effectiveTimelineEvents.slice(0, visibleCount)
+    : effectiveTimelineEvents;
+
+  const press = activeMatch.pressQuestion;
   const chosenPressOption = press?.answeredOptionId
     ? press.options.find((o) => o.id === press.answeredOptionId)
     : undefined;
-  const socialFeed = match.socialFeed ?? [];
-  const isSpecialTheme = Boolean(match.spotlightTitle || match.isDerby || match.isEuropeanCup || match.isInternational);
+  const socialFeed = activeMatch.socialFeed ?? [];
+  const isSpecialTheme = Boolean(
+    activeMatch.spotlightTitle ||
+      activeMatch.isDerby ||
+      activeMatch.isEuropeanCup ||
+      activeMatch.isInternational
+  );
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
@@ -1215,35 +1303,66 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
             homeColor={club.primaryColor}
             awayColor={opp.primaryColor}
             isSpotlight={isSpecialTheme}
-            theme={match.isDerby || match.spotlightTitle ? 'derby' : 'default'}
+            theme={activeMatch.isDerby || activeMatch.spotlightTitle ? 'derby' : 'default'}
             className="h-20"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#111922]/90 via-transparent to-transparent pointer-events-none" />
           <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px] gap-2">
             <span className="font-bold text-emerald-300 tracking-wide uppercase truncate">
-              {match.competitionLabel ? `Full-Time · ${match.competitionLabel}` : 'Full-Time Match Report'}
+              {activeMatch.competitionLabel ? `Full-Time · ${activeMatch.competitionLabel}` : 'Full-Time Match Report'}
             </span>
             <span className="font-mono-num text-slate-200 font-bold shrink-0">
-              {club.shortCode} {match.teamScore} - {match.opponentScore} {opp.shortCode}
+              {club.shortCode} {activeMatch.teamScore} - {activeMatch.opponentScore} {opp.shortCode}
             </span>
           </div>
         </div>
+
+        {historyList.length > 1 && !isAnimatedPlayback && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0D151E] border border-slate-800 px-3 py-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-300 shrink-0">
+              <History className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              ประวัติแมตช์ที่บันทึกไว้ ({historyList.length})
+            </span>
+            <select
+              aria-label="เลือกดูประวัติแมตช์ย้อนหลัง"
+              value={getMatchRecordKey(activeMatch)}
+              onChange={(e) => setSelectedMatchKey(e.target.value)}
+              className="bg-[#131E2A] border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 font-medium max-w-full sm:max-w-[330px] cursor-pointer focus:outline-none focus:border-emerald-500"
+            >
+              {historyList.map((item, idx) => {
+                const c = getClubById(item.clubId);
+                const o = getClubById(item.opponentId);
+                const key = getMatchRecordKey(item);
+                const tag = idx === 0 && key === latestKey ? ' [ล่าสุด]' : '';
+                const ratingStr = item.rating > 0 ? ` · เรต ${item.rating.toFixed(1)}` : '';
+                return (
+                  <option key={key} value={key}>
+                    {`S${item.season} W${item.week} · ${c.shortCode} ${item.teamScore}-${item.opponentScore} ${o.shortCode}${ratingStr}${tag}`}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+        )}
 
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
               <span>
-                สรุปหลังเกม · ฤดูกาลที่ {match.season} สัปดาห์ที่ {match.week} ({match.isHome ? 'เหย้า' : 'เยือน'})
+                สรุปหลังเกม · ฤดูกาลที่ {activeMatch.season} สัปดาห์ที่ {activeMatch.week} ({activeMatch.isHome ? 'เหย้า' : 'เยือน'})
               </span>
-              {match.hadNextMatchPressure && (
+              {activeMatch.hadNextMatchPressure && (
                 <span className="font-semibold text-amber-300">· เกมกดดันสื่อ</span>
+              )}
+              {activeMatch.hasRedCard && (
+                <span className="font-bold text-rose-400">· คุณโดนใบแดง</span>
               )}
             </div>
             <div className="flex items-center gap-2.5 flex-wrap text-base sm:text-xl font-bold text-white">
               <ClubBadge club={club} size={32} />
               <span>{club.name}</span>
               <span className="font-mono-num text-emerald-400">
-                {match.teamScore} - {match.opponentScore}
+                {activeMatch.teamScore} - {activeMatch.opponentScore}
               </span>
               <span>{opp.name}</span>
               <ClubBadge club={opp} size={32} />
@@ -1260,27 +1379,27 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
           </button>
         </div>
 
-        {match.spotlightTitle && (
+        {activeMatch.spotlightTitle && (
           <div
             className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
-              match.spotlightDoubleBonus
+              activeMatch.spotlightDoubleBonus
                 ? 'bg-gradient-to-r from-red-950/75 via-rose-950/65 to-amber-950/55 border-amber-400/75 text-amber-100'
-                : match.spotlightMetExpectation
+                : activeMatch.spotlightMetExpectation
                 ? 'bg-amber-950/35 border-amber-400/50 text-amber-100'
                 : 'bg-[#0E151D] border-slate-700 text-slate-300'
             }`}
           >
             <span className="inline-flex items-center gap-1.5 font-bold">
               <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              {match.spotlightTitle}
+              {activeMatch.spotlightTitle}
             </span>
             <span className="font-mono-num font-semibold">
-              {match.spotlightDoubleBonus
-                ? `โบนัสชื่อเสียง & ขวัญ x2 (8.0+) · +€${(match.spotlightBonusEarned ?? 0).toLocaleString()}`
-                : match.spotlightMetExpectation
+              {activeMatch.spotlightDoubleBonus
+                ? `โบนัสชื่อเสียง & ขวัญ x2 (8.0+) · +€${(activeMatch.spotlightBonusEarned ?? 0).toLocaleString()}`
+                : activeMatch.spotlightMetExpectation
                 ? `ทำได้ตามเป้า${
-                    match.spotlightBonusEarned
-                      ? ` (+€${match.spotlightBonusEarned.toLocaleString()})`
+                    activeMatch.spotlightBonusEarned
+                      ? ` (+€${activeMatch.spotlightBonusEarned.toLocaleString()})`
                       : ''
                   }`
                 : 'พลาดเป้าหมายเกมใหญ่'}
@@ -1288,26 +1407,26 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
           </div>
         )}
 
-        {match.rating > 0 && (
+        {activeMatch.rating > 0 && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#0E151D] border border-slate-800 rounded-xl p-3.5">
             <div>
               <div className="text-[11px] text-slate-400">เรตติ้ง</div>
               <div className="font-mono-num text-xl font-black text-amber-400 flex items-center gap-1 mt-0.5">
-                {match.rating.toFixed(1)}
-                {match.motm && <Award className="w-4 h-4 text-amber-300" />}
+                {activeMatch.rating.toFixed(1)}
+                {activeMatch.motm && <Award className="w-4 h-4 text-amber-300" />}
               </div>
             </div>
             <div>
               <div className="text-[11px] text-slate-400">ประตู / แอสซิสต์</div>
               <div className="font-mono-num text-lg font-bold text-white mt-0.5">
-                {match.playerGoals}G · {match.playerAssists}A
+                {activeMatch.playerGoals}G · {activeMatch.playerAssists}A
               </div>
             </div>
             <div>
               <div className="text-[11px] text-slate-400">พัฒนาค่าพลัง</div>
               <div className="font-mono-num text-xs font-semibold text-emerald-400 mt-1.5">
-                {Object.keys(match.statGrowth).length > 0
-                  ? Object.entries(match.statGrowth)
+                {Object.keys(activeMatch.statGrowth).length > 0
+                  ? Object.entries(activeMatch.statGrowth)
                       .map(([k, v]) => `${k.toUpperCase()} +${v}`)
                       .join(', ')
                   : '-'}
@@ -1316,19 +1435,19 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
             <div>
               <div className="text-[11px] text-slate-400">โบนัสแมตช์</div>
               <div className="font-mono-num text-xs font-semibold text-amber-400 mt-1.5">
-                {typeof match.bonusEarned === 'number' && match.bonusEarned > 0
-                  ? `+€${match.bonusEarned.toLocaleString()}`
+                {typeof activeMatch.bonusEarned === 'number' && activeMatch.bonusEarned > 0
+                  ? `+€${activeMatch.bonusEarned.toLocaleString()}`
                   : '-'}
               </div>
             </div>
           </div>
         )}
 
-        {match.sponsorReport &&
-          (match.sponsorReport.totalCashEarned > 0 ||
-            match.sponsorReport.weeklyRepGain > 0 ||
-            match.sponsorReport.warningsIssued.length > 0 ||
-            match.sponsorReport.terminatedBrands.length > 0) && (
+        {activeMatch.sponsorReport &&
+          (activeMatch.sponsorReport.totalCashEarned > 0 ||
+            activeMatch.sponsorReport.weeklyRepGain > 0 ||
+            activeMatch.sponsorReport.warningsIssued.length > 0 ||
+            activeMatch.sponsorReport.terminatedBrands.length > 0) && (
             <div className="rounded-xl border border-amber-400/35 bg-[#121820] p-3.5 space-y-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-bold text-amber-300">
@@ -1336,38 +1455,38 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
                   ผลตอบแทน &amp; วินัยสปอนเซอร์ส่วนตัว
                 </span>
                 <span className="font-mono-num font-bold text-emerald-400">
-                  {match.sponsorReport.totalCashEarned > 0
-                    ? `+€${match.sponsorReport.totalCashEarned.toLocaleString()}`
+                  {activeMatch.sponsorReport.totalCashEarned > 0
+                    ? `+€${activeMatch.sponsorReport.totalCashEarned.toLocaleString()}`
                     : ''}
-                  {match.sponsorReport.weeklyRepGain > 0
-                    ? `${match.sponsorReport.totalCashEarned > 0 ? ' · ' : ''}+${match.sponsorReport.weeklyRepGain} Rep`
+                  {activeMatch.sponsorReport.weeklyRepGain > 0
+                    ? `${activeMatch.sponsorReport.totalCashEarned > 0 ? ' · ' : ''}+${activeMatch.sponsorReport.weeklyRepGain} Rep`
                     : ''}
                 </span>
               </div>
 
-              {(match.sponsorReport.goalBonusPaid > 0 ||
-                match.sponsorReport.motmBonusPaid > 0 ||
-                match.sponsorReport.titleBonusPaid > 0 ||
-                match.sponsorReport.weeklyRetainerPaid > 0) && (
+              {(activeMatch.sponsorReport.goalBonusPaid > 0 ||
+                activeMatch.sponsorReport.motmBonusPaid > 0 ||
+                activeMatch.sponsorReport.titleBonusPaid > 0 ||
+                activeMatch.sponsorReport.weeklyRetainerPaid > 0) && (
                 <div className="text-[11px] text-slate-300 font-mono-num flex flex-wrap gap-x-3 gap-y-1">
-                  {match.sponsorReport.weeklyRetainerPaid > 0 && (
-                    <span>รายสัปดาห์ +€{match.sponsorReport.weeklyRetainerPaid.toLocaleString()}</span>
+                  {activeMatch.sponsorReport.weeklyRetainerPaid > 0 && (
+                    <span>รายสัปดาห์ +€{activeMatch.sponsorReport.weeklyRetainerPaid.toLocaleString()}</span>
                   )}
-                  {match.sponsorReport.goalBonusPaid > 0 && (
-                    <span>โบนัสยิงประตู +€{match.sponsorReport.goalBonusPaid.toLocaleString()}</span>
+                  {activeMatch.sponsorReport.goalBonusPaid > 0 && (
+                    <span>โบนัสยิงประตู +€{activeMatch.sponsorReport.goalBonusPaid.toLocaleString()}</span>
                   )}
-                  {match.sponsorReport.motmBonusPaid > 0 && (
-                    <span>โบนัส MOTM +€{match.sponsorReport.motmBonusPaid.toLocaleString()}</span>
+                  {activeMatch.sponsorReport.motmBonusPaid > 0 && (
+                    <span>โบนัส MOTM +€{activeMatch.sponsorReport.motmBonusPaid.toLocaleString()}</span>
                   )}
-                  {match.sponsorReport.titleBonusPaid > 0 && (
+                  {activeMatch.sponsorReport.titleBonusPaid > 0 && (
                     <span className="text-amber-300 font-bold">
-                      โบนัสแชมป์ +€{match.sponsorReport.titleBonusPaid.toLocaleString()}
+                      โบนัสแชมป์ +€{activeMatch.sponsorReport.titleBonusPaid.toLocaleString()}
                     </span>
                   )}
                 </div>
               )}
 
-              {match.sponsorReport.warningsIssued.map((w) => (
+              {activeMatch.sponsorReport.warningsIssued.map((w) => (
                 <div
                   key={`sw_${w.brandId}`}
                   className="rounded-lg bg-amber-950/35 border border-amber-500/40 px-3 py-2 text-[11px] text-amber-200 flex items-start gap-2"
@@ -1379,7 +1498,7 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
                 </div>
               ))}
 
-              {match.sponsorReport.terminatedBrands.map((t) => (
+              {activeMatch.sponsorReport.terminatedBrands.map((t) => (
                 <div
                   key={`st_${t.brandId}`}
                   className="rounded-lg bg-rose-950/45 border border-rose-600/55 px-3 py-2 text-[11px] text-rose-200 flex items-start gap-2"
@@ -1393,8 +1512,8 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
             </div>
           )}
 
-        {match.managerInstructionResult && (() => {
-          const mir = match.managerInstructionResult;
+        {activeMatch.managerInstructionResult && (() => {
+          const mir = activeMatch.managerInstructionResult;
           const isViolated = Boolean(mir.violated);
           return (
             <div
@@ -1440,9 +1559,9 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
                 <span>ผลที่ทำได้: {mir.progressSummaryTh}</span>
-                {match.halfTimeTacticUsed && (
+                {activeMatch.halfTimeTacticUsed && (
                   <span className="text-sky-300 font-semibold">
-                    แท็กติกครึ่งหลัง: {HALF_TIME_TACTIC_META[match.halfTimeTacticUsed].shortLabelTh}
+                    แท็กติกครึ่งหลัง: {HALF_TIME_TACTIC_META[activeMatch.halfTimeTacticUsed].shortLabelTh}
                   </span>
                 )}
               </div>
@@ -1516,8 +1635,8 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
                   <button
                     key={opt.id}
                     type="button"
-                    disabled={!onAnswerPressQuestion}
-                    onClick={() => onAnswerPressQuestion?.(opt.id)}
+                    disabled={!onAnswerPressQuestion || !isViewingLatest}
+                    onClick={() => isViewingLatest && onAnswerPressQuestion?.(opt.id)}
                     className={`w-full text-left rounded-xl bg-[#0B121B] hover:bg-[#152233] border p-3 transition-all cursor-pointer space-y-1 disabled:opacity-60 ${
                       opt.addsNextMatchBenchRisk
                         ? 'border-rose-500/45 hover:border-rose-400'
@@ -1669,19 +1788,97 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
         )}
 
         <div className="space-y-2">
-          <div className="text-xs font-semibold text-slate-300">ไฮไลต์สำคัญในเกม</div>
-          <div className="divide-y divide-slate-800/70 max-h-56 overflow-y-auto pr-1 bg-[#0E151D] border border-slate-800 rounded-xl px-3.5 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-slate-300">
+              {timelineMode === 'all' && !isAnimatedPlayback
+                ? `ไทม์ไลน์เหตุการณ์ในเกม (${shownEvents.length})`
+                : 'ไฮไลต์สำคัญในเกม'}
+            </div>
+            {!isAnimatedPlayback && (
+              <div className="inline-flex items-center rounded-lg bg-[#0B1219] border border-slate-800 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setTimelineMode('all')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                    timelineMode === 'all'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  ทั้งหมด ({sortedEvents.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTimelineMode('highlights')}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                    timelineMode === 'highlights'
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  ไฮไลต์ ({highlights.length || sortedEvents.length})
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="divide-y divide-slate-800/70 max-h-64 overflow-y-auto pr-1 bg-[#0E151D] border border-slate-800 rounded-xl px-3.5 py-2">
             {shownEvents.map((ev, idx) => {
-              const meta = eventMeta[ev.type];
+              const meta = resolveTimelineEventLabel(ev, eventMeta);
+              const subDetail = ev.substitution;
+              const subBadgeText =
+                subDetail &&
+                (subDetail.inJersey !== undefined || subDetail.outJersey !== undefined)
+                  ? `Sub: ${subDetail.inJersey !== undefined ? `#${subDetail.inJersey}` : 'เข้า'}${
+                      subDetail.outJersey !== undefined ? ` แทน #${subDetail.outJersey}` : ''
+                    }`
+                  : null;
+              const playerAttrLabel =
+                ev.isUserPlayer === true
+                  ? 'คุณ'
+                  : ev.playerName &&
+                    (ev.cardType !== undefined ||
+                      ev.eventKind === 'red_card' ||
+                      ev.eventKind === 'yellow_card' ||
+                      ev.eventKind === 'foul' ||
+                      ev.eventKind === 'offside')
+                  ? ev.playerName
+                  : null;
               return (
-                <div key={idx} className="flex items-baseline gap-3 py-2.5 text-xs">
+                <div key={`${ev.minute}_${idx}`} className="flex items-baseline gap-2.5 sm:gap-3 py-2.5 text-xs">
                   <span className="font-mono-num font-bold text-slate-400 w-8 shrink-0">
                     {ev.minute}&apos;
                   </span>
                   <span className={`font-semibold w-20 shrink-0 ${meta.toneClass}`}>
                     {meta.label}
                   </span>
-                  <span className="text-slate-200 leading-relaxed">{ev.text}</span>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    {(ev.teamShortCode || subBadgeText || playerAttrLabel) && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono-num">
+                        {ev.teamShortCode && (
+                          <span className="font-bold text-slate-400">
+                            [{ev.teamShortCode}]
+                          </span>
+                        )}
+                        {subBadgeText && (
+                          <span className="font-bold text-sky-300">{subBadgeText}</span>
+                        )}
+                        {playerAttrLabel && (
+                          <span
+                            className={`font-bold ${
+                              ev.isUserPlayer
+                                ? ev.cardType === 'red' || ev.eventKind === 'red_card'
+                                  ? 'text-rose-300'
+                                  : 'text-emerald-300'
+                                : 'text-slate-300'
+                            }`}
+                          >
+                            {playerAttrLabel}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <div className="text-slate-200 leading-relaxed">{ev.text}</div>
+                  </div>
                 </div>
               );
             })}
