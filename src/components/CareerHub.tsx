@@ -247,7 +247,14 @@ const EVENT_META: Record<MatchEvent['type'], { label: string; toneClass: string 
 
 function getKeyMatchEvents(events: MatchEvent[], rating: number): MatchEvent[] {
   const highlights = events.filter(
-    (ev) => ev.isPlayerHighlight || ev.type === 'FULLTIME' || (rating === 0 && ev.type === 'KICKOFF')
+    (ev) =>
+      ev.isPlayerHighlight ||
+      ev.eventKind === 'red_card' ||
+      ev.cardType === 'red' ||
+      ev.eventKind === 'goal' ||
+      ev.type === 'GOAL' ||
+      ev.type === 'FULLTIME' ||
+      (rating === 0 && ev.type === 'KICKOFF')
   );
   return highlights.length > 0 ? highlights : events;
 }

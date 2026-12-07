@@ -1155,6 +1155,12 @@ function resolveTimelineEventLabel(
   if (ev.eventKind === 'substitution' || ev.type === 'SUB') {
     return { label: 'เปลี่ยนตัว', toneClass: 'text-sky-300' };
   }
+  if (ev.eventKind === 'goal') {
+    return {
+      label: 'ประตู',
+      toneClass: ev.teamSide === 'opp' ? 'text-rose-400 font-semibold' : 'text-emerald-400 font-semibold',
+    };
+  }
   if (ev.eventKind === 'foul') {
     return { label: 'ฟาวล์', toneClass: 'text-amber-300' };
   }
@@ -1267,6 +1273,10 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
       sortedEvents.filter(
         (ev) =>
           ev.isPlayerHighlight ||
+          ev.eventKind === 'red_card' ||
+          ev.cardType === 'red' ||
+          ev.eventKind === 'goal' ||
+          ev.type === 'GOAL' ||
           ev.type === 'FULLTIME' ||
           (activeMatch.rating === 0 && ev.type === 'KICKOFF')
       ),
@@ -1825,24 +1835,50 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
             {shownEvents.map((ev, idx) => {
               const meta = resolveTimelineEventLabel(ev, eventMeta);
               const subDetail = ev.substitution;
-              const subBadgeText =
-                subDetail &&
-                (subDetail.inJersey !== undefined || subDetail.outJersey !== undefined)
-                  ? `Sub: ${subDetail.inJersey !== undefined ? `#${subDetail.inJersey}` : 'เข้า'}${
-                      subDetail.outJersey !== undefined ? ` แทน #${subDetail.outJersey}` : ''
-                    }`
+              const isGoalEvent = ev.eventKind === 'goal' || ev.type === 'GOAL';
+              const isRedEvent = ev.eventKind === 'red_card' || ev.cardType === 'red';
+              const isYellowEvent = !isRedEvent && (ev.eventKind === 'yellow_card' || ev.cardType === 'yellow');
+              const isSubEvent = ev.eventKind === 'substitution' || ev.type === 'SUB';
+              const teamTag = ev.teamShortCode || ev.teamName;
+              const jerseyPrefix = ev.jerseyNumber !== undefined ? `#${ev.jerseyNumber} ` : '';
+              const resolvedName = ev.playerName || (ev.isUserPlayer ? playerName || 'คุณ' : undefined);
+              const userSuffix = ev.isUserPlayer ? ' (คุณ)' : '';
+              const goalLabel =
+                isGoalEvent && resolvedName
+                  ? `Goal: ${jerseyPrefix}${resolvedName}${userSuffix}`
                   : null;
-              const playerAttrLabel =
-                ev.isUserPlayer === true
-                  ? 'คุณ'
-                  : ev.playerName &&
-                    (ev.cardType !== undefined ||
-                      ev.eventKind === 'red_card' ||
-                      ev.eventKind === 'yellow_card' ||
-                      ev.eventKind === 'foul' ||
-                      ev.eventKind === 'offside')
-                  ? ev.playerName
+              const assistLabel =
+                isGoalEvent && ev.assistPlayerName
+                  ? `(Assist: ${ev.assistJerseyNumber !== undefined ? `#${ev.assistJerseyNumber} ` : ''}${ev.assistPlayerName}${
+                      ev.assistIsUserPlayer ? ' (คุณ)' : ''
+                    })`
                   : null;
+              const cardLabel =
+                isRedEvent && resolvedName
+                  ? `ใบแดงไล่ออก: ${jerseyPrefix}${resolvedName}${ev.isUserPlayer ? ' (คุณ)' : ' (ผู้เล่นอื่น)'}`
+                  : isYellowEvent && resolvedName
+                  ? `ใบเหลือง: ${jerseyPrefix}${resolvedName}${userSuffix}`
+                  : null;
+              const subInText =
+                isSubEvent && subDetail && (subDetail.inPlayerName || subDetail.inJersey !== undefined)
+                  ? `ON: ${subDetail.inJersey !== undefined ? `#${subDetail.inJersey} ` : ''}${
+                      subDetail.inPlayerName || 'ตัวสำรอง'
+                    }${subDetail.inIsUserPlayer ? ' (คุณ)' : ''}`
+                  : null;
+              const subOutText =
+                isSubEvent && subDetail && (subDetail.outPlayerName || subDetail.outJersey !== undefined)
+                  ? `OFF: ${subDetail.outJersey !== undefined ? `#${subDetail.outJersey} ` : ''}${
+                      subDetail.outPlayerName || 'ผู้เล่นเดิม'
+                    }${subDetail.outIsUserPlayer ? ' (คุณ)' : ''}`
+                  : null;
+              const fallbackPlayerLabel =
+                !goalLabel && !cardLabel && !subInText && !subOutText && resolvedName && (ev.eventKind === 'foul' || ev.eventKind === 'offside' || ev.isUserPlayer)
+                  ? `${jerseyPrefix}${resolvedName}${userSuffix}`
+                  : null;
+              const hasBadges = Boolean(
+                teamTag || goalLabel || assistLabel || cardLabel || subInText || subOutText || fallbackPlayerLabel
+              );
+
               return (
                 <div key={`${ev.minute}_${idx}`} className="flex items-baseline gap-2.5 sm:gap-3 py-2.5 text-xs">
                   <span className="font-mono-num font-bold text-slate-400 w-8 shrink-0">
@@ -1852,27 +1888,41 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
                     {meta.label}
                   </span>
                   <div className="min-w-0 flex-1 space-y-0.5">
-                    {(ev.teamShortCode || subBadgeText || playerAttrLabel) && (
+                    {hasBadges && (
                       <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono-num">
-                        {ev.teamShortCode && (
+                        {teamTag && (
                           <span className="font-bold text-slate-400">
-                            [{ev.teamShortCode}]
+                            [{teamTag}]
                           </span>
                         )}
-                        {subBadgeText && (
-                          <span className="font-bold text-sky-300">{subBadgeText}</span>
+                        {goalLabel && (
+                          <span className={`font-bold ${ev.teamSide === 'opp' ? 'text-rose-300' : 'text-emerald-300'}`}>
+                            {goalLabel}
+                          </span>
                         )}
-                        {playerAttrLabel && (
-                          <span
-                            className={`font-bold ${
-                              ev.isUserPlayer
-                                ? ev.cardType === 'red' || ev.eventKind === 'red_card'
-                                  ? 'text-rose-300'
-                                  : 'text-emerald-300'
-                                : 'text-slate-300'
-                            }`}
-                          >
-                            {playerAttrLabel}
+                        {assistLabel && (
+                          <span className={ev.assistIsUserPlayer ? 'font-bold text-sky-300' : 'text-sky-200/90'}>
+                            {assistLabel}
+                          </span>
+                        )}
+                        {cardLabel && (
+                          <span className={`font-bold ${isRedEvent ? 'text-rose-300' : 'text-amber-300'}`}>
+                            {cardLabel}
+                          </span>
+                        )}
+                        {subInText && (
+                          <span className={`font-bold ${subDetail?.inIsUserPlayer ? 'text-emerald-300' : 'text-sky-300'}`}>
+                            {subInText}
+                          </span>
+                        )}
+                        {subOutText && (
+                          <span className={`font-bold ${subDetail?.outIsUserPlayer ? 'text-rose-300' : 'text-slate-400'}`}>
+                            {subOutText}
+                          </span>
+                        )}
+                        {fallbackPlayerLabel && (
+                          <span className={`font-bold ${ev.isUserPlayer ? 'text-emerald-300' : 'text-slate-300'}`}>
+                            {fallbackPlayerLabel}
                           </span>
                         )}
                       </div>

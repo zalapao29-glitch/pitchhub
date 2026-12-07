@@ -2,6 +2,8 @@ import { getClubById, getLeagueById } from '../data/worldData';
 import {
   Club,
   FormationType,
+  MatchRosterPlayer,
+  MatchTeamRoster,
   PlayerProfile,
   Position,
   SquadRole,
@@ -774,5 +776,243 @@ export function generateRandomNameByNationality(
   const last = pool.last[(pool.last.indexOf(first) + 1 + Math.floor(Math.random() * (pool.last.length - 1))) % pool.last.length];
   return `${first} ${last}`;
 }
+
+function toPitchRole(pos: Position): 'gk' | 'def' | 'mid' | 'att' {
+  if (pos === 'GK') return 'gk';
+  if (['CB', 'LB', 'RB'].includes(pos)) return 'def';
+  if (['CDM', 'CM'].includes(pos)) return 'mid';
+  return 'att';
+}
+
+function generateDeterministicRosterPool(
+  club: Pick<Club, 'id' | 'leagueId' | 'prestige' | 'attack' | 'defense' | 'foreignSlotsUsed'>,
+  countryCodeOverride?: string,
+  avoidNames: string[] = [],
+  avoidJerseys: number[] = []
+): SquadTeammate[] {
+  const league = getLeagueById(club.leagueId);
+  const rng = createSeededRng(`${club.id}_${countryCodeOverride ?? league.countryCode}_roster`);
+  const usedNames = new Set<string>(avoidNames.map((n) => n.trim().toLowerCase()));
+  const usedNums = new Set<number>(avoidJerseys);
+  const isNational = club.id.startsWith('nt_');
+  const baseNatCode =
+    countryCodeOverride && NAME_POOLS[countryCodeOverride]
+      ? countryCodeOverride
+      : NAME_POOLS[league.countryCode]
+      ? league.countryCode
+      : 'ENG';
+  const fillerCountries = INTERNATIONAL_FILLERS[league.continent] || ['BRA', 'ESP', 'FRA'];
+
+  return SQUAD_BLUEPRINT.map((slot, idx) => {
+    const isForeign =
+      !isNational && rng() < Math.min(0.45, Math.max(0.15, (club.foreignSlotsUsed ?? 3) / 12));
+    const natCode = isForeign
+      ? fillerCountries[Math.floor(rng() * fillerCountries.length)]
+      : baseNatCode;
+    const pool = NAME_POOLS[natCode] || NAME_POOLS.ENG;
+
+    let fullName = '';
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const f = pool.first[Math.floor(rng() * pool.first.length)];
+      const l = pool.last[Math.floor(rng() * pool.last.length)];
+      const candidate = `${f} ${l}`;
+      if (!usedNames.has(candidate.toLowerCase())) {
+        fullName = candidate;
+        break;
+      }
+    }
+    if (!fullName) {
+      fullName = `${pool.first[idx % pool.first.length]} ${pool.last[(idx * 3) % pool.last.length]} ${idx + 1}`;
+    }
+    usedNames.add(fullName.toLowerCase());
+
+    let squadNumber = slot.preferredNum.find((n) => !usedNums.has(n)) ?? -1;
+    if (squadNumber < 0) {
+      for (let n = 2; n <= 45; n++) {
+        if (!usedNums.has(n)) {
+          squadNumber = n;
+          break;
+        }
+      }
+    }
+    if (squadNumber < 1) squadNumber = 40 + idx;
+    usedNums.add(squadNumber);
+
+    const ovr = clampVal(
+      club.prestige + (slot.tier === 'starter' ? 1 : slot.tier === 'rot' ? -3 : -7),
+      48,
+      94
+    );
+
+    return {
+      id: `tm_${club.id}_${idx}_${squadNumber}`,
+      name: fullName,
+      age: 20 + (idx % 10),
+      nationalityCode: natCode,
+      position: slot.position,
+      ovr,
+      recentForm: 6.8,
+      squadNumber,
+      isStarter: slot.tier === 'starter',
+    };
+  });
+}
+
+export function buildMatchTeamRoster(params: {
+  club: Club;
+  slots: { pos: Position; role: 'gk' | 'def' | 'mid' | 'att' }[];
+  isUserTeam: boolean;
+  userSlotIndex?: number;
+  startsOnBench?: boolean;
+  player?: Pick<PlayerProfile, 'name' | 'primaryPos' | 'ovr' | 'avatar' | 'teammateRelation'>;
+  clubSquad?: SquadTeammate[];
+  countryCodeOverride?: string;
+}): MatchTeamRoster {
+  const {
+    club,
+    slots,
+    isUserTeam,
+    userSlotIndex = 0,
+    startsOnBench = false,
+    player,
+    clubSquad,
+    countryCodeOverride,
+  } = params;
+
+  const isClubSquadUsable =
+    isUserTeam &&
+    !club.id.startsWith('nt_') &&
+    club.id !== 'free_agent' &&
+    Array.isArray(clubSquad) &&
+    clubSquad.length > 0;
+
+  const pool: SquadTeammate[] = isClubSquadUsable
+    ? clubSquad!
+    : isUserTeam && !club.id.startsWith('nt_') && club.id !== 'free_agent' && player
+    ? generateClubSquad(club.id, player, 68)
+    : generateDeterministicRosterPool(
+        club,
+        countryCodeOverride,
+        isUserTeam && player ? [player.name] : [],
+        isUserTeam && player ? [player.avatar.squadNumber] : []
+      );
+
+  const usedIds = new Set<string>();
+  const usedNums = new Set<number>(isUserTeam && player ? [player.avatar.squadNumber] : []);
+  const starters: (MatchRosterPlayer | null)[] = new Array(slots.length).fill(null);
+
+  const claimUniqueJersey = (preferred: number) => {
+    if (!usedNums.has(preferred)) {
+      usedNums.add(preferred);
+      return preferred;
+    }
+    for (let n = 1; n <= 99; n++) {
+      if (!usedNums.has(n)) {
+        usedNums.add(n);
+        return n;
+      }
+    }
+    return preferred;
+  };
+
+  if (isUserTeam && player && !startsOnBench && userSlotIndex >= 0 && userSlotIndex < slots.length) {
+    starters[userSlotIndex] = {
+      id: player.name,
+      name: player.name,
+      jerseyNumber: player.avatar.squadNumber,
+      position: player.primaryPos,
+      role: slots[userSlotIndex].role,
+      isUserPlayer: true,
+    };
+  }
+
+  for (let i = 0; i < slots.length; i++) {
+    if (starters[i]) continue;
+    const wanted = slots[i].pos;
+    const match = pool
+      .filter((t) => !usedIds.has(t.id) && t.position === wanted)
+      .sort((a, b) => b.ovr - a.ovr)[0];
+    if (match) {
+      usedIds.add(match.id);
+      starters[i] = {
+        id: match.id,
+        name: match.name,
+        jerseyNumber: claimUniqueJersey(match.squadNumber),
+        position: match.position,
+        role: slots[i].role,
+        isUserPlayer: false,
+      };
+    }
+  }
+
+  for (let i = 0; i < slots.length; i++) {
+    if (starters[i]) continue;
+    const wanted = slots[i].pos;
+    const compat = POS_COMPATIBILITY[wanted] || [wanted];
+    let picked: SquadTeammate | undefined;
+    for (const cand of compat) {
+      picked = pool
+        .filter((t) => !usedIds.has(t.id) && t.position === cand)
+        .sort((a, b) => b.ovr - a.ovr)[0];
+      if (picked) break;
+    }
+    if (!picked) {
+      picked = pool
+        .filter((t) => !usedIds.has(t.id) && (wanted === 'GK' || t.position !== 'GK'))
+        .sort((a, b) => b.ovr - a.ovr)[0];
+    }
+    if (picked) {
+      usedIds.add(picked.id);
+      starters[i] = {
+        id: picked.id,
+        name: picked.name,
+        jerseyNumber: claimUniqueJersey(picked.squadNumber),
+        position: picked.position,
+        role: slots[i].role,
+        isUserPlayer: false,
+      };
+    } else {
+      const fallbackNum = claimUniqueJersey(i + 2);
+      starters[i] = {
+        id: `${club.shortCode}_#${fallbackNum}`,
+        name: `${club.shortCode} #${fallbackNum}`,
+        jerseyNumber: fallbackNum,
+        position: wanted,
+        role: slots[i].role,
+        isUserPlayer: false,
+      };
+    }
+  }
+
+  const bench: MatchRosterPlayer[] = [];
+  if (isUserTeam && player && startsOnBench) {
+    bench.push({
+      id: player.name,
+      name: player.name,
+      jerseyNumber: player.avatar.squadNumber,
+      position: player.primaryPos,
+      role: toPitchRole(player.primaryPos),
+      isUserPlayer: true,
+    });
+  }
+  for (const tm of pool) {
+    if (usedIds.has(tm.id) || tm.position === 'GK') continue;
+    usedIds.add(tm.id);
+    bench.push({
+      id: tm.id,
+      name: tm.name,
+      jerseyNumber: claimUniqueJersey(tm.squadNumber),
+      position: tm.position,
+      role: toPitchRole(tm.position),
+      isUserPlayer: false,
+    });
+  }
+
+  return {
+    starters: starters as MatchRosterPlayer[],
+    bench,
+  };
+}
+
 
 

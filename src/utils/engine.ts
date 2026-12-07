@@ -78,8 +78,10 @@ import {
   MatchDecisionPrompt,
   MatchEvent,
   MatchResult,
+  MatchRosterPlayer,
   MatchSpotlight,
   MatchTacticalReport,
+  MatchTeamRoster,
   MiniObjective,
   MiniObjectiveReward,
   MiniObjectiveType,
@@ -137,6 +139,7 @@ import {
   WorkPermitCheck,
 } from '../types/game';
 import {
+  buildMatchTeamRoster,
   ensureSquadBonds,
   findDirectPositionRival,
   generateClubSquad,
@@ -172,6 +175,7 @@ import {
 
 export {
   SPONSOR_BRANDS,
+  buildMatchTeamRoster,
   didUserPlayerGetRedCard,
   ensureSquadBonds,
   evaluateSponsorEligibility,
@@ -3668,7 +3672,58 @@ export function migrateSave(raw: CareerSave): CareerSave {
   const sanitizeMatchRecord = (m: MatchResult): MatchResult => {
     const matchClub = getClubById(resolveClubId(m.clubId));
     const oppClub = getClubById(resolveClubId(m.opponentId));
-    const sortedEvents = [...(m.events ?? [])].sort((a, b) => a.minute - b.minute);
+    const normalizedEvents: MatchEvent[] = (m.events ?? []).map((ev) => {
+      const inferredCardType =
+        ev.cardType ??
+        (ev.eventKind === 'red_card'
+          ? 'red'
+          : ev.eventKind === 'yellow_card'
+          ? 'yellow'
+          : ev.type === 'YELLOW'
+          ? ev.text.includes('ใบแดง')
+            ? 'red'
+            : 'yellow'
+          : undefined);
+      const inferredKind: MatchEvent['eventKind'] =
+        ev.eventKind ??
+        (inferredCardType === 'red'
+          ? 'red_card'
+          : inferredCardType === 'yellow'
+          ? 'yellow_card'
+          : ev.type === 'SUB'
+          ? 'substitution'
+          : ev.type === 'GOAL'
+          ? 'goal'
+          : ev.type === 'ASSIST'
+          ? 'assist'
+          : ev.type === 'KEY_PASS'
+          ? 'key_pass'
+          : ev.type === 'TACKLE'
+          ? 'tackle'
+          : ev.type === 'SAVE'
+          ? 'save'
+          : ev.type === 'KICKOFF'
+          ? 'kickoff'
+          : ev.type === 'FULLTIME'
+          ? 'fulltime'
+          : ev.type === 'CHANCE' && ev.text.includes('ประตู')
+          ? 'goal'
+          : 'chance');
+      const inferredTeam =
+        ev.teamSide === 'opp'
+          ? oppClub
+          : ev.teamSide === 'user'
+          ? matchClub
+          : undefined;
+      return {
+        ...ev,
+        eventKind: inferredKind,
+        cardType: inferredCardType,
+        teamName: ev.teamName ?? inferredTeam?.name,
+        teamShortCode: ev.teamShortCode ?? inferredTeam?.shortCode,
+      };
+    });
+    const sortedEvents = normalizedEvents.sort((a, b) => a.minute - b.minute);
     const hasVerifiedUserRed = sortedEvents.some((ev) =>
       isUserPlayerRedCardEvent(ev, raw.player.name)
     );
@@ -4825,6 +4880,14 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
       nextMatchBenchRisk: false,
     };
 
+    const injuryRosters = buildFormationTeamRosters({
+      save,
+      club,
+      opponent,
+      teamFormation: save.teamFormation ?? '4-3-3',
+      oppFormation: getOpponentClubTactics(opponent).formation,
+      startsOnBench: true,
+    });
     const injuryMatchBase: MatchResult = {
       week,
       season,
@@ -4838,31 +4901,29 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
       playerAssists: 0,
       rating: 0,
       motm: false,
-      events: [
-        {
+      events: buildSimulatedNonPlayingMatchEvents({
+        club,
+        opponent,
+        teamScore: teamBase,
+        opponentScore: oppBase,
+        userRoster: injuryRosters.userRoster,
+        oppRoster: injuryRosters.oppRoster,
+        kickoffEvent: {
           minute: 1,
           type: 'KICKOFF',
           eventKind: 'kickoff',
           teamId: club.id,
+          teamName: club.name,
           teamShortCode: club.shortCode,
           teamSide: 'user',
           isUserPlayer: false,
           text: `พักรักษาอาการบาดเจ็บ (เหลือ ${nextInjury} สัปดาห์) ชมเกมข้างสนาม: ${club.name} พบ ${opponent.name}`,
           isPlayerHighlight: false,
         },
-        {
-          minute: 90,
-          type: 'FULLTIME',
-          eventKind: 'fulltime',
-          teamId: club.id,
-          teamShortCode: club.shortCode,
-          teamSide: 'user',
-          text: `จบเกม ${isHome ? club.name : opponent.name} ${isHome ? teamBase : oppBase} - ${
-            isHome ? oppBase : teamBase
-          } ${isHome ? opponent.name : club.name}`,
-          isPlayerHighlight: false,
-        },
-      ],
+        fulltimeText: `จบเกม ${isHome ? club.name : opponent.name} ${isHome ? teamBase : oppBase} - ${
+          isHome ? oppBase : teamBase
+        } ${isHome ? opponent.name : club.name}`,
+      }),
       statGrowth: {},
       ovrBefore: player.ovr,
       ovrAfter: player.ovr,
@@ -4949,6 +5010,14 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
       nextMatchPressure: false,
       nextMatchBenchRisk: false,
     };
+    const benchedRosters = buildFormationTeamRosters({
+      save,
+      club,
+      opponent,
+      teamFormation: save.teamFormation ?? '4-3-3',
+      oppFormation: getOpponentClubTactics(opponent).formation,
+      startsOnBench: true,
+    });
     const benchedBase: MatchResult = {
       week,
       season,
@@ -4962,12 +5031,19 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
       playerAssists: 0,
       rating: 0,
       motm: false,
-      events: [
-        {
+      events: buildSimulatedNonPlayingMatchEvents({
+        club,
+        opponent,
+        teamScore: teamBase,
+        opponentScore: oppBase,
+        userRoster: benchedRosters.userRoster,
+        oppRoster: benchedRosters.oppRoster,
+        kickoffEvent: {
           minute: 1,
           type: 'KICKOFF',
           eventKind: 'coach_note',
           teamId: club.id,
+          teamName: club.name,
           teamShortCode: club.shortCode,
           teamSide: 'user',
           playerId: player.name,
@@ -4979,17 +5055,8 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
             : `ความสัมพันธ์กับผู้จัดการทีมตึงเครียด (${contract.managerRelation}/100) คุณถูกดรอปเป็นตัวสำรองไม่ได้ลงสนาม`,
           isPlayerHighlight: true,
         },
-        {
-          minute: 90,
-          type: 'FULLTIME',
-          eventKind: 'fulltime',
-          teamId: club.id,
-          teamShortCode: club.shortCode,
-          teamSide: 'user',
-          text: `จบเกม ${club.name} ${teamBase} - ${oppBase} ${opponent.name} (โอกาสลงตัวจริงปัจจุบัน ${startingChance}%)`,
-          isPlayerHighlight: false,
-        },
-      ],
+        fulltimeText: `จบเกม ${club.name} ${teamBase} - ${oppBase} ${opponent.name} (โอกาสลงตัวจริงปัจจุบัน ${startingChance}%)`,
+      }),
       statGrowth: {},
       ovrBefore: player.ovr,
       ovrAfter: player.ovr,
@@ -5109,12 +5176,24 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
   const rating = Number(Math.max(5.0, Math.min(10.0, rawRating)).toFixed(1));
   const motm = rating >= 8.4 || (playerGoals >= 2 && teamScore >= opponentScore);
 
+  const simTeamFormation: FormationType = save.teamFormation ?? '4-3-3';
+  const simOppFormation: FormationType = getOpponentClubTactics(opponent).formation;
+  const simRosters = buildFormationTeamRosters({
+    save,
+    club,
+    opponent,
+    teamFormation: simTeamFormation,
+    oppFormation: simOppFormation,
+    startsOnBench: simStartsOnBench,
+  });
+
   const events: MatchEvent[] = [
     {
       minute: 1,
       type: 'KICKOFF',
       eventKind: 'kickoff',
       teamId: club.id,
+      teamName: club.name,
       teamShortCode: club.shortCode,
       teamSide: 'user',
       isUserPlayer: !simStartsOnBench,
@@ -5127,26 +5206,30 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     },
   ];
   if (simStartsOnBench && simSubOnMinute) {
-    events.push({
-      minute: simSubOnMinute,
-      type: 'SUB',
-      eventKind: 'substitution',
-      teamId: club.id,
-      teamShortCode: club.shortCode,
-      teamSide: 'user',
-      playerId: player.name,
-      playerName: player.name,
-      jerseyNumber: player.avatar.squadNumber,
-      isUserPlayer: true,
-      substitution: {
-        inPlayerId: player.name,
-        inPlayerName: player.name,
-        inJersey: player.avatar.squadNumber,
+    const userOnPitchStarter =
+      simRosters.userRoster.starters.find((s) => !s.isUserPlayer && s.role !== 'gk') ??
+      simRosters.userRoster.starters[simRosters.userRoster.starters.length - 1];
+    events.push(
+      buildDetailedSubstitutionEvent({
+        minute: simSubOnMinute,
+        team: club,
+        teamSide: 'user',
+        playerIn: {
+          id: player.name,
+          name: player.name,
+          jerseyNumber: player.avatar.squadNumber,
+          isUserPlayer: true,
+        },
+        playerOut: {
+          id: userOnPitchStarter.id,
+          name: userOnPitchStarter.name,
+          jerseyNumber: userOnPitchStarter.jerseyNumber,
+          isUserPlayer: false,
+        },
         reason: 'ส่งตัวสำรองลงสนาม',
-      },
-      text: `เปลี่ยนตัว! ${player.name} (#${player.avatar.squadNumber}) ถูกส่งลงสนามเป็นตัวสำรองในนาทีที่ ${simSubOnMinute}' เพื่อพลิกเกมให้ ${club.name}`,
-      isPlayerHighlight: true,
-    });
+        isPlayerHighlight: true,
+      })
+    );
   }
 
   const usedMinutes = new Set<number>([1, 90, ...(simSubOnMinute ? [simSubOnMinute] : [])]);
@@ -5159,37 +5242,92 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
   const activeStartMin = simStartsOnBench && simSubOnMinute ? Math.min(84, simSubOnMinute + 2) : 10;
 
   for (let g = 0; g < playerGoals; g++) {
-    events.push({
-      minute: pickMin(activeStartMin, 89),
-      type: 'GOAL',
-      eventKind: 'goal',
-      teamId: club.id,
-      teamShortCode: club.shortCode,
-      teamSide: 'user',
-      playerId: player.name,
-      playerName: player.name,
-      jerseyNumber: player.avatar.squadNumber,
-      isUserPlayer: true,
-      text: `GOOOAL! ${player.name} ซัดประตูสุดคมให้ ${club.name} เฮลั่นสนาม!`,
-      isPlayerHighlight: true,
+    const { assist } = pickMatchActorPair(simRosters.userRoster, {
+      excludeUser: true,
+      allowAssist: Math.random() < 0.72,
     });
+    events.push(
+      buildDetailedGoalEvent({
+        minute: pickMin(activeStartMin, 89),
+        team: club,
+        teamSide: 'user',
+        scorer: {
+          id: player.name,
+          name: player.name,
+          jerseyNumber: player.avatar.squadNumber,
+          isUserPlayer: true,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'GOAL',
+        isPlayerHighlight: true,
+      })
+    );
   }
 
   for (let a = 0; a < playerAssists; a++) {
-    events.push({
-      minute: pickMin(activeStartMin, 88),
-      type: 'ASSIST',
-      eventKind: 'assist',
-      teamId: club.id,
-      teamShortCode: club.shortCode,
-      teamSide: 'user',
-      playerId: player.name,
-      playerName: player.name,
-      jerseyNumber: player.avatar.squadNumber,
-      isUserPlayer: true,
-      text: `แอสซิสต์สุดสวย! ${player.name} จ่ายทะลุช่องให้เพื่อนร่วมทีมยิงเข้าไปไม่เหลือ`,
-      isPlayerHighlight: true,
+    const { scorer } = pickMatchActorPair(simRosters.userRoster, {
+      excludeUser: true,
+      allowAssist: false,
     });
+    events.push(
+      buildDetailedGoalEvent({
+        minute: pickMin(activeStartMin, 88),
+        team: club,
+        teamSide: 'user',
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: {
+          id: player.name,
+          name: player.name,
+          jerseyNumber: player.avatar.squadNumber,
+          isUserPlayer: true,
+        },
+        eventType: 'ASSIST',
+        isPlayerHighlight: true,
+      })
+    );
+  }
+
+  const remainingTeamGoals = Math.max(0, teamScore - playerGoals - playerAssists);
+  for (let tg = 0; tg < remainingTeamGoals; tg++) {
+    const { scorer, assist } = pickMatchActorPair(simRosters.userRoster, {
+      excludeUser: true,
+      allowAssist: Math.random() < 0.65,
+    });
+    events.push(
+      buildDetailedGoalEvent({
+        minute: pickMin(8, 86),
+        team: club,
+        teamSide: 'user',
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'GOAL',
+        isPlayerHighlight: false,
+      })
+    );
   }
 
   if (isGk) {
@@ -5198,6 +5336,7 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
       type: 'SAVE',
       eventKind: 'save',
       teamId: club.id,
+      teamName: club.name,
       teamShortCode: club.shortCode,
       teamSide: 'user',
       playerId: player.name,
@@ -5213,6 +5352,7 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
       type: 'TACKLE',
       eventKind: 'tackle',
       teamId: club.id,
+      teamName: club.name,
       teamShortCode: club.shortCode,
       teamSide: 'user',
       playerId: player.name,
@@ -5228,6 +5368,7 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
       type: 'KEY_PASS',
       eventKind: 'key_pass',
       teamId: club.id,
+      teamName: club.name,
       teamShortCode: club.shortCode,
       teamSide: 'user',
       playerId: player.name,
@@ -5240,37 +5381,130 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
   }
 
   if (rating < 6.4 && Math.random() < 0.35) {
-    events.push({
-      minute: pickMin(Math.max(activeStartMin, 35), 86),
-      type: 'YELLOW',
-      eventKind: 'yellow_card',
-      cardType: 'yellow',
-      teamId: club.id,
-      teamShortCode: club.shortCode,
-      teamSide: 'user',
-      playerId: player.name,
-      playerName: player.name,
-      jerseyNumber: player.avatar.squadNumber,
-      isUserPlayer: true,
-      text: `ผู้ตัดสินควักใบเหลืองเตือน ${player.name} จากจังหวะเข้าปะทะหนัก`,
-      isPlayerHighlight: true,
-    });
+    events.push(
+      buildDetailedCardEvent({
+        minute: pickMin(Math.max(activeStartMin, 35), 86),
+        team: club,
+        teamSide: 'user',
+        player: {
+          id: player.name,
+          name: player.name,
+          jerseyNumber: player.avatar.squadNumber,
+          isUserPlayer: true,
+        },
+        cardType: 'yellow',
+        reasonText: 'เข้าปะทะหนัก',
+        isPlayerHighlight: true,
+      })
+    );
   }
 
-  if (opponentScore > 0) {
-    events.push({
-      minute: pickMin(15, 85),
-      type: 'CHANCE',
-      eventKind: 'goal',
-      teamId: opponent.id,
-      teamShortCode: opponent.shortCode,
-      teamSide: 'opp',
-      playerId: `${opponent.shortCode}_TEAM`,
-      playerName: opponent.name,
-      isUserPlayer: false,
-      text: `${opponent.name} โต้กลับเร็วและเจาะแนวรับทำประตูได้สำเร็จ`,
-      isPlayerHighlight: false,
+  // Opponent goals with explicit player attribution
+  for (let og = 0; og < opponentScore; og++) {
+    const { scorer, assist } = pickMatchActorPair(simRosters.oppRoster, {
+      excludeUser: true,
+      allowAssist: Math.random() < 0.65,
     });
+    events.push(
+      buildDetailedGoalEvent({
+        minute: pickMin(10, 87),
+        team: opponent,
+        teamSide: 'opp',
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'CHANCE',
+        isPlayerHighlight: false,
+      })
+    );
+  }
+
+  // Realistic simulated non-user yellow card & substitution events
+  if (Math.random() < 0.55) {
+    const oppCarded =
+      simRosters.oppRoster.starters.find((p) => p.role === 'def' || p.role === 'mid') ??
+      simRosters.oppRoster.starters[1];
+    if (oppCarded) {
+      events.push(
+        buildDetailedCardEvent({
+          minute: pickMin(25, 82),
+          team: opponent,
+          teamSide: 'opp',
+          player: {
+            id: oppCarded.id,
+            name: oppCarded.name,
+            jerseyNumber: oppCarded.jerseyNumber,
+            isUserPlayer: false,
+          },
+          cardType: 'yellow',
+          reasonText: 'ตัดฟาวล์กลางสนาม',
+          isPlayerHighlight: false,
+        })
+      );
+    }
+  }
+
+  const aiUserOut = simRosters.userRoster.starters.find((p) => !p.isUserPlayer && p.role !== 'gk');
+  const aiUserIn = simRosters.userRoster.bench.find((p) => !p.isUserPlayer);
+  if (aiUserOut && aiUserIn) {
+    events.push(
+      buildDetailedSubstitutionEvent({
+        minute: pickMin(60, 82),
+        team: club,
+        teamSide: 'user',
+        playerIn: {
+          id: aiUserIn.id,
+          name: aiUserIn.name,
+          jerseyNumber: aiUserIn.jerseyNumber,
+          isUserPlayer: false,
+        },
+        playerOut: {
+          id: aiUserOut.id,
+          name: aiUserOut.name,
+          jerseyNumber: aiUserOut.jerseyNumber,
+          isUserPlayer: false,
+        },
+        reason: 'ปรับแท็กติกครึ่งหลัง',
+        isPlayerHighlight: false,
+      })
+    );
+  }
+
+  const aiOppOut = simRosters.oppRoster.starters.find((p) => p.role !== 'gk');
+  const aiOppIn = simRosters.oppRoster.bench[0];
+  if (aiOppOut && aiOppIn) {
+    events.push(
+      buildDetailedSubstitutionEvent({
+        minute: pickMin(58, 84),
+        team: opponent,
+        teamSide: 'opp',
+        playerIn: {
+          id: aiOppIn.id,
+          name: aiOppIn.name,
+          jerseyNumber: aiOppIn.jerseyNumber,
+          isUserPlayer: false,
+        },
+        playerOut: {
+          id: aiOppOut.id,
+          name: aiOppOut.name,
+          jerseyNumber: aiOppOut.jerseyNumber,
+          isUserPlayer: false,
+        },
+        reason: 'เติมความสดในแดนกลาง',
+        isPlayerHighlight: false,
+      })
+    );
   }
 
   events.push({
@@ -5278,6 +5512,7 @@ export function simulateMatchWeek(save: CareerSave): CareerSave {
     type: 'FULLTIME',
     eventKind: 'fulltime',
     teamId: club.id,
+    teamName: club.name,
     teamShortCode: club.shortCode,
     teamSide: 'user',
     text: `หมดเวลาการแข่งขัน! ${club.name} ${teamScore} - ${opponentScore} ${opponent.name} (เรตติ้งของคุณ: ${rating})`,
@@ -6019,6 +6254,337 @@ function buildDecisionPrompt(
   }
 }
 
+function buildFormationTeamRosters(params: {
+  save: CareerSave;
+  club: Club;
+  opponent: Club;
+  teamFormation: FormationType;
+  oppFormation: FormationType;
+  startsOnBench?: boolean;
+  userCountryCodeOverride?: string;
+  oppCountryCodeOverride?: string;
+}): { userRoster: MatchTeamRoster; oppRoster: MatchTeamRoster } {
+  const {
+    save,
+    club,
+    opponent,
+    teamFormation,
+    oppFormation,
+    startsOnBench = false,
+    userCountryCodeOverride,
+    oppCountryCodeOverride,
+  } = params;
+  const effMatchPos = getEffectiveMatchPosition(save);
+  const roleFit = resolvePlayerSlotInFormation(
+    teamFormation,
+    effMatchPos.primary,
+    effMatchPos.secondary
+  );
+  const userSlots = FORMATION_SLOTS[teamFormation].map((s) => ({
+    pos: s.pos,
+    role: s.role,
+  }));
+  const oppSlots = FORMATION_SLOTS[oppFormation].map((s) => ({
+    pos: s.pos,
+    role: s.role,
+  }));
+
+  const userRoster = buildMatchTeamRoster({
+    club,
+    slots: userSlots,
+    isUserTeam: true,
+    userSlotIndex: roleFit.slotIndex,
+    startsOnBench,
+    player: save.player,
+    clubSquad: save.clubSquad,
+    countryCodeOverride: userCountryCodeOverride,
+  });
+  const oppRoster = buildMatchTeamRoster({
+    club: opponent,
+    slots: oppSlots,
+    isUserTeam: false,
+    countryCodeOverride: oppCountryCodeOverride,
+  });
+  return { userRoster, oppRoster };
+}
+
+function pickMatchActorPair(
+  roster: MatchTeamRoster | undefined,
+  options?: { excludeUser?: boolean; allowAssist?: boolean; preferId?: string }
+): {
+  scorer: MatchRosterPlayer;
+  assist?: MatchRosterPlayer;
+} {
+  const starters = roster?.starters ?? [];
+  const outfield = starters.filter(
+    (p) => p.role !== 'gk' && (!options?.excludeUser || !p.isUserPlayer)
+  );
+  const preferred = options?.preferId
+    ? outfield.find((p) => p.id === options.preferId)
+    : undefined;
+  const attPool = outfield.filter((p) => p.role === 'att');
+  const midPool = outfield.filter((p) => p.role === 'mid');
+  const scorerPool = attPool.length > 0 ? attPool : midPool.length > 0 ? midPool : outfield;
+  const scorer: MatchRosterPlayer =
+    preferred ??
+    scorerPool[Math.floor(Math.random() * Math.max(1, scorerPool.length))] ?? {
+      id: 'squad_att_9',
+      name: 'Forward #9',
+      jerseyNumber: 9,
+      position: 'ST',
+      role: 'att',
+      isUserPlayer: false,
+    };
+
+  let assist: MatchRosterPlayer | undefined;
+  if (options?.allowAssist !== false) {
+    const assistCandidates = outfield.filter((p) => p.id !== scorer.id);
+    const midAssist = assistCandidates.filter((p) => p.role === 'mid' || p.role === 'att');
+    const aPool = midAssist.length > 0 ? midAssist : assistCandidates;
+    if (aPool.length > 0) {
+      assist = aPool[Math.floor(Math.random() * aPool.length)];
+    }
+  }
+  return { scorer, assist };
+}
+
+function buildDetailedGoalEvent(params: {
+  minute: number;
+  team: Club;
+  teamSide: 'user' | 'opp';
+  scorer: { id: string; name: string; jerseyNumber: number; isUserPlayer: boolean };
+  assist?: { id: string; name: string; jerseyNumber: number; isUserPlayer: boolean };
+  eventType?: MatchEvent['type'];
+  isPlayerHighlight?: boolean;
+  customText?: string;
+}): MatchEvent {
+  const {
+    minute,
+    team,
+    teamSide,
+    scorer,
+    assist,
+    eventType,
+    isPlayerHighlight = Boolean(scorer.isUserPlayer || assist?.isUserPlayer),
+    customText,
+  } = params;
+  const assistSuffix = assist
+    ? ` (Assist: #${assist.jerseyNumber} ${assist.name})`
+    : '';
+  const defaultText = `${minute}' Goal (${team.shortCode}): #${scorer.jerseyNumber} ${scorer.name}${assistSuffix}`;
+  return {
+    minute,
+    type: eventType ?? (teamSide === 'user' ? 'GOAL' : 'CHANCE'),
+    eventKind: 'goal',
+    teamId: team.id,
+    teamName: team.name,
+    teamShortCode: team.shortCode,
+    teamSide,
+    playerId: scorer.id,
+    playerName: scorer.name,
+    jerseyNumber: scorer.jerseyNumber,
+    isUserPlayer: scorer.isUserPlayer,
+    assistPlayerId: assist?.id,
+    assistPlayerName: assist?.name,
+    assistJerseyNumber: assist?.jerseyNumber,
+    assistIsUserPlayer: assist?.isUserPlayer,
+    text: customText ?? defaultText,
+    isPlayerHighlight,
+  };
+}
+
+function buildDetailedCardEvent(params: {
+  minute: number;
+  team: Club;
+  teamSide: 'user' | 'opp';
+  player: { id: string; name: string; jerseyNumber: number; isUserPlayer: boolean };
+  cardType: 'yellow' | 'red';
+  reasonText?: string;
+  isSecondYellow?: boolean;
+  isPlayerHighlight?: boolean;
+}): MatchEvent {
+  const {
+    minute,
+    team,
+    teamSide,
+    player,
+    cardType,
+    reasonText,
+    isSecondYellow,
+    isPlayerHighlight = Boolean(player.isUserPlayer || cardType === 'red'),
+  } = params;
+  const actionLabel =
+    cardType === 'red'
+      ? isSecondYellow
+        ? 'ใบเหลืองที่ 2 เป็นใบแดงไล่ออก!'
+        : 'ใบแดงไล่ออก!'
+      : 'ใบเหลือง';
+  const reasonPart = reasonText ? ` (${reasonText})` : '';
+  return {
+    minute,
+    type: 'YELLOW',
+    eventKind: cardType === 'red' ? 'red_card' : 'yellow_card',
+    cardType,
+    teamId: team.id,
+    teamName: team.name,
+    teamShortCode: team.shortCode,
+    teamSide,
+    playerId: player.id,
+    playerName: player.name,
+    jerseyNumber: player.jerseyNumber,
+    isUserPlayer: player.isUserPlayer,
+    text: `${actionLabel} [${team.shortCode}] #${player.jerseyNumber} ${player.name}${reasonPart}`,
+    isPlayerHighlight,
+  };
+}
+
+function buildDetailedSubstitutionEvent(params: {
+  minute: number;
+  team: Club;
+  teamSide: 'user' | 'opp';
+  playerIn: { id: string; name: string; jerseyNumber: number; isUserPlayer: boolean };
+  playerOut: { id: string; name: string; jerseyNumber: number; isUserPlayer: boolean };
+  reason?: string;
+  isPlayerHighlight?: boolean;
+}): MatchEvent {
+  const {
+    minute,
+    team,
+    teamSide,
+    playerIn,
+    playerOut,
+    reason,
+    isPlayerHighlight = Boolean(playerIn.isUserPlayer || playerOut.isUserPlayer),
+  } = params;
+  const reasonPart = reason ? ` (${reason})` : '';
+  return {
+    minute,
+    type: 'SUB',
+    eventKind: 'substitution',
+    teamId: team.id,
+    teamName: team.name,
+    teamShortCode: team.shortCode,
+    teamSide,
+    playerId: playerIn.id,
+    playerName: playerIn.name,
+    jerseyNumber: playerIn.jerseyNumber,
+    isUserPlayer: Boolean(playerIn.isUserPlayer || playerOut.isUserPlayer),
+    substitution: {
+      inPlayerId: playerIn.id,
+      inPlayerName: playerIn.name,
+      inJersey: playerIn.jerseyNumber,
+      inIsUserPlayer: playerIn.isUserPlayer,
+      outPlayerId: playerOut.id,
+      outPlayerName: playerOut.name,
+      outJersey: playerOut.jerseyNumber,
+      outIsUserPlayer: playerOut.isUserPlayer,
+      reason,
+    },
+    text: `${minute}' Sub (${team.shortCode}): #${playerIn.jerseyNumber} ${playerIn.name} ON for #${playerOut.jerseyNumber} ${playerOut.name}${reasonPart}`,
+    isPlayerHighlight,
+  };
+}
+
+function buildSimulatedNonPlayingMatchEvents(params: {
+  club: Club;
+  opponent: Club;
+  teamScore: number;
+  opponentScore: number;
+  userRoster: MatchTeamRoster;
+  oppRoster: MatchTeamRoster;
+  kickoffEvent: MatchEvent;
+  fulltimeText: string;
+}): MatchEvent[] {
+  const {
+    club,
+    opponent,
+    teamScore,
+    opponentScore,
+    userRoster,
+    oppRoster,
+    kickoffEvent,
+    fulltimeText,
+  } = params;
+  const usedMinutes = new Set<number>([1, 90]);
+  const pickMin = (lo: number, hi: number) => {
+    let m = lo + Math.floor(Math.random() * Math.max(1, hi - lo + 1));
+    while (usedMinutes.has(m)) m = ((m + 3) % 86) + 3;
+    usedMinutes.add(m);
+    return m;
+  };
+  const evs: MatchEvent[] = [kickoffEvent];
+  for (let i = 0; i < teamScore; i++) {
+    const { scorer, assist } = pickMatchActorPair(userRoster, {
+      excludeUser: true,
+      allowAssist: Math.random() < 0.65,
+    });
+    evs.push(
+      buildDetailedGoalEvent({
+        minute: pickMin(8, 86),
+        team: club,
+        teamSide: 'user',
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'GOAL',
+        isPlayerHighlight: false,
+      })
+    );
+  }
+  for (let i = 0; i < opponentScore; i++) {
+    const { scorer, assist } = pickMatchActorPair(oppRoster, {
+      excludeUser: true,
+      allowAssist: Math.random() < 0.65,
+    });
+    evs.push(
+      buildDetailedGoalEvent({
+        minute: pickMin(10, 87),
+        team: opponent,
+        teamSide: 'opp',
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'CHANCE',
+        isPlayerHighlight: false,
+      })
+    );
+  }
+  evs.push({
+    minute: 90,
+    type: 'FULLTIME',
+    eventKind: 'fulltime',
+    teamId: club.id,
+    teamName: club.name,
+    teamShortCode: club.shortCode,
+    teamSide: 'user',
+    text: fulltimeText,
+    isPlayerHighlight: false,
+  });
+  return evs.sort((a, b) => a.minute - b.minute);
+}
+
 export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
   const { player, contract, season, week } = save;
   const club = getClubById(contract.clubId);
@@ -6148,49 +6714,82 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
     return m;
   };
 
+  const { userRoster, oppRoster } = buildFormationTeamRosters({
+    save,
+    club,
+    opponent,
+    teamFormation,
+    oppFormation: oppTactics.formation,
+    startsOnBench,
+  });
+
   const allAmbientEvents: AmbientMatchEvent[] = [];
   for (let i = 0; i < ambientTeamCount; i++) {
     const m = pickAmbientMinute(7, 84);
+    const { scorer, assist } = pickMatchActorPair(userRoster, {
+      excludeUser: true,
+      allowAssist: Math.random() < 0.65,
+    });
     allAmbientEvents.push({
       minute: m,
       side: 'user_team',
       teamGoalDelta: 1,
       opponentGoalDelta: 0,
-      event: {
+      event: buildDetailedGoalEvent({
         minute: m,
-        type: 'GOAL',
-        eventKind: 'goal',
-        teamId: club.id,
-        teamShortCode: club.shortCode,
+        team: club,
         teamSide: 'user',
-        playerId: `${club.shortCode}_TEAM`,
-        playerName: `ผู้เล่น ${club.shortCode}`,
-        isUserPlayer: false,
-        text: `เพื่อนร่วมทีม ${club.name} ต่อบอลตามแผน ${teamFormation} จบสกอร์เป็นประตู!`,
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'GOAL',
         isPlayerHighlight: false,
-      },
+      }),
     });
   }
   for (let i = 0; i < ambientOppCount; i++) {
     const m = pickAmbientMinute(9, 85);
+    const { scorer, assist } = pickMatchActorPair(oppRoster, {
+      excludeUser: true,
+      allowAssist: Math.random() < 0.65,
+    });
     allAmbientEvents.push({
       minute: m,
       side: 'opponent',
       teamGoalDelta: 0,
       opponentGoalDelta: 1,
-      event: {
+      event: buildDetailedGoalEvent({
         minute: m,
-        type: 'CHANCE',
-        eventKind: 'goal',
-        teamId: opponent.id,
-        teamShortCode: opponent.shortCode,
+        team: opponent,
         teamSide: 'opp',
-        playerId: `${opponent.shortCode}_TEAM`,
-        playerName: opponent.name,
-        isUserPlayer: false,
-        text: `${opponent.name} (${oppTactics.formation}) เจาะแนวรับยิงประตูได้สำเร็จ`,
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'CHANCE',
         isPlayerHighlight: false,
-      },
+      }),
     });
   }
   allAmbientEvents.sort((a, b) => a.minute - b.minute);
@@ -6211,6 +6810,7 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
           type: 'KICKOFF',
           eventKind: 'kickoff',
           teamId: club.id,
+          teamName: club.name,
           teamShortCode: club.shortCode,
           teamSide: 'user',
           isUserPlayer: false,
@@ -6249,6 +6849,8 @@ export function createLiveMatchPlan(save: CareerSave): LiveMatchPlan {
     startsOnBench,
     subOnMinute,
     preSubScore,
+    userRoster,
+    oppRoster,
   };
 }
 
@@ -6295,6 +6897,14 @@ export function prepareLiveMatch(
       nextMatchPressure: false,
       nextMatchBenchRisk: false,
     };
+    const falloutRosters = buildFormationTeamRosters({
+      save,
+      club,
+      opponent,
+      teamFormation: save.teamFormation ?? '4-3-3',
+      oppFormation: getOpponentClubTactics(opponent).formation,
+      startsOnBench: true,
+    });
     const benchedBase: MatchResult = {
       week: save.week,
       season: save.season,
@@ -6308,12 +6918,19 @@ export function prepareLiveMatch(
       playerAssists: 0,
       rating: 0,
       motm: false,
-      events: [
-        {
+      events: buildSimulatedNonPlayingMatchEvents({
+        club,
+        opponent,
+        teamScore: teamBase,
+        opponentScore: oppBase,
+        userRoster: falloutRosters.userRoster,
+        oppRoster: falloutRosters.oppRoster,
+        kickoffEvent: {
           minute: 1,
           type: 'KICKOFF',
           eventKind: 'coach_note',
           teamId: club.id,
+          teamName: club.name,
           teamShortCode: club.shortCode,
           teamSide: 'user',
           playerId: save.player.name,
@@ -6325,17 +6942,8 @@ export function prepareLiveMatch(
             : `ความสัมพันธ์กับผู้จัดการทีมตึงเครียด (${managerRel}/100) คุณถูกดรอปเป็นตัวสำรองไม่ได้ลงสนาม`,
           isPlayerHighlight: true,
         },
-        {
-          minute: 90,
-          type: 'FULLTIME',
-          eventKind: 'fulltime',
-          teamId: club.id,
-          teamShortCode: club.shortCode,
-          teamSide: 'user',
-          text: `จบเกม ${club.name} ${teamBase} - ${oppBase} ${opponent.name} (โอกาสลงตัวจริงปัจจุบัน ${startingChance}%)`,
-          isPlayerHighlight: false,
-        },
-      ],
+        fulltimeText: `จบเกม ${club.name} ${teamBase} - ${oppBase} ${opponent.name} (โอกาสลงตัวจริงปัจจุบัน ${startingChance}%)`,
+      }),
       statGrowth: {},
       ovrBefore: save.player.ovr,
       ovrAfter: save.player.ovr,
@@ -6701,35 +7309,81 @@ export function resolveMatchDecision(
     ratingDelta: number,
     headline: string,
     detail: string
-  ): MatchDecisionOutcome => ({
-    promptId: prompt.id,
-    minute: prompt.minute,
-    chosenOptionId: option.id,
-    success,
-    outcomeType,
-    teamGoalDelta,
-    opponentGoalDelta,
-    playerGoalDelta,
-    playerAssistDelta,
-    ratingDelta,
-    headline,
-    detail: `${detail}${traitTag}`,
-    event: {
+  ): MatchDecisionOutcome => {
+    const isDirectSetPieceGoal =
+      outcomeType === 'GOAL' &&
+      (prompt.category === 'PENALTY' || prompt.category === 'FREE_KICK');
+    const goalAssistCandidate =
+      outcomeType === 'GOAL' && !isDirectSetPieceGoal && Math.random() < 0.72
+        ? pickMatchActorPair(plan.userRoster, { excludeUser: true, allowAssist: false }).scorer
+        : undefined;
+    const assistScorerCandidate =
+      outcomeType === 'ASSIST'
+        ? pickMatchActorPair(plan.userRoster, { excludeUser: true, allowAssist: false }).scorer
+        : undefined;
+
+    const event: MatchEvent =
+      outcomeType === 'ASSIST' && assistScorerCandidate
+        ? {
+            minute: prompt.minute,
+            type: 'ASSIST',
+            eventKind: 'goal',
+            teamId: plan.club.id,
+            teamName: plan.club.name,
+            teamShortCode: plan.club.shortCode,
+            teamSide: 'user',
+            playerId: assistScorerCandidate.id,
+            playerName: assistScorerCandidate.name,
+            jerseyNumber: assistScorerCandidate.jerseyNumber,
+            isUserPlayer: false,
+            assistPlayerId: player.name,
+            assistPlayerName: player.name,
+            assistJerseyNumber: player.avatar.squadNumber,
+            assistIsUserPlayer: true,
+            text: `${detail} [Goal: #${assistScorerCandidate.jerseyNumber} ${assistScorerCandidate.name} · Assist: #${player.avatar.squadNumber} ${player.name}]${traitTag}`,
+            isPlayerHighlight: true,
+          }
+        : {
+            minute: prompt.minute,
+            type: outcomeType,
+            eventKind: outcomeKindMap[outcomeType],
+            teamId: plan.club.id,
+            teamName: plan.club.name,
+            teamShortCode: plan.club.shortCode,
+            teamSide: 'user',
+            playerId: player.name,
+            playerName: player.name,
+            jerseyNumber: player.avatar.squadNumber,
+            isUserPlayer: true,
+            assistPlayerId: goalAssistCandidate?.id,
+            assistPlayerName: goalAssistCandidate?.name,
+            assistJerseyNumber: goalAssistCandidate?.jerseyNumber,
+            assistIsUserPlayer: goalAssistCandidate ? false : undefined,
+            cardType: outcomeType === 'YELLOW' ? 'yellow' : undefined,
+            text: `${detail}${
+              goalAssistCandidate
+                ? ` (Assist: #${goalAssistCandidate.jerseyNumber} ${goalAssistCandidate.name})`
+                : ''
+            }${traitTag}`,
+            isPlayerHighlight: true,
+          };
+
+    return {
+      promptId: prompt.id,
       minute: prompt.minute,
-      type: outcomeType,
-      eventKind: outcomeKindMap[outcomeType],
-      teamId: plan.club.id,
-      teamShortCode: plan.club.shortCode,
-      teamSide: 'user',
-      playerId: player.name,
-      playerName: player.name,
-      jerseyNumber: player.avatar.squadNumber,
-      isUserPlayer: true,
-      cardType: outcomeType === 'YELLOW' ? 'yellow' : undefined,
-      text: `${detail}${traitTag}`,
-      isPlayerHighlight: true,
-    },
-  });
+      chosenOptionId: option.id,
+      success,
+      outcomeType,
+      teamGoalDelta,
+      opponentGoalDelta,
+      playerGoalDelta,
+      playerAssistDelta,
+      ratingDelta,
+      headline,
+      detail: `${detail}${traitTag}`,
+      event,
+    };
+  };
 
   if (prompt.category === 'PENALTY') {
     if (success) {
@@ -7301,48 +7955,81 @@ export function preparePreSeasonTrialMatch(save: CareerSave): LiveMatchPlan {
     buildDecisionPrompt(pool[idx % pool.length], m, idx, opponent.name)
   );
 
+  const { userRoster, oppRoster } = buildFormationTeamRosters({
+    save,
+    club: trialClub,
+    opponent,
+    teamFormation,
+    oppFormation: oppTactics.formation,
+    startsOnBench: false,
+    userCountryCodeOverride: player.nationalityCode,
+  });
   const sim = simulateClubMatch(trialClub, opponent);
   const ambientEvents: AmbientMatchEvent[] = [];
   if (sim.homeGoals > 0) {
+    const { scorer, assist } = pickMatchActorPair(userRoster, {
+      excludeUser: true,
+      allowAssist: true,
+    });
     ambientEvents.push({
       minute: 26,
       side: 'user_team',
       teamGoalDelta: 1,
       opponentGoalDelta: 0,
-      event: {
+      event: buildDetailedGoalEvent({
         minute: 26,
-        type: 'GOAL',
-        eventKind: 'goal',
-        teamId: trialClub.id,
-        teamShortCode: trialClub.shortCode,
+        team: trialClub,
         teamSide: 'user',
-        playerId: `${trialClub.shortCode}_TEAM`,
-        playerName: 'FA Trial XI',
-        isUserPlayer: false,
-        text: `เพื่อนร่วมทีมชุดคัดตัว FA Trial XI ยิงประตูขึ้นนำ ${opponent.name} ต่อหน้าแมวมอง!`,
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'GOAL',
         isPlayerHighlight: false,
-      },
+      }),
     });
   }
   if (sim.awayGoals > 0) {
+    const { scorer, assist } = pickMatchActorPair(oppRoster, {
+      excludeUser: true,
+      allowAssist: true,
+    });
     ambientEvents.push({
       minute: 44,
       side: 'opponent',
       teamGoalDelta: 0,
       opponentGoalDelta: 1,
-      event: {
+      event: buildDetailedGoalEvent({
         minute: 44,
-        type: 'CHANCE',
-        eventKind: 'goal',
-        teamId: opponent.id,
-        teamShortCode: opponent.shortCode,
+        team: opponent,
         teamSide: 'opp',
-        playerId: `${opponent.shortCode}_TEAM`,
-        playerName: opponent.name,
-        isUserPlayer: false,
-        text: `${opponent.name} อาศัยความเข้าขาเจาะแนวรับยิงประตูได้`,
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'CHANCE',
         isPlayerHighlight: false,
-      },
+      }),
     });
   }
 
@@ -7376,6 +8063,8 @@ export function preparePreSeasonTrialMatch(save: CareerSave): LiveMatchPlan {
     managerInstruction: null,
     isPreSeasonTrial: true,
     startsOnBench: false,
+    userRoster,
+    oppRoster,
   };
 }
 
@@ -7502,6 +8191,7 @@ export function simulatePreSeasonTrialMatch(save: CareerSave): CareerSave {
       type: 'KICKOFF',
       eventKind: 'kickoff',
       teamId: plan.club.id,
+      teamName: plan.club.name,
       teamShortCode: plan.club.shortCode,
       teamSide: 'user',
       isUserPlayer: true,
@@ -7509,43 +8199,127 @@ export function simulatePreSeasonTrialMatch(save: CareerSave): CareerSave {
       isPlayerHighlight: false,
     },
   ];
-  if (playerGoals > 0) {
-    events.push({
-      minute: 37,
-      type: 'GOAL',
-      eventKind: 'goal',
-      teamId: plan.club.id,
-      teamShortCode: plan.club.shortCode,
-      teamSide: 'user',
-      playerId: save.player.name,
-      playerName: save.player.name,
-      jerseyNumber: save.player.avatar.squadNumber,
-      isUserPlayer: true,
-      text: `GOOOAL! ${save.player.name} ซัดประตูโชว์แมวมองในเกมคัดตัว!`,
-      isPlayerHighlight: true,
+  for (let g = 0; g < playerGoals; g++) {
+    const { assist } = pickMatchActorPair(plan.userRoster, {
+      excludeUser: true,
+      allowAssist: true,
     });
+    events.push(
+      buildDetailedGoalEvent({
+        minute: 37 + g * 18,
+        team: plan.club,
+        teamSide: 'user',
+        scorer: {
+          id: save.player.name,
+          name: save.player.name,
+          jerseyNumber: save.player.avatar.squadNumber,
+          isUserPlayer: true,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'GOAL',
+        isPlayerHighlight: true,
+      })
+    );
   }
   if (playerAssists > 0) {
-    events.push({
-      minute: 66,
-      type: 'ASSIST',
-      eventKind: 'assist',
-      teamId: plan.club.id,
-      teamShortCode: plan.club.shortCode,
-      teamSide: 'user',
-      playerId: save.player.name,
-      playerName: save.player.name,
-      jerseyNumber: save.player.avatar.squadNumber,
-      isUserPlayer: true,
-      text: `แอสซิสต์! ${save.player.name} จ่ายบอลเฉียบคมให้เพื่อนจบสกอร์`,
-      isPlayerHighlight: true,
+    const { scorer } = pickMatchActorPair(plan.userRoster, {
+      excludeUser: true,
+      allowAssist: false,
     });
+    events.push(
+      buildDetailedGoalEvent({
+        minute: 66,
+        team: plan.club,
+        teamSide: 'user',
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: {
+          id: save.player.name,
+          name: save.player.name,
+          jerseyNumber: save.player.avatar.squadNumber,
+          isUserPlayer: true,
+        },
+        eventType: 'ASSIST',
+        isPlayerHighlight: true,
+      })
+    );
+  }
+  const extraTrialGoals = Math.max(0, teamScore - playerGoals - playerAssists);
+  for (let tg = 0; tg < extraTrialGoals; tg++) {
+    const { scorer, assist } = pickMatchActorPair(plan.userRoster, {
+      excludeUser: true,
+      allowAssist: true,
+    });
+    events.push(
+      buildDetailedGoalEvent({
+        minute: 22 + tg * 21,
+        team: plan.club,
+        teamSide: 'user',
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'GOAL',
+        isPlayerHighlight: false,
+      })
+    );
+  }
+  for (let og = 0; og < opponentScore; og++) {
+    const { scorer, assist } = pickMatchActorPair(plan.oppRoster, {
+      excludeUser: true,
+      allowAssist: true,
+    });
+    events.push(
+      buildDetailedGoalEvent({
+        minute: 29 + og * 27,
+        team: plan.opponent,
+        teamSide: 'opp',
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'CHANCE',
+        isPlayerHighlight: false,
+      })
+    );
   }
   events.push({
     minute: 90,
     type: 'FULLTIME',
     eventKind: 'fulltime',
     teamId: plan.club.id,
+    teamName: plan.club.name,
     teamShortCode: plan.club.shortCode,
     teamSide: 'user',
     text: `จบเกมคัดตัว! FA Trial XI ${teamScore} - ${opponentScore} ${plan.opponent.name} (เรตติ้ง ${rating.toFixed(1)})`,
@@ -14481,34 +15255,83 @@ export function prepareNationalTeamLiveMatch(save: CareerSave): LiveMatchPlan | 
     buildDecisionPrompt(pool[idx % pool.length], m, idx, oppClub.name)
   );
 
+  const { userRoster: ntUserRoster, oppRoster: ntOppRoster } = buildFormationTeamRosters({
+    save,
+    club: ntClub,
+    opponent: oppClub,
+    teamFormation,
+    oppFormation: oppTactics.formation,
+    startsOnBench: false,
+    userCountryCodeOverride: camp.countryCode,
+    oppCountryCodeOverride: fixture.opponentCountryCode,
+  });
+
   const sim = simulateClubMatch(ntClub, oppClub);
   const ambientEvents: AmbientMatchEvent[] = [];
   if (sim.homeGoals > 0) {
+    const { scorer, assist } = pickMatchActorPair(ntUserRoster, {
+      excludeUser: true,
+      allowAssist: true,
+    });
     ambientEvents.push({
       minute: 23,
       side: 'user_team',
       teamGoalDelta: 1,
       opponentGoalDelta: 0,
-      event: {
+      event: buildDetailedGoalEvent({
         minute: 23,
-        type: 'GOAL',
-        text: `${camp.teamNameTh} ต่อบอลเฉียบคมยิงขึ้นนำ ${oppClub.name}!`,
+        team: ntClub,
+        teamSide: 'user',
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'GOAL',
         isPlayerHighlight: false,
-      },
+      }),
     });
   }
   if (sim.awayGoals > 0) {
+    const { scorer, assist } = pickMatchActorPair(ntOppRoster, {
+      excludeUser: true,
+      allowAssist: true,
+    });
     ambientEvents.push({
       minute: 62,
       side: 'opponent',
       teamGoalDelta: 0,
       opponentGoalDelta: 1,
-      event: {
+      event: buildDetailedGoalEvent({
         minute: 62,
-        type: 'CHANCE',
-        text: `${oppClub.name} ฉวยโอกาสสวนกลับยิงประตูได้สำเร็จ`,
+        team: oppClub,
+        teamSide: 'opp',
+        scorer: {
+          id: scorer.id,
+          name: scorer.name,
+          jerseyNumber: scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: assist
+          ? {
+              id: assist.id,
+              name: assist.name,
+              jerseyNumber: assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'CHANCE',
         isPlayerHighlight: false,
-      },
+      }),
     });
   }
 
@@ -14545,6 +15368,8 @@ export function prepareNationalTeamLiveMatch(save: CareerSave): LiveMatchPlan | 
     intlTournamentName: camp.tournamentNameTh,
     intlRoundLabel: fixture.roundLabel,
     intlTier: camp.tier,
+    userRoster: ntUserRoster,
+    oppRoster: ntOppRoster,
   };
 }
 
@@ -16002,33 +16827,79 @@ export function prepareEuropeanLiveMatch(save: CareerSave): LiveMatchPlan | null
   const sim = simulateClubMatch(pending.isHome ? club : opponent, pending.isHome ? opponent : club);
   const teamBase = pending.isHome ? sim.homeGoals : sim.awayGoals;
   const oppBase = pending.isHome ? sim.awayGoals : sim.homeGoals;
+  const { userRoster, oppRoster } = buildFormationTeamRosters({
+    save,
+    club,
+    opponent,
+    teamFormation,
+    oppFormation: oppTactics.formation,
+    startsOnBench: false,
+  });
   const ambientEvents: AmbientMatchEvent[] = [];
   if (teamBase > 0) {
+    const userActor = pickMatchActorPair(userRoster, {
+      excludeUser: true,
+      allowAssist: Math.random() < 0.7,
+    });
     ambientEvents.push({
       minute: 22,
       side: 'user_team',
       teamGoalDelta: 1,
       opponentGoalDelta: 0,
-      event: {
+      event: buildDetailedGoalEvent({
         minute: 22,
-        type: 'GOAL',
-        text: `${club.name} เปิดฉากบุกคมในเกมยุโรป ยิงประตูใส่ ${opponent.name}!`,
+        team: club,
+        teamSide: 'user',
+        scorer: {
+          id: userActor.scorer.id,
+          name: userActor.scorer.name,
+          jerseyNumber: userActor.scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: userActor.assist
+          ? {
+              id: userActor.assist.id,
+              name: userActor.assist.name,
+              jerseyNumber: userActor.assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'GOAL',
         isPlayerHighlight: false,
-      },
+      }),
     });
   }
   if (oppBase > 0) {
+    const oppActor = pickMatchActorPair(oppRoster, {
+      excludeUser: true,
+      allowAssist: Math.random() < 0.7,
+    });
     ambientEvents.push({
       minute: 63,
       side: 'opponent',
       teamGoalDelta: 0,
       opponentGoalDelta: 1,
-      event: {
+      event: buildDetailedGoalEvent({
         minute: 63,
-        type: 'CHANCE',
-        text: `${opponent.name} โต้กลับอันตรายและจบสกอร์ได้สำเร็จ`,
+        team: opponent,
+        teamSide: 'opp',
+        scorer: {
+          id: oppActor.scorer.id,
+          name: oppActor.scorer.name,
+          jerseyNumber: oppActor.scorer.jerseyNumber,
+          isUserPlayer: false,
+        },
+        assist: oppActor.assist
+          ? {
+              id: oppActor.assist.id,
+              name: oppActor.assist.name,
+              jerseyNumber: oppActor.assist.jerseyNumber,
+              isUserPlayer: false,
+            }
+          : undefined,
+        eventType: 'CHANCE',
         isPlayerHighlight: false,
-      },
+      }),
     });
   }
 
@@ -16070,6 +16941,8 @@ export function prepareEuropeanLiveMatch(save: CareerSave): LiveMatchPlan | null
     euroBonusMoney: pending.bonusMoney,
     euroReputationBonus: pending.reputationBonus,
     managerInstruction,
+    userRoster,
+    oppRoster,
   };
 }
 
@@ -16100,6 +16973,17 @@ export function resolveInjuredEuropeanMatch(save: CareerSave): CareerSave {
       ? { ...save.europeanCompetitions, championsCup: updatedComp }
       : { ...save.europeanCompetitions, europaCup: updatedComp };
 
+  const teamFormation: FormationType = save.teamFormation ?? '4-3-3';
+  const oppTactics = getOpponentClubTactics(opponent);
+  const { userRoster, oppRoster } = buildFormationTeamRosters({
+    save,
+    club,
+    opponent,
+    teamFormation,
+    oppFormation: oppTactics.formation,
+    startsOnBench: true,
+  });
+
   const competitionLabel = `${pending.competitionNameTh} · ${pending.roundLabel}`;
   const injuredBaseMatch: MatchResult = {
     week: save.week,
@@ -16114,29 +16998,27 @@ export function resolveInjuredEuropeanMatch(save: CareerSave): CareerSave {
     playerAssists: 0,
     rating: 0,
     motm: false,
-    events: [
-      {
+    events: buildSimulatedNonPlayingMatchEvents({
+      club,
+      opponent,
+      teamScore,
+      opponentScore,
+      userRoster,
+      oppRoster,
+      kickoffEvent: {
         minute: 1,
         type: 'KICKOFF',
         eventKind: 'kickoff',
         teamId: club.id,
+        teamName: club.name,
         teamShortCode: club.shortCode,
         teamSide: 'user',
         isUserPlayer: false,
         text: `พักรักษาอาการบาดเจ็บ (อดช่วยทีมใน ${pending.competitionNameTh} ${pending.roundLabel})`,
         isPlayerHighlight: false,
       },
-      {
-        minute: 90,
-        type: 'FULLTIME',
-        eventKind: 'fulltime',
-        teamId: club.id,
-        teamShortCode: club.shortCode,
-        teamSide: 'user',
-        text: `จบเกม ${pending.competitionNameTh}: ${club.name} ${teamScore}-${opponentScore} ${opponent.name}`,
-        isPlayerHighlight: false,
-      },
-    ],
+      fulltimeText: `จบเกม ${pending.competitionNameTh}: ${club.name} ${teamScore}-${opponentScore} ${opponent.name}`,
+    }),
     statGrowth: {},
     ovrBefore: save.player.ovr,
     ovrAfter: save.player.ovr,

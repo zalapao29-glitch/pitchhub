@@ -1050,9 +1050,11 @@ export interface MatchSubstitutionDetail {
   inPlayerId?: string;
   inPlayerName?: string;
   inJersey?: number;
+  inIsUserPlayer?: boolean;
   outPlayerId?: string;
   outPlayerName?: string;
   outJersey?: number;
+  outIsUserPlayer?: boolean;
   reason?: string;
 }
 
@@ -1065,9 +1067,14 @@ export interface MatchEvent {
   playerName?: string;
   jerseyNumber?: number;
   teamId?: string;
+  teamName?: string;
   teamShortCode?: string;
   teamSide?: 'user' | 'opp';
   isUserPlayer?: boolean;
+  assistPlayerId?: string;
+  assistPlayerName?: string;
+  assistJerseyNumber?: number;
+  assistIsUserPlayer?: boolean;
   cardType?: 'yellow' | 'red';
   eventKind?: MatchEventKind;
   substitution?: MatchSubstitutionDetail;
@@ -1265,6 +1272,20 @@ export interface AmbientMatchEvent {
   event: MatchEvent;
 }
 
+export interface MatchRosterPlayer {
+  id: string;
+  name: string;
+  jerseyNumber: number;
+  position: Position;
+  role: 'gk' | 'def' | 'mid' | 'att';
+  isUserPlayer: boolean;
+}
+
+export interface MatchTeamRoster {
+  starters: MatchRosterPlayer[];
+  bench: MatchRosterPlayer[];
+}
+
 export interface LiveMatchPlan {
   week: number;
   season: number;
@@ -1303,6 +1324,8 @@ export interface LiveMatchPlan {
     opp: number;
     events: MatchEvent[];
   };
+  userRoster?: MatchTeamRoster;
+  oppRoster?: MatchTeamRoster;
 }
 
 export type ManagerInstructionContext = 'drawing' | 'leading_late' | 'trailing';

@@ -27,6 +27,8 @@ import {
   MatchDecisionOutcome,
   MatchDecisionPrompt,
   MatchEvent,
+  MatchRosterPlayer,
+  MatchTeamRoster,
   Position,
   SubbedOffReason,
   TacticalStyle,
@@ -39,6 +41,7 @@ import {
   FORMATION_SLOTS,
   HALF_TIME_TACTIC_META,
   TACTICS_META,
+  buildMatchTeamRoster,
   evaluateAiManagerLiveTactics,
   evaluateDecisionOptionProb,
   evaluateManagerInstructionProgress,
@@ -75,6 +78,8 @@ type SpeedOption = 1 | 2 | 4;
 
 interface PitchPlayer {
   id: string;
+  playerId: string;
+  playerName: string;
   side: 'user' | 'opp';
   jersey: number;
   isUser: boolean;
@@ -111,6 +116,8 @@ interface OffsidePassMeta {
   passerWorldX: number;
   passerWorldY: number;
   attackingSide: 'user' | 'opp';
+  receiverId: string;
+  receiverName: string;
   receiverJersey: number;
   receiverIsUser: boolean;
   passerIsUser: boolean;
@@ -430,7 +437,12 @@ function createInitialPitchPlayers(
   primaryPos: Position,
   secondaryPos: Position | null,
   squadNumber: number,
-  initialUserStamina = 95
+  initialUserStamina = 95,
+  userRoster?: MatchTeamRoster,
+  oppRoster?: MatchTeamRoster,
+  clubShortCode = 'HOME',
+  oppShortCode = 'AWAY',
+  userName = 'Player'
 ): PitchPlayer[] {
   const userSlots = FORMATION_SLOTS[teamFormation];
   const oppSlots = FORMATION_SLOTS[oppFormation];
@@ -452,10 +464,17 @@ function createInitialPitchPlayers(
   };
 
   const userPlayers: PitchPlayer[] = userSlots.map((slot, idx) => {
-    const isUser = idx === userSlotIdx;
-    const jersey = isUser ? squadNumber : nextAvailableNum(slot.defaultNum);
+    const rosterEntry = userRoster?.starters[idx];
+    const isUser = rosterEntry ? Boolean(rosterEntry.isUserPlayer) : idx === userSlotIdx;
+    const jersey = rosterEntry
+      ? rosterEntry.jerseyNumber
+      : isUser
+      ? squadNumber
+      : nextAvailableNum(slot.defaultNum);
     return {
       id: `u_${idx}`,
+      playerId: rosterEntry?.id ?? (isUser ? userName : `${clubShortCode}_#${jersey}`),
+      playerName: rosterEntry?.name ?? (isUser ? userName : `${clubShortCode} #${jersey}`),
       side: 'user',
       jersey,
       isUser,
@@ -487,12 +506,16 @@ function createInitialPitchPlayers(
   });
 
   const oppPlayers: PitchPlayer[] = oppSlots.map((slot, idx) => {
+    const rosterEntry = oppRoster?.starters[idx];
+    const jersey = rosterEntry?.jerseyNumber ?? slot.defaultNum;
     const mx = 1 - slot.x;
     const my = 1 - slot.y;
     return {
       id: `o_${idx}`,
+      playerId: rosterEntry?.id ?? `${oppShortCode}_#${jersey}`,
+      playerName: rosterEntry?.name ?? `${oppShortCode} #${jersey}`,
       side: 'opp',
-      jersey: slot.defaultNum,
+      jersey,
       isUser: false,
       pos: slot.pos,
       baseX: mx,
@@ -1067,6 +1090,8 @@ function evaluatePassOffside(
       passerWorldX: passer.x,
       passerWorldY: passer.y,
       attackingSide: side,
+      receiverId: receiver.playerId,
+      receiverName: receiver.playerName,
       receiverJersey: receiver.jersey,
       receiverIsUser: receiver.isUser,
       passerIsUser: passer.isUser,
@@ -2087,6 +2112,38 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     };
   }, [plan.spotlight, startsOnBenchMode]);
 
+  const resolvedRosters = useMemo(() => {
+    const userSlotIdx = resolvePlayerSlotInFormation(
+      plan.teamFormation,
+      effMatchPos.primary,
+      effMatchPos.secondary
+    ).slotIndex;
+    const userRoster =
+      plan.userRoster ??
+      buildMatchTeamRoster({
+        club: plan.club,
+        slots: FORMATION_SLOTS[plan.teamFormation],
+        isUserTeam: true,
+        userSlotIndex: userSlotIdx,
+        startsOnBench: startsOnBenchMode,
+        player,
+        clubSquad: save.clubSquad,
+      });
+    const oppRoster =
+      plan.oppRoster ??
+      buildMatchTeamRoster({
+        club: plan.opponent,
+        slots: FORMATION_SLOTS[plan.opponentFormation],
+        isUserTeam: false,
+      });
+    return { userRoster, oppRoster };
+  }, [effMatchPos.primary, effMatchPos.secondary, plan.club, plan.oppRoster, plan.opponent, plan.opponentFormation, plan.teamFormation, plan.userRoster, player, save.clubSquad, startsOnBenchMode]);
+
+  const benchPoolRef = useRef<{ user: MatchRosterPlayer[]; opp: MatchRosterPlayer[] }>({
+    user: [...(resolvedRosters.userRoster.bench ?? [])],
+    opp: [...(resolvedRosters.oppRoster.bench ?? [])],
+  });
+
   const stateRef = useRef({
     minuteFloat: initialMatchMinute,
     simClock: 0,
@@ -2156,7 +2213,12 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         effMatchPos.primary,
         effMatchPos.secondary,
         player.avatar.squadNumber,
-        initialUserStamina
+        initialUserStamina,
+        resolvedRosters.userRoster,
+        resolvedRosters.oppRoster,
+        plan.club.shortCode,
+        plan.opponent.shortCode,
+        player.name
       );
       if (!initialSecondHalf) return basePlayers;
       return basePlayers.map((p) => {
@@ -2373,6 +2435,71 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     return 18;
   }, []);
 
+  const pickBenchReplacement = useCallback(
+    (
+      side: 'user' | 'opp',
+      preferRole: PitchPlayer['role'],
+      players: PitchPlayer[],
+      excludeUser = true
+    ): { id: string; name: string; jerseyNumber: number; isUserPlayer: boolean } => {
+      const pool = benchPoolRef.current[side];
+      const candidates = pool.filter((b) => (!excludeUser || !b.isUserPlayer) && b.role !== 'gk');
+      const roleMatch = candidates.find((b) => b.role === preferRole) ?? candidates[0];
+      if (roleMatch) {
+        benchPoolRef.current[side] = pool.filter((b) => b.id !== roleMatch.id);
+        return {
+          id: roleMatch.id,
+          name: roleMatch.name,
+          jerseyNumber: roleMatch.jerseyNumber,
+          isUserPlayer: Boolean(roleMatch.isUserPlayer),
+        };
+      }
+      const fallbackJersey = pickFreshSubJersey(players, side);
+      const teamCode = side === 'user' ? plan.club.shortCode : plan.opponent.shortCode;
+      return {
+        id: `${teamCode}_sub_${fallbackJersey}`,
+        name: `${teamCode} #${fallbackJersey}`,
+        jerseyNumber: fallbackJersey,
+        isUserPlayer: false,
+      };
+    },
+    [pickFreshSubJersey, plan.club.shortCode, plan.opponent.shortCode]
+  );
+
+  const pickOppMatchActors = useCallback(
+    (
+      players: PitchPlayer[],
+      allowAssist = true
+    ): {
+      scorer: { id: string; name: string; jerseyNumber: number };
+      assist?: { id: string; name: string; jerseyNumber: number };
+    } => {
+      const active = players.filter(
+        (p) => p.side === 'opp' && p.role !== 'gk' && !p.sentOff && !p.subbedOut
+      );
+      const pool = active.length > 0 ? active : players.filter((p) => p.side === 'opp');
+      const weighted: PitchPlayer[] = [];
+      for (const p of pool) {
+        const w = p.role === 'att' ? 5 : p.role === 'mid' ? 3 : 1;
+        for (let i = 0; i < w; i++) weighted.push(p);
+      }
+      const scorerP = weighted[Math.floor(Math.random() * weighted.length)] ?? pool[0];
+      const scorer = scorerP
+        ? { id: scorerP.playerId, name: scorerP.playerName, jerseyNumber: scorerP.jersey }
+        : { id: `${plan.opponent.shortCode}_#9`, name: `${plan.opponent.shortCode} #9`, jerseyNumber: 9 };
+      if (!allowAssist) return { scorer };
+      const assistPool = pool.filter((p) => p.playerId !== scorer.id);
+      const assistP = assistPool[Math.floor(Math.random() * assistPool.length)];
+      return {
+        scorer,
+        assist: assistP
+          ? { id: assistP.playerId, name: assistP.playerName, jerseyNumber: assistP.jersey }
+          : undefined,
+      };
+    },
+    [plan.opponent.shortCode]
+  );
+
   const executeUserSubOff = useCallback(
     (
       eventMinute: number,
@@ -2395,12 +2522,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
       const userP = st.players.find((p) => p.isUser);
       const oldJersey = userP?.jersey ?? player.avatar.squadNumber;
-      const newJersey = pickFreshSubJersey(st.players, 'user');
+      const incoming = pickBenchReplacement('user', userP?.role ?? 'mid', st.players, true);
       if (userP) {
         const subOffFitness = Math.max(0, Math.min(100, Math.round(userP.stamina)));
         setUserFitness(subOffFitness);
         userP.isUser = false;
-        userP.jersey = newJersey;
+        userP.playerId = incoming.id;
+        userP.playerName = incoming.name;
+        userP.jersey = incoming.jerseyNumber;
         userP.yellowCards = 0;
         userP.sentOff = false;
         userP.injured = false;
@@ -2431,8 +2560,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         minute: clampedMin,
         outJersey: oldJersey,
         outLabel: player.name,
-        inJersey: newJersey,
-        inLabel: `ตัวสำรอง #${newJersey}`,
+        inJersey: incoming.jerseyNumber,
+        inLabel: incoming.name,
         reasonTh: reasonDetailTh,
         isUserSubOff: true,
       });
@@ -2458,6 +2587,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           type: 'SUB',
           eventKind: 'substitution',
           teamId: plan.club.id,
+          teamName: plan.club.name,
           teamShortCode: plan.club.shortCode,
           teamSide: 'user',
           playerId: player.name,
@@ -2465,20 +2595,22 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           jerseyNumber: oldJersey,
           isUserPlayer: true,
           substitution: {
-            inPlayerId: `${plan.club.shortCode}_#${newJersey}`,
-            inPlayerName: `ตัวสำรอง #${newJersey}`,
-            inJersey: newJersey,
+            inPlayerId: incoming.id,
+            inPlayerName: incoming.name,
+            inJersey: incoming.jerseyNumber,
+            inIsUserPlayer: false,
             outPlayerId: player.name,
             outPlayerName: player.name,
             outJersey: oldJersey,
+            outIsUserPlayer: true,
             reason: reasonDetailTh,
           },
-          text: `เปลี่ยนตัว! ${plan.club.shortCode} ถอด ${player.name} (#${oldJersey}) ออก และส่ง #${newJersey} ลงแทนในนาทีที่ ${clampedMin}' (${reasonDetailTh})`,
+          text: `${clampedMin}' Sub (${plan.club.shortCode}): #${incoming.jerseyNumber} ${incoming.name} ON for #${oldJersey} ${player.name} (${reasonDetailTh})`,
           isPlayerHighlight: true,
         },
       ]);
     },
-    [pickFreshSubJersey, plan.club.shortCode, plan.decisions.length, player.avatar.squadNumber, player.name, showLiveBanner, showSubstitutionBoard, userKit]
+    [pickBenchReplacement, plan.club.id, plan.club.name, plan.club.shortCode, plan.decisions.length, player.avatar.squadNumber, player.name, showLiveBanner, showSubstitutionBoard, userKit]
   );
 
   const executeAiSubstitution = useCallback(
@@ -2518,10 +2650,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
 
       const clampedMin = Math.max(1, Math.min(89, Math.round(eventMinute)));
       const oldJersey = target.jersey;
+      const oldPlayerId = target.playerId;
+      const oldPlayerName = target.playerName;
       const hadYellow = target.yellowCards > 0;
-      const newJersey = pickFreshSubJersey(st.players, side);
+      const incoming = pickBenchReplacement(side, target.role, st.players, true);
 
-      target.jersey = newJersey;
+      target.playerId = incoming.id;
+      target.playerName = incoming.name;
+      target.jersey = incoming.jerseyNumber;
       target.yellowCards = 0;
       target.injured = false;
       target.stamina = 96;
@@ -2536,7 +2672,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       if (side === 'user') st.userSubsUsed += 1;
       else st.oppSubsUsed += 1;
 
-      const teamCode = side === 'user' ? plan.club.shortCode : plan.opponent.shortCode;
+      const teamObj = side === 'user' ? plan.club : plan.opponent;
+      const teamCode = teamObj.shortCode;
       const teamColor = side === 'user' ? userKit : oppKit;
       const reasonTh =
         forcedReasonTh ||
@@ -2550,9 +2687,9 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         teamColor,
         minute: clampedMin,
         outJersey: oldJersey,
-        outLabel: `${teamCode} #${oldJersey}`,
-        inJersey: newJersey,
-        inLabel: `${teamCode} #${newJersey}`,
+        outLabel: oldPlayerName,
+        inJersey: incoming.jerseyNumber,
+        inLabel: incoming.name,
         reasonTh,
       });
 
@@ -2562,29 +2699,32 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           minute: clampedMin,
           type: 'SUB',
           eventKind: 'substitution',
-          teamId: side === 'user' ? plan.club.id : plan.opponent.id,
+          teamId: teamObj.id,
+          teamName: teamObj.name,
           teamShortCode: teamCode,
           teamSide: side,
-          playerId: `${teamCode}_#${newJersey}`,
-          playerName: `${teamCode} #${newJersey}`,
-          jerseyNumber: newJersey,
+          playerId: incoming.id,
+          playerName: incoming.name,
+          jerseyNumber: incoming.jerseyNumber,
           isUserPlayer: false,
           substitution: {
-            inPlayerId: `${teamCode}_#${newJersey}`,
-            inPlayerName: `${teamCode} #${newJersey}`,
-            inJersey: newJersey,
-            outPlayerId: `${teamCode}_#${oldJersey}`,
-            outPlayerName: `${teamCode} #${oldJersey}`,
+            inPlayerId: incoming.id,
+            inPlayerName: incoming.name,
+            inJersey: incoming.jerseyNumber,
+            inIsUserPlayer: false,
+            outPlayerId: oldPlayerId,
+            outPlayerName: oldPlayerName,
             outJersey: oldJersey,
+            outIsUserPlayer: false,
             reason: reasonTh,
           },
-          text: `เปลี่ยนตัว ${teamCode} (${clampedMin}'): #${newJersey} ลงแทน #${oldJersey} (${reasonTh})`,
+          text: `${clampedMin}' Sub (${teamCode}): #${incoming.jerseyNumber} ${incoming.name} ON for #${oldJersey} ${oldPlayerName} (${reasonTh})`,
           isPlayerHighlight: false,
         },
       ]);
       return true;
     },
-    [oppKit, pickFreshSubJersey, plan.club.shortCode, plan.opponent.shortCode, showSubstitutionBoard, userKit]
+    [oppKit, pickBenchReplacement, plan.club, plan.opponent, showSubstitutionBoard, userKit]
   );
 
   const registerNeglectStrike = useCallback(
@@ -2648,60 +2788,134 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     [executeUserSubOff, plan.isClubCaptain, player.name]
   );
 
-  const applyPendingOutcome = useCallback((ctx: PendingOutcomeContext) => {
-    if (ctx.applied) return;
-    ctx.applied = true;
-    const { outcome, prompt, chosenOptionId } = ctx;
-    const chosenOpt = prompt.options.find((o) => o.id === chosenOptionId);
-    const st = stateRef.current;
-    if (outcome.outcomeType === 'GOAL') {
-      st.stats.userShots += 1;
-      st.stats.userShotsOnTarget += 1;
-      st.stats.userBoxEntries += 1;
-    } else if (outcome.outcomeType === 'KEY_PASS') {
-      st.stats.userShots += 1;
-      st.stats.userShotsOnTarget += 1;
-      st.stats.userKeyPasses += 1;
-      st.stats.userPassesCompleted += 1;
-    } else if (outcome.outcomeType === 'ASSIST') {
-      st.stats.userPassesCompleted += 1;
-      st.stats.userKeyPasses += 1;
-    } else if (outcome.outcomeType === 'TACKLE') {
-      st.stats.userTackles += 1;
-      st.stats.userInterceptions += 1;
-    } else if (outcome.outcomeType === 'YELLOW') {
-      st.stats.userFouls += 1;
-      st.stats.userFoulsCommitted += 1;
-      st.stats.userYellows += 1;
-      st.stats.playerYellows += 1;
-      st.halfIncidentPoints += 0.7;
-      const userP = st.players.find((p) => p.isUser);
-      if (userP) {
-        userP.yellowCards = Math.min(1, userP.yellowCards + 1);
-        userP.cardIndicatorType = 'yellow';
-        userP.cardIndicatorTtl = 2.2;
+  const applyPendingOutcome = useCallback(
+    (ctx: PendingOutcomeContext) => {
+      if (ctx.applied) return;
+      ctx.applied = true;
+      const { outcome, prompt, chosenOptionId } = ctx;
+      const chosenOpt = prompt.options.find((o) => o.id === chosenOptionId);
+      const st = stateRef.current;
+      let eventToPush: MatchEvent = outcome.event;
+      const extraOutcomeEvents: MatchEvent[] = [];
+
+      if (outcome.outcomeType === 'GOAL') {
+        st.stats.userShots += 1;
+        st.stats.userShotsOnTarget += 1;
+        st.stats.userBoxEntries += 1;
+      } else if (outcome.outcomeType === 'KEY_PASS') {
+        st.stats.userShots += 1;
+        st.stats.userShotsOnTarget += 1;
+        st.stats.userKeyPasses += 1;
+        st.stats.userPassesCompleted += 1;
+      } else if (outcome.outcomeType === 'ASSIST') {
+        st.stats.userPassesCompleted += 1;
+        st.stats.userKeyPasses += 1;
+      } else if (outcome.outcomeType === 'TACKLE') {
+        st.stats.userTackles += 1;
+        st.stats.userInterceptions += 1;
+      } else if (outcome.outcomeType === 'YELLOW') {
+        st.stats.userFouls += 1;
+        st.stats.userFoulsCommitted += 1;
+        st.stats.userYellows += 1;
+        st.stats.playerYellows += 1;
+        st.halfIncidentPoints += 0.7;
+        const userP = st.players.find((p) => p.isUser);
+        if (userP && userP.yellowCards >= 1) {
+          userP.yellowCards = 2;
+          userP.sentOff = true;
+          userP.cardIndicatorType = 'red';
+          userP.cardIndicatorTtl = 2.6;
+          st.stats.userReds += 1;
+          st.stats.playerReds += 1;
+          if (st.subbedOffMinute === null) {
+            st.subbedOffMinute = outcome.event.minute;
+            setSubbedOffMinute(outcome.event.minute);
+            st.nextDecisionIdx = plan.decisions.length;
+            st.speed = 4;
+            setSpeed(4);
+            setNeglectWarningText(`ใบเหลืองที่ 2 เป็นใบแดงไล่ออก น.${outcome.event.minute}' — กำลังจำลองเวลาที่เหลือ`);
+            showLiveBanner(
+              'opp_goal',
+              `ใบเหลืองที่ 2 เป็นใบแดง! (${outcome.event.minute}')`,
+              `${player.name} ถูกไล่ออกจากสนาม`,
+              '#EF4444',
+              2600
+            );
+          }
+          eventToPush = {
+            ...outcome.event,
+            type: 'YELLOW',
+            eventKind: 'red_card',
+            cardType: 'red',
+            teamId: plan.club.id,
+            teamName: plan.club.name,
+            teamShortCode: plan.club.shortCode,
+            teamSide: 'user',
+            playerId: player.name,
+            playerName: player.name,
+            jerseyNumber: userP.jersey,
+            isUserPlayer: true,
+            text: `ใบเหลืองที่ 2 เป็นใบแดงไล่ออก! [${plan.club.shortCode}] #${userP.jersey} ${player.name} ถูกไล่ออกจากสนาม`,
+            isPlayerHighlight: true,
+          };
+        } else if (userP) {
+          userP.yellowCards = 1;
+          userP.cardIndicatorType = 'yellow';
+          userP.cardIndicatorTtl = 2.2;
+          eventToPush = {
+            ...outcome.event,
+            eventKind: 'yellow_card',
+            cardType: 'yellow',
+            jerseyNumber: outcome.event.jerseyNumber ?? userP.jersey,
+            isUserPlayer: true,
+          };
+        }
+      } else if (outcome.outcomeType === 'SAVE') {
+        st.stats.oppShots += 1;
+        st.stats.oppShotsOnTarget += 1;
+      } else if (outcome.outcomeType === 'CHANCE') {
+        st.stats.userShots += 1;
+        if (chosenOpt?.actionKind === 'pass' || chosenOpt?.actionKind === 'dribble') {
+          st.stats.userTurnovers += 1;
+        }
       }
-    } else if (outcome.outcomeType === 'SAVE') {
-      st.stats.oppShots += 1;
-      st.stats.oppShotsOnTarget += 1;
-    } else if (outcome.outcomeType === 'CHANCE') {
-      st.stats.userShots += 1;
-      if (chosenOpt?.actionKind === 'pass' || chosenOpt?.actionKind === 'dribble') {
-        st.stats.userTurnovers += 1;
+      if (outcome.opponentGoalDelta > 0) {
+        st.stats.oppShots += 1;
+        st.stats.oppShotsOnTarget += 1;
+        for (let g = 0; g < outcome.opponentGoalDelta; g++) {
+          const { scorer, assist } = pickOppMatchActors(st.players, Math.random() < 0.72);
+          const assistSuffix = assist ? ` (Assist: #${assist.jerseyNumber} ${assist.name})` : '';
+          extraOutcomeEvents.push({
+            minute: outcome.event.minute,
+            type: 'CHANCE',
+            eventKind: 'goal',
+            teamId: plan.opponent.id,
+            teamName: plan.opponent.name,
+            teamShortCode: plan.opponent.shortCode,
+            teamSide: 'opp',
+            playerId: scorer.id,
+            playerName: scorer.name,
+            jerseyNumber: scorer.jerseyNumber,
+            isUserPlayer: false,
+            assistPlayerId: assist?.id,
+            assistPlayerName: assist?.name,
+            assistJerseyNumber: assist?.jerseyNumber,
+            assistIsUserPlayer: false,
+            text: `${outcome.event.minute}' Goal (${plan.opponent.shortCode}): #${scorer.jerseyNumber} ${scorer.name}${assistSuffix}`,
+            isPlayerHighlight: false,
+          });
+        }
       }
-    }
-    if (outcome.opponentGoalDelta > 0) {
-      st.stats.oppShots += 1;
-      st.stats.oppShotsOnTarget += 1;
-    }
-    setMatchStats({ ...st.stats });
-    setTeamScore((s) => s + outcome.teamGoalDelta);
-    setOpponentScore((s) => s + outcome.opponentGoalDelta);
-    setPlayerGoals((g) => g + outcome.playerGoalDelta);
-    setPlayerAssists((a) => a + outcome.playerAssistDelta);
-    setRating((r) => Number(Math.max(5.0, Math.min(10.0, r + outcome.ratingDelta)).toFixed(1)));
-    setEvents((prev) => [...prev, outcome.event]);
-  }, []);
+      setMatchStats({ ...st.stats });
+      setTeamScore((s) => s + outcome.teamGoalDelta);
+      setOpponentScore((s) => s + outcome.opponentGoalDelta);
+      setPlayerGoals((g) => g + outcome.playerGoalDelta);
+      setPlayerAssists((a) => a + outcome.playerAssistDelta);
+      setRating((r) => Number(Math.max(5.0, Math.min(10.0, r + outcome.ratingDelta)).toFixed(1)));
+      setEvents((prev) => [...prev, eventToPush, ...extraOutcomeEvents]);
+    },
+    [pickOppMatchActors, plan.club.id, plan.club.name, plan.club.shortCode, plan.decisions.length, plan.opponent.id, plan.opponent.name, plan.opponent.shortCode, player.name, showLiveBanner]
+  );
 
   const resetBallToCenterKickoff = useCallback((kickingSide: 'user' | 'opp') => {
     const st = stateRef.current;
@@ -3125,9 +3339,19 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       animDuration = Math.max(1.45, totalDur + 0.85);
     } else if (outcome.outcomeType === 'ASSIST') {
       sfx.playKick();
-      const mateIdx = st.players.findIndex(
-        (p) => p.side === 'user' && !p.isUser && p.role !== 'gk' && !p.sentOff && toCanonX(p.x, swapped) > 0.66
-      );
+      const targetJersey = outcome.event.jerseyNumber;
+      const mateByJersey =
+        typeof targetJersey === 'number'
+          ? st.players.findIndex(
+              (p) => p.side === 'user' && !p.isUser && p.role !== 'gk' && !p.sentOff && !p.subbedOut && p.jersey === targetJersey
+            )
+          : -1;
+      const mateIdx =
+        mateByJersey >= 0
+          ? mateByJersey
+          : st.players.findIndex(
+              (p) => p.side === 'user' && !p.isUser && p.role !== 'gk' && !p.sentOff && !p.subbedOut && toCanonX(p.x, swapped) > 0.66
+            );
       const mate = mateIdx >= 0 ? st.players[mateIdx] : undefined;
       const destX = mate ? wx(Math.min(0.89, Math.max(0.74, toCanonX(mate.x, swapped) + 0.02))) : wx(0.86);
       const destY = mate ? mate.y : wy(0.56);
@@ -3264,12 +3488,23 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     if (!st.subbedOn && st.subOnMinute !== null) {
       st.subbedOn = true;
       setIsWaitingOnBench(false);
-      const replacedJersey = pickFreshSubJersey(st.players, 'user');
+      const userP = st.players.find((p) => p.isUser);
+      const replacedStarter =
+        st.players.find((p) => p.side === 'user' && !p.isUser && p.role === (userP?.role ?? 'mid') && !p.sentOff && !p.subbedOut) ??
+        st.players.find((p) => p.side === 'user' && !p.isUser && p.role !== 'gk' && !p.sentOff && !p.subbedOut);
+      if (replacedStarter) {
+        replacedStarter.subbedOut = true;
+      }
+      benchPoolRef.current.user = benchPoolRef.current.user.filter((b) => !b.isUserPlayer);
+      const outId = replacedStarter?.playerId ?? `${plan.club.shortCode}_#${pickFreshSubJersey(st.players, 'user')}`;
+      const outName = replacedStarter?.playerName ?? `${plan.club.shortCode} #${replacedStarter?.jersey ?? 14}`;
+      const outJersey = replacedStarter?.jersey ?? 14;
       extraEvents.push({
         minute: st.subOnMinute,
         type: 'SUB',
         eventKind: 'substitution',
         teamId: plan.club.id,
+        teamName: plan.club.name,
         teamShortCode: plan.club.shortCode,
         teamSide: 'user',
         playerId: player.name,
@@ -3280,12 +3515,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           inPlayerId: player.name,
           inPlayerName: player.name,
           inJersey: player.avatar.squadNumber,
-          outPlayerId: `${plan.club.shortCode}_#${replacedJersey}`,
-          outPlayerName: `${plan.club.shortCode} #${replacedJersey}`,
-          outJersey: replacedJersey,
+          inIsUserPlayer: true,
+          outPlayerId: outId,
+          outPlayerName: outName,
+          outJersey,
+          outIsUserPlayer: false,
           reason: 'ส่งตัวสำรองลงสนาม',
         },
-        text: `เปลี่ยนตัวลงสนาม (${st.subOnMinute}'): ${plan.club.shortCode} ส่ง #${player.avatar.squadNumber} ${player.name} ลงแทน #${replacedJersey}`,
+        text: `${st.subOnMinute}' Sub (${plan.club.shortCode}): #${player.avatar.squadNumber} ${player.name} ON for #${outJersey} ${outName}`,
         isPlayerHighlight: true,
       });
     }
@@ -3298,6 +3535,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
     }
     st.nextAmbientIdx = plan.ambientEvents.length;
 
+    let skipUserYellowCount = st.players.find((p) => p.isUser)?.yellowCards ?? 0;
     for (let i = st.nextDecisionIdx; i < plan.decisions.length; i++) {
       const dec = plan.decisions[i];
       const autoOption = dec.options[Math.random() < 0.5 ? 0 : 1];
@@ -3309,6 +3547,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         halfTimeTactic: dec.minute > 45 ? st.halfTimeTactic : undefined,
         liveTactics: st.liveTactics,
       });
+      let decEvent: MatchEvent = outcome.event;
       if (outcome.outcomeType === 'GOAL' || outcome.outcomeType === 'KEY_PASS') {
         st.stats.userShots += 1;
         st.stats.userShotsOnTarget += 1;
@@ -3321,13 +3560,69 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       } else if (outcome.outcomeType === 'YELLOW') {
         st.stats.userYellows += 1;
         st.stats.playerYellows += 1;
+        skipUserYellowCount += 1;
+        if (skipUserYellowCount >= 2) {
+          st.stats.userReds += 1;
+          st.stats.playerReds += 1;
+          const userP = st.players.find((p) => p.isUser);
+          if (userP) {
+            userP.yellowCards = 2;
+            userP.sentOff = true;
+          }
+          if (st.subbedOffMinute === null) {
+            st.subbedOffMinute = dec.minute;
+            setSubbedOffMinute(dec.minute);
+          }
+          decEvent = {
+            ...outcome.event,
+            type: 'YELLOW',
+            eventKind: 'red_card',
+            cardType: 'red',
+            teamId: plan.club.id,
+            teamName: plan.club.name,
+            teamShortCode: plan.club.shortCode,
+            teamSide: 'user',
+            playerId: player.name,
+            playerName: player.name,
+            jerseyNumber: player.avatar.squadNumber,
+            isUserPlayer: true,
+            text: `ใบเหลืองที่ 2 เป็นใบแดงไล่ออก! [${plan.club.shortCode}] #${player.avatar.squadNumber} ${player.name} ถูกไล่ออกจากสนาม`,
+            isPlayerHighlight: true,
+          };
+        }
       }
       extraTeamGoals += outcome.teamGoalDelta;
       extraOppGoals += outcome.opponentGoalDelta;
       extraPlayerGoals += outcome.playerGoalDelta;
       extraPlayerAssists += outcome.playerAssistDelta;
       extraRating += outcome.ratingDelta;
-      extraEvents.push(outcome.event);
+      extraEvents.push(decEvent);
+      if (outcome.opponentGoalDelta > 0) {
+        for (let g = 0; g < outcome.opponentGoalDelta; g++) {
+          const { scorer, assist } = pickOppMatchActors(st.players, Math.random() < 0.72);
+          const assistSuffix = assist ? ` (Assist: #${assist.jerseyNumber} ${assist.name})` : '';
+          extraEvents.push({
+            minute: dec.minute,
+            type: 'CHANCE',
+            eventKind: 'goal',
+            teamId: plan.opponent.id,
+            teamName: plan.opponent.name,
+            teamShortCode: plan.opponent.shortCode,
+            teamSide: 'opp',
+            playerId: scorer.id,
+            playerName: scorer.name,
+            jerseyNumber: scorer.jerseyNumber,
+            isUserPlayer: false,
+            assistPlayerId: assist?.id,
+            assistPlayerName: assist?.name,
+            assistJerseyNumber: assist?.jerseyNumber,
+            assistIsUserPlayer: false,
+            text: `${dec.minute}' Goal (${plan.opponent.shortCode}): #${scorer.jerseyNumber} ${scorer.name}${assistSuffix}`,
+            isPlayerHighlight: false,
+          });
+        }
+      }
+      if (skipUserYellowCount >= 2) break;
     }
     st.nextDecisionIdx = plan.decisions.length;
     st.captainShoutUntilMin = null;
@@ -4125,6 +4420,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
       const tokenRadius = Math.max(9.5, Math.min(13.5, width * 0.023));
 
       for (const p of ordered) {
+        if (p.subbedOut) continue;
         const px = padX + p.x * pw;
         const py = padY + p.y * ph;
         const kit = p.side === 'user' ? userKit : oppKit;
@@ -4518,13 +4814,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               type: 'CHANCE',
               eventKind: 'offside',
               teamId: meta.attackingSide === 'user' ? plan.club.id : plan.opponent.id,
+              teamName: meta.attackingSide === 'user' ? plan.club.name : plan.opponent.name,
               teamShortCode: attCode,
               teamSide: meta.attackingSide,
-              playerId: meta.receiverIsUser ? player.name : `${attCode}_#${meta.receiverJersey}`,
-              playerName: meta.receiverIsUser ? player.name : `${attCode} #${meta.receiverJersey}`,
+              playerId: meta.receiverIsUser ? player.name : meta.receiverId,
+              playerName: meta.receiverIsUser ? player.name : meta.receiverName,
               jerseyNumber: meta.receiverJersey,
               isUserPlayer: meta.receiverIsUser,
-              text: `ล้ำหน้า! (OFFSIDE) ${attCode} #${meta.receiverJersey} ยืนล้ำแนวรับ ${defCode} เป่าหยุดเกมให้ฟรีคิกตั้งเกมใหม่`,
+              text: `ล้ำหน้า! (OFFSIDE) [${attCode}] #${meta.receiverJersey} ${meta.receiverName} ยืนล้ำแนวรับ ${defCode} เป่าหยุดเกมให้ฟรีคิกตั้งเกมใหม่`,
               isPlayerHighlight: meta.receiverIsUser || meta.passerIsUser,
             },
           ]);
@@ -5228,7 +5525,16 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
           setIsWaitingOnBench(false);
           sfx.playWhistle('kickoff');
           const userP = st.players.find((p) => p.isUser);
-          const replacedJersey = pickFreshSubJersey(st.players, 'user');
+          const replacedStarter =
+            st.players.find((p) => p.side === 'user' && !p.isUser && p.role === (userP?.role ?? 'mid') && !p.sentOff && !p.subbedOut) ??
+            st.players.find((p) => p.side === 'user' && !p.isUser && p.role !== 'gk' && !p.sentOff && !p.subbedOut);
+          if (replacedStarter) {
+            replacedStarter.subbedOut = true;
+          }
+          benchPoolRef.current.user = benchPoolRef.current.user.filter((b) => !b.isUserPlayer);
+          const outId = replacedStarter?.playerId ?? `${plan.club.shortCode}_#${pickFreshSubJersey(st.players, 'user')}`;
+          const outName = replacedStarter?.playerName ?? `${plan.club.shortCode} #${replacedStarter?.jersey ?? 14}`;
+          const outJersey = replacedStarter?.jersey ?? 14;
           if (userP) {
             userP.x = 0.5;
             userP.y = 0.96;
@@ -5243,8 +5549,8 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
             teamShortCode: plan.club.shortCode,
             teamColor: userKit,
             minute: st.subOnMinute,
-            outJersey: replacedJersey,
-            outLabel: `${plan.club.shortCode} #${replacedJersey}`,
+            outJersey,
+            outLabel: outName,
             inJersey: player.avatar.squadNumber,
             inLabel: player.name,
             reasonTh: 'ส่งตัวสำรองลงสนาม',
@@ -5271,6 +5577,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
               type: 'SUB',
               eventKind: 'substitution',
               teamId: plan.club.id,
+              teamName: plan.club.name,
               teamShortCode: plan.club.shortCode,
               teamSide: 'user',
               playerId: player.name,
@@ -5281,12 +5588,14 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 inPlayerId: player.name,
                 inPlayerName: player.name,
                 inJersey: player.avatar.squadNumber,
-                outPlayerId: `${plan.club.shortCode}_#${replacedJersey}`,
-                outPlayerName: `${plan.club.shortCode} #${replacedJersey}`,
-                outJersey: replacedJersey,
+                inIsUserPlayer: true,
+                outPlayerId: outId,
+                outPlayerName: outName,
+                outJersey,
+                outIsUserPlayer: false,
                 reason: 'ส่งตัวสำรองลงสนาม',
               },
-              text: `เปลี่ยนตัวลงสนาม (${st.subOnMinute}'): ${plan.club.shortCode} ส่ง #${player.avatar.squadNumber} ${player.name} ลงแทน #${replacedJersey}`,
+              text: `${st.subOnMinute}' Sub (${plan.club.shortCode}): #${player.avatar.squadNumber} ${player.name} ON for #${outJersey} ${outName}`,
               isPlayerHighlight: true,
             },
           ]);
@@ -5726,6 +6035,10 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   const attName = isUserAtt ? plan.club.name : plan.opponent.name;
                   const attCode = isUserAtt ? plan.club.shortCode : plan.opponent.shortCode;
                   const attTeamId = isUserAtt ? plan.club.id : plan.opponent.id;
+                  const scorerId = taker?.isUser ? player.name : taker?.playerId ?? `${attCode}_#9`;
+                  const scorerName = taker?.isUser ? player.name : taker?.playerName ?? `${attCode} #9`;
+                  const scorerJersey = taker?.jersey ?? 9;
+                  const scorerIsUser = Boolean(taker?.isUser);
                   setEvents((prev) => [
                     ...prev,
                     {
@@ -5733,25 +6046,18 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                       type: 'GOAL',
                       eventKind: 'goal',
                       teamId: attTeamId,
+                      teamName: attName,
                       teamShortCode: attCode,
                       teamSide: sp.attackingSide,
-                      playerId: taker?.isUser
-                        ? player.name
-                        : taker
-                        ? `${attCode}_#${taker.jersey}`
-                        : undefined,
-                      playerName: taker?.isUser
-                        ? player.name
-                        : taker
-                        ? `${attCode} #${taker.jersey}`
-                        : attName,
-                      jerseyNumber: taker?.jersey,
-                      isUserPlayer: Boolean(taker?.isUser),
+                      playerId: scorerId,
+                      playerName: scorerName,
+                      jerseyNumber: scorerJersey,
+                      isUserPlayer: scorerIsUser,
                       text:
                         sp.kind === 'PENALTY'
-                          ? `ลูกจุดโทษ! ${attName} สังหารไม่พลาดเสียบมุมตาข่าย!`
-                          : `ฟรีคิกสุดสวย! ${attName} ปั่นโค้งข้ามกำแพงตุงตาข่าย!`,
-                      isPlayerHighlight: false,
+                          ? `${eventMin}' Goal (${attCode}): #${scorerJersey} ${scorerName} (จุดโทษ)`
+                          : `${eventMin}' Goal (${attCode}): #${scorerJersey} ${scorerName} (ฟรีคิก)`,
+                      isPlayerHighlight: scorerIsUser,
                     },
                   ]);
                   st.ball.activePass = {
@@ -5773,8 +6079,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                   } else {
                     st.stats.oppShotsOnTarget += 1;
                   }
+                  const attName = isUserAtt ? plan.club.name : plan.opponent.name;
                   const attCode = isUserAtt ? plan.club.shortCode : plan.opponent.shortCode;
                   const attTeamId = isUserAtt ? plan.club.id : plan.opponent.id;
+                  const takerId = taker?.isUser ? player.name : taker?.playerId;
+                  const takerName = taker?.isUser ? player.name : taker?.playerName;
                   setEvents((prev) => [
                     ...prev,
                     {
@@ -5782,25 +6091,18 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                       type: 'CHANCE',
                       eventKind: 'chance',
                       teamId: attTeamId,
+                      teamName: attName,
                       teamShortCode: attCode,
                       teamSide: sp.attackingSide,
-                      playerId: taker?.isUser
-                        ? player.name
-                        : taker
-                        ? `${attCode}_#${taker.jersey}`
-                        : undefined,
-                      playerName: taker?.isUser
-                        ? player.name
-                        : taker
-                        ? `${attCode} #${taker.jersey}`
-                        : undefined,
+                      playerId: takerId,
+                      playerName: takerName,
                       jerseyNumber: taker?.jersey,
                       isUserPlayer: Boolean(taker?.isUser),
                       text:
                         sp.kind === 'PENALTY'
-                          ? `ผู้รักษาประตูพุ่งปัดจุดโทษไว้ได้อย่างเหลือเชื่อ!`
-                          : `ลูกฟรีคิกถูกผู้รักษาประตูพุ่งปัดออกพ้นอันตราย`,
-                      isPlayerHighlight: false,
+                          ? `[${attCode}] #${taker?.jersey ?? '?'} ${takerName ?? attName} ยิงจุดโทษแต่ผู้รักษาประตูพุ่งปัดไว้ได้!`
+                          : `[${attCode}] #${taker?.jersey ?? '?'} ${takerName ?? attName} ปั่นฟรีคิกถูกผู้รักษาประตูพุ่งปัดพ้นอันตราย`,
+                      isPlayerHighlight: Boolean(taker?.isUser),
                     },
                   ]);
                   st.ball.activePass = {
@@ -6175,15 +6477,19 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                     };
                     setMatchStats({ ...st.stats });
 
-                    const cardSuffix =
+                    const foulTeamObj = dDef.side === 'user' ? plan.club : plan.opponent;
+                    const foulTeamId = foulTeamObj.id;
+                    const defPlayerId = dDef.isUser ? player.name : dDef.playerId;
+                    const defPlayerName = dDef.isUser ? player.name : dDef.playerName;
+                    const isSecondYellowRed = cardType === 'red' && dDef.yellowCards >= 2;
+                    const cardPrefix =
                       cardType === 'red'
-                        ? ` (#${dDef.jersey} โดนใบแดงไล่ออก!)`
+                        ? isSecondYellowRed
+                          ? `ใบเหลืองที่ 2 เป็นใบแดงไล่ออก! [${foulTeamName}] #${dDef.jersey} ${defPlayerName} · `
+                          : `ใบแดงไล่ออก! [${foulTeamName}] #${dDef.jersey} ${defPlayerName} · `
                         : cardType === 'yellow'
-                        ? ` (#${dDef.jersey} รับใบเหลือง)`
+                        ? `ใบเหลือง [${foulTeamName}] #${dDef.jersey} ${defPlayerName} · `
                         : '';
-                    const foulTeamId = dDef.side === 'user' ? plan.club.id : plan.opponent.id;
-                    const defPlayerId = dDef.isUser ? player.name : `${foulTeamName}_#${dDef.jersey}`;
-                    const defPlayerName = dDef.isUser ? player.name : `${foulTeamName} #${dDef.jersey}`;
                     setEvents((prev) => [
                       ...prev,
                       {
@@ -6196,6 +6502,7 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                             ? 'yellow_card'
                             : 'foul',
                         teamId: foulTeamId,
+                        teamName: foulTeamObj.name,
                         teamShortCode: foulTeamName,
                         teamSide: dDef.side,
                         playerId: defPlayerId,
@@ -6204,11 +6511,11 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                         isUserPlayer: Boolean(dDef.isUser),
                         cardType: cardType ?? undefined,
                         text: inBox
-                          ? `ฟาวล์ในเขตโทษ! ${foulTeamName} เสียจุดโทษให้ ${attTeamName}${cardSuffix}`
-                          : `ดวล 1v1 ฟาวล์! ${foulTeamName} เสียฟรีคิกให้ ${attTeamName}${cardSuffix}${
+                          ? `${cardPrefix}ฟาวล์ในเขตโทษ! ${foulTeamName} เสียจุดโทษให้ ${attTeamName}`
+                          : `${cardPrefix}ดวล 1v1 ฟาวล์! ${foulTeamName} เสียฟรีคิกให้ ${attTeamName}${
                               causedInjury ? ' (มีผู้เล่นบาดเจ็บ)' : ''
                             }`,
-                        isPlayerHighlight: dDef.isUser || dCar.isUser,
+                        isPlayerHighlight: Boolean(dDef.isUser || dCar.isUser || cardType === 'red'),
                       },
                     ]);
                   } else {
@@ -7668,31 +7975,38 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
                 )}
               </div>
               <div className="divide-y divide-slate-800/70 max-h-40 sm:max-h-56 overflow-y-auto pr-1">
-                {[...events].reverse().map((ev, idx) => (
-                  <div
-                    key={`${ev.minute}_${idx}`}
-                    className="py-2 first:pt-0 last:pb-0 flex items-baseline gap-2.5 text-xs"
-                  >
-                    <span className="font-mono-num font-bold text-slate-400 w-7 shrink-0">
-                      {ev.minute}&apos;
-                    </span>
-                    <span
-                      className={`leading-relaxed ${
-                        ev.type === 'GOAL'
-                          ? 'text-emerald-300 font-semibold'
-                          : ev.type === 'ASSIST' || ev.type === 'SAVE' || ev.type === 'TACKLE'
-                          ? 'text-sky-300'
-                          : ev.type === 'SUB'
-                          ? 'text-rose-300 font-semibold'
-                          : ev.type === 'YELLOW' || ev.type === 'CHANCE'
-                          ? 'text-amber-300'
-                          : 'text-slate-300'
-                      }`}
+                {[...events].reverse().map((ev, idx) => {
+                  const isRed = ev.eventKind === 'red_card' || ev.cardType === 'red';
+                  const isYellow = ev.eventKind === 'yellow_card' || ev.cardType === 'yellow';
+                  const isSub = ev.eventKind === 'substitution' || ev.type === 'SUB';
+                  const isGoal = ev.eventKind === 'goal' || ev.type === 'GOAL';
+                  const toneClass = isRed
+                    ? 'text-rose-400 font-bold'
+                    : isYellow
+                    ? 'text-amber-300 font-semibold'
+                    : isSub
+                    ? 'text-sky-300 font-semibold'
+                    : isGoal
+                    ? ev.teamSide === 'opp'
+                      ? 'text-rose-300 font-semibold'
+                      : 'text-emerald-300 font-semibold'
+                    : ev.type === 'ASSIST' || ev.type === 'SAVE' || ev.type === 'TACKLE'
+                    ? 'text-sky-300'
+                    : ev.type === 'CHANCE'
+                    ? 'text-amber-300'
+                    : 'text-slate-300';
+                  return (
+                    <div
+                      key={`${ev.minute}_${idx}`}
+                      className="py-2 first:pt-0 last:pb-0 flex items-baseline gap-2.5 text-xs"
                     >
-                      {ev.text}
-                    </span>
-                  </div>
-                ))}
+                      <span className="font-mono-num font-bold text-slate-400 w-7 shrink-0">
+                        {ev.minute}&apos;
+                      </span>
+                      <span className={`leading-relaxed ${toneClass}`}>{ev.text}</span>
+                    </div>
+                  );
+                })}
               </div>
               {phase === 'playing' && paused && (
                 <div className="flex items-center gap-1.5 text-[11px] text-amber-400 pt-1">

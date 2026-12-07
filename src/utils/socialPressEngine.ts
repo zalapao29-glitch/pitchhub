@@ -211,7 +211,10 @@ function analyzeMatchSignals(save: CareerSave, match: MatchResult, ctx?: SocialP
 
   const playerGoalEvents = match.events.filter((e) => e.type === 'GOAL' && e.isPlayerHighlight);
   const oppGoalEvents = match.events.filter(
-    (e) => (e.type === 'CHANCE' || e.type === 'GOAL') && !e.isPlayerHighlight && e.text.includes(opp.name)
+    (e) =>
+      (e.type === 'CHANCE' || e.type === 'GOAL') &&
+      !e.isPlayerHighlight &&
+      (e.teamSide === 'opp' || e.teamId === opp.id || e.text.includes(opp.name))
   );
   const lastPlayerGoalMin =
     playerGoalEvents.length > 0 ? playerGoalEvents[playerGoalEvents.length - 1].minute : -1;
