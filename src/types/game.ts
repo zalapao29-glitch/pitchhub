@@ -1546,6 +1546,7 @@ export interface OffPitchOutcome {
 
 export interface WeeklyOffPitchEvent {
   id: string;
+  templateKey?: string;
   dayLabel: string;
   category: OffPitchEventCategory;
   sceneVariant?: OffPitchSceneVariant;
@@ -1694,6 +1695,7 @@ export interface CareerSave {
   teamFormation?: FormationType;
   teamTactic?: TacticalStyle;
   weeklyEvents?: WeeklyOffPitchEvent[];
+  recentOffPitchEventKeys?: string[];
   clubSquad?: SquadTeammate[];
   autoTrainingEnabled?: boolean;
   miniObjective?: MiniObjective;

@@ -3358,6 +3358,7 @@ export function createNewCareer(
     weeklyBondUsed: false,
     lastManagerInstructionId: null,
     recentManagerInstructionIds: [],
+    recentOffPitchEventKeys: [],
     transferRumors: [],
     unlockedMilestones: [],
     unlockedTraits: [],
@@ -4030,19 +4031,30 @@ export function migrateSave(raw: CareerSave): CareerSave {
       raw.weeklyEvents && raw.weeklyEvents.length >= 4
         ? raw.weeklyEvents
         : undefined,
+    recentOffPitchEventKeys: Array.isArray(raw.recentOffPitchEventKeys)
+      ? raw.recentOffPitchEventKeys.slice(-20)
+      : Array.isArray(raw.weeklyEvents)
+      ? raw.weeklyEvents
+          .map((e) => e.templateKey ?? extractOffPitchTemplateKeyFromId(e.id))
+          .filter((k): k is string => Boolean(k))
+          .slice(-20)
+      : [],
     retireAtSeasonEnd: Boolean(raw.retireAtSeasonEnd),
     pendingRetirement: raw.pendingRetirement ?? null,
     retirementSummary: raw.retirementSummary ?? null,
   };
 
+  const hydratedEventsSave = isFreeAgent
+    ? { ...migratedSave, weeklyEvents: [] }
+    : migratedSave.weeklyEvents
+    ? migratedSave
+    : refreshWeeklyOffPitchEvents(migratedSave);
+
   let hydratedSave: CareerSave = {
-    ...migratedSave,
-    weeklyEvents: isFreeAgent
-      ? []
-      : migratedSave.weeklyEvents ?? generateWeeklyOffPitchEvents(migratedSave),
+    ...hydratedEventsSave,
     miniObjective: isFreeAgent
       ? undefined
-      : raw.miniObjective ?? generateMiniObjective(migratedSave),
+      : raw.miniObjective ?? generateMiniObjective(hydratedEventsSave),
   };
 
   if (!isFreeAgent && !hasValidEuroState && migratedWeek > 1) {
@@ -8947,8 +8959,8 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
     } else {
       seasonEndSave.pendingOffers = summerOffers;
     }
-    seasonEndSave.weeklyEvents = generateWeeklyOffPitchEvents(seasonEndSave);
     if (retiringNow) {
+      seasonEndSave = refreshWeeklyOffPitchEvents(seasonEndSave);
       return evaluateCareerMilestones(seasonEndSave);
     }
     const withIntl = evaluateNationalTeamCallup(
@@ -8956,12 +8968,13 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
       'season_end',
       seasonAvgRating
     );
-    return evaluateCaptaincyAppointment(
+    const withMarket = evaluateCaptaincyAppointment(
       evaluateTransferMarketActivity(
         evaluateCareerMilestones(withIntl),
         { lateSeason: true, endOfSeason: true, skipOfferRoll: true }
       )
     );
+    return refreshWeeklyOffPitchEvents(withMarket);
   }
 
   const nextStateForWindow: CareerSave = {
@@ -9022,17 +9035,18 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
             },
           }
         : nextSaveBase.lastMatch,
-    weeklyEvents: generateWeeklyOffPitchEvents(nextSaveBase),
   };
 
   withEvents = syncEuropeanCompetitionsToWeek(withEvents, nextWeek);
 
   const breakWeeks = getInternationalBreakWeeks(totalWeeks);
   if (breakWeeks.includes(nextWeek)) {
-    return evaluateNationalTeamCallup(withEvents, 'break');
+    withEvents = evaluateNationalTeamCallup(withEvents, 'break');
   }
-  return withEvents;
+  return refreshWeeklyOffPitchEvents(withEvents);
 }
+
+type OffPitchContextTag = 'general' | 'national_duty' | 'transfer_rumors' | 'hot_form';
 
 interface OffPitchTemplateContext {
   clubName: string;
@@ -9045,6 +9059,21 @@ interface OffPitchTemplateContext {
   hasRumorOrOffer: boolean;
   lastMatchLost: boolean;
   isUserCaptain?: boolean;
+  isNationalDuty: boolean;
+  nationalTeamName?: string;
+  intlTournamentName?: string;
+  nextIntlOpponentName?: string;
+  hasTransferRumors: boolean;
+  isTransferWindowOpen: boolean;
+  rumorClubName?: string;
+  isHotForm: boolean;
+  recentGoals: number;
+  lastRating: number;
+  lastMotm: boolean;
+  morale: number;
+  reputation: number;
+  playerAge: number;
+  careerApps: number;
   attackerMate?: SquadTeammate;
   youthMate?: SquadTeammate;
   captainMate?: SquadTeammate;
@@ -9056,6 +9085,8 @@ interface OffPitchTemplate {
   key: string;
   category: OffPitchEventCategory;
   sceneVariant: OffPitchSceneVariant;
+  contextTag?: OffPitchContextTag;
+  isEligible?: (ctx: OffPitchTemplateContext) => boolean;
   title: string;
   getTargetTeammate?: (ctx: OffPitchTemplateContext) => SquadTeammate | undefined;
   buildDescription: (ctx: OffPitchTemplateContext) => string;
@@ -10169,6 +10200,1156 @@ const OFF_PITCH_TEMPLATES: OffPitchTemplate[] = [
       },
     ],
   },
+  // --- National Duty Context Pool ---
+  {
+    key: 'nt_camp_media_spotlight',
+    category: 'MEDIA',
+    sceneVariant: 'press_social',
+    contextTag: 'national_duty',
+    isEligible: (ctx) => ctx.isNationalDuty,
+    title: 'สื่อระดับชาติขอสัมภาษณ์พิเศษในแคมป์เก็บตัว',
+    buildDescription: ({ nationalTeamName, intlTournamentName, nextIntlOpponentName }) =>
+      `บรรยากาศในแคมป์ ${nationalTeamName ?? 'ทีมชาติ'} กำลังคึกคัก สื่อกีฬาหลักของประเทศติดต่อขอสัมภาษณ์เดี่ยวคุณก่อนดวล ${nextIntlOpponentName ?? 'คู่แข่งสำคัญ'} ในศึก ${intlTournamentName ?? 'ทัวร์นาเมนต์ทีมชาติ'}`,
+    buildOptions: ({ nationalTeamName }) => [
+      {
+        id: 'nt_confident_interview',
+        label: 'ให้สัมภาษณ์อย่างมั่นใจและปลุกใจแฟนบอลทั้งประเทศ',
+        effectHint:
+          'เรียกกระแสศรัทธาจากแฟนบอลและเสริมความฮึกเหิมในแคมป์ แต่หากพูดเกินตัวอาจเพิ่มความกดดันให้ตัวเอง',
+        moraleDelta: 2,
+        fatigueDelta: 3,
+        teammateDelta: 1,
+        managerDelta: 1,
+        boardDelta: 0,
+        reputationDelta: 3,
+        riskChance: 0.22,
+        riskOutcome: {
+          moraleDelta: -2,
+          reputationDelta: -1,
+          resultText: 'พาดหัวข่าวตัดประโยคของคุณไปสร้างแรงกดดันมหาศาลก่อนลงสนาม',
+        },
+        resultText: `คำพูดที่เปี่ยมความมุ่งมั่นของคุณในสีเสื้อ ${nationalTeamName ?? 'ทีมชาติ'} ได้ใจแฟนบอลทั้งประเทศ`,
+      },
+      {
+        id: 'nt_team_first_quote',
+        label: 'ตอบแบบถ่อมตัวและยกเครดิตให้เพื่อนร่วมทีมชาติทุกคน',
+        effectHint:
+          'เสริมภาพลักษณ์มืออาชีพและรักษาความสงบในแคมป์โดยไม่เสียพลังมาก',
+        moraleDelta: 1,
+        fatigueDelta: 1,
+        teammateDelta: 2,
+        managerDelta: 2,
+        boardDelta: 1,
+        reputationDelta: 2,
+        resultText: 'สตาฟฟ์โค้ชและรุ่นพี่ในแคมป์ทีมชาติชื่นชมความเป็นผู้ใหญ่ของคุณอย่างมาก',
+      },
+    ],
+  },
+  {
+    key: 'nt_squad_tactical_bonding',
+    category: 'TEAMMATE',
+    sceneVariant: 'locker_room',
+    contextTag: 'national_duty',
+    isEligible: (ctx) => ctx.isNationalDuty,
+    title: 'วงสนทนาแท็กติกกับเพื่อนร่วมแคมป์ทีมชาติ',
+    getTargetTeammate: (ctx) => ctx.captainMate,
+    buildDescription: ({ nationalTeamName, nextIntlOpponentName }) =>
+      `ช่วงค่ำหลังมื้ออาหารในแคมป์ ${nationalTeamName ?? 'ทีมชาติ'} เพื่อนร่วมทีมชาติรวมตัวกันดูเทปการเล่นของ ${nextIntlOpponentName ?? 'คู่แข่งนัดถัดไป'} เพื่อปรับจังหวะการประสานงานกันให้ลงตัวที่สุด`,
+    buildOptions: () => [
+      {
+        id: 'nt_lead_film_study',
+        label: 'ร่วมวิเคราะห์จุดอ่อนคู่แข่งและแชร์ไอเดียการจ่ายบอลกับเพื่อน',
+        effectHint:
+          'เสริมความเข้าใจเกมร่วมกับทีมชาติและมีโอกาสลับทักษะการจ่ายบอล แม้ต้องใช้สมาธิช่วงค่ำเพิ่ม',
+        moraleDelta: 2,
+        fatigueDelta: 3,
+        teammateDelta: 3,
+        managerDelta: 2,
+        boardDelta: 0,
+        reputationDelta: 1,
+        bonusStat: 'passing',
+        bonusStatChance: 0.24,
+        resultText: 'การแลกเปลี่ยนมุมมองช่วยให้คุณและเพื่อนร่วมแคมป์รู้ใจกันมากขึ้นชัดเจน',
+      },
+      {
+        id: 'nt_casual_team_chat',
+        label: 'นั่งคุยผ่อนคลายสร้างความสนิทสนมแล้วแยกย้ายพักผ่อนเร็ว',
+        effectHint:
+          'ได้บรรยากาศเป็นกันเองในแคมป์พร้อมเก็บแรงไว้สำหรับวันแข่งจริง',
+        moraleDelta: 2,
+        fatigueDelta: -3,
+        teammateDelta: 2,
+        managerDelta: 0,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'เสียงหัวเราะในวงสนทนาช่วยลดความตึงเครียดก่อนเกมทีมชาติได้อย่างดี',
+      },
+    ],
+  },
+  {
+    key: 'nt_national_anthem_pressure',
+    category: 'FANS',
+    sceneVariant: 'training_pitch',
+    contextTag: 'national_duty',
+    isEligible: (ctx) => ctx.isNationalDuty,
+    title: 'แรงกดดันจากความคาดหวังของแฟนบอลทั้งชาติ',
+    buildDescription: ({ nationalTeamName, intlTournamentName }) =>
+      `คลิปซ้อมของ ${nationalTeamName ?? 'ทีมชาติ'} ถูกแชร์ต่อนับแสนครั้งก่อนศึก ${intlTournamentName ?? 'ระดับนานาชาติ'} แฟนบอลจำนวนมากฝากความหวังให้คุณเป็นคีย์แมนพาทีมคว้าชัย`,
+    buildOptions: () => [
+      {
+        id: 'nt_embrace_expectation',
+        label: 'ซ้อมจบสกอร์ปิดท้ายเพิ่มอีกชุดเพื่อตอบแทนแรงเชียร์',
+        effectHint:
+          'ปลุกความมั่นใจและลุ้นพัฒนาความเฉียบคมในการยิงประตู แต่ร่างกายจะล้าขึ้นเล็กน้อย',
+        moraleDelta: 2,
+        fatigueDelta: 6,
+        teammateDelta: 1,
+        managerDelta: 2,
+        boardDelta: 0,
+        reputationDelta: 2,
+        bonusStat: 'shooting',
+        bonusStatChance: 0.24,
+        resultText: 'เสียงเชียร์จากทางบ้านกลายเป็นเชื้อเพลิงชั้นดีให้คุณซ้อมได้อย่างเฉียบขาด',
+      },
+      {
+        id: 'nt_calm_breathing_routine',
+        label: 'ฝึกสมาธิควบคุมจังหวะหายใจและโฟกัสตามแผนซ้อมปกติ',
+        effectHint:
+          'รักษาความนิ่งทางอารมณ์และความสดของร่างกายให้พร้อมที่สุดในวันแข่ง',
+        moraleDelta: 2,
+        fatigueDelta: -4,
+        teammateDelta: 0,
+        managerDelta: 1,
+        boardDelta: 1,
+        reputationDelta: 1,
+        resultText: 'คุณรับมือความคาดหวังระดับชาติได้อย่างเยือกเย็นและมั่นคง',
+      },
+    ],
+  },
+  {
+    key: 'nt_camp_recovery_jetlag',
+    category: 'FITNESS',
+    sceneVariant: 'physio_lab',
+    contextTag: 'national_duty',
+    isEligible: (ctx) => ctx.isNationalDuty,
+    title: 'ฟื้นฟูอาการล้าจากการเดินทางเข้าแคมป์ทีมชาติ',
+    buildDescription: ({ nationalTeamName }) =>
+      `ตารางเดินทางจากสโมสรเข้าสู่แคมป์ ${nationalTeamName ?? 'ทีมชาติ'} ทำให้กล้ามเนื้อตึงเล็กน้อย ทีมแพทย์ประจำทีมชาติเสนอตารางฟื้นฟูเฉพาะทางก่อนลงซ้อมแท็กติก`,
+    buildOptions: () => [
+      {
+        id: 'nt_full_physio_rehab',
+        label: 'เข้าคอร์สฟื้นฟูครบชุดกับทีมแพทย์ทีมชาติตามโปรแกรม',
+        effectHint:
+          'รีดความสดของร่างกายกลับมาได้เร็วและลดความเสี่ยงอาการบาดเจ็บในแคมป์',
+        moraleDelta: 1,
+        fatigueDelta: -10,
+        teammateDelta: 0,
+        managerDelta: 1,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'การดูแลใกล้ชิดของทีมแพทย์ทีมชาติช่วยให้ร่างกายคุณกลับมาฟิตสมบูรณ์เต็มร้อย',
+      },
+      {
+        id: 'nt_join_pitch_warmups',
+        label: 'ลงวอร์มอัปเบาๆ กับเพื่อนร่วมทีมเพื่อเร่งจูนจังหวะบอล',
+        effectHint:
+          'ปรับตัวเข้ากับจังหวะทีมชาติได้เร็วขึ้น แต่ความล้าสะสมจะลดลงน้อยกว่า',
+        moraleDelta: 2,
+        fatigueDelta: -2,
+        teammateDelta: 2,
+        managerDelta: 2,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'คุณปรับตัวเข้ากับเพื่อนร่วมทีมชาติได้รวดเร็วแม้เพิ่งเดินทางมาถึง',
+      },
+    ],
+  },
+  {
+    key: 'nt_coach_national_role',
+    category: 'COACH',
+    sceneVariant: 'tactics_room',
+    contextTag: 'national_duty',
+    isEligible: (ctx) => ctx.isNationalDuty,
+    title: 'กุนซือทีมชาติเรียกคุยบทบาทเฉพาะตัวในทัวร์นาเมนต์',
+    buildDescription: ({ nationalTeamName, intlTournamentName }) =>
+      `เฮดโค้ช ${nationalTeamName ?? 'ทีมชาติ'} เรียกคุณเข้าห้องประชุมแท็กติกเพื่อมอบหมายหน้าที่พิเศษสำหรับเกมในศึก ${intlTournamentName ?? 'ทีมชาติ'}`,
+    buildOptions: () => [
+      {
+        id: 'nt_accept_tactical_duty',
+        label: 'รับฟังและขอซักซ้อมการยืนตำแหน่งตามแผนทีมชาติอย่างละเอียด',
+        effectHint:
+          'สร้างความไว้วางใจกับเฮดโค้ชและพัฒนาความเข้าใจเกมรับ-รุกตามระบบทีมชาติ',
+        moraleDelta: 2,
+        fatigueDelta: 4,
+        teammateDelta: 1,
+        managerDelta: 3,
+        boardDelta: 0,
+        reputationDelta: 1,
+        bonusStat: 'defending',
+        bonusStatChance: 0.2,
+        resultText: 'โค้ชทีมชาติพยักหน้าพอใจกับความใส่ใจในรายละเอียดแท็กติกของคุณ',
+      },
+      {
+        id: 'nt_propose_attack_freedom',
+        label: 'ขออิสระในการขยับหาพื้นที่เล่นเกมรุกตามสไตล์ที่ถนัด',
+        effectHint:
+          'เพิ่มความมั่นใจและโอกาสสร้างจังหวะเลี้ยงกินตัว แต่อาจต้องพิสูจน์ตัวเองให้โค้ชเห็นผลลัพธ์',
+        moraleDelta: 3,
+        fatigueDelta: 2,
+        teammateDelta: 0,
+        managerDelta: 0,
+        boardDelta: 0,
+        reputationDelta: 1,
+        bonusStat: 'dribbling',
+        bonusStatChance: 0.2,
+        resultText: 'เฮดโค้ชยอมรับแนวคิดของคุณและเปิดพื้นที่ให้คุณได้โชว์จุดเด่นมากขึ้น',
+      },
+    ],
+  },
+  {
+    key: 'nt_open_training_fans',
+    category: 'FANS',
+    sceneVariant: 'training_pitch',
+    contextTag: 'national_duty',
+    isEligible: (ctx) => ctx.isNationalDuty,
+    title: 'ซ้อมเปิดให้กองเชียร์ทีมชาติเข้าชมเต็มอัฒจันทร์',
+    buildDescription: ({ nationalTeamName }) =>
+      `สมาคมฟุตบอลเปิดสนามซ้อมให้แฟนบอล ${nationalTeamName ?? 'ทีมชาติ'} นับพันคนเข้ามาให้กำลังใจติดขอบสนาม หลังจบเซสชันหลายคนตะโกนเรียกชื่อคุณไม่หยุด`,
+    buildOptions: () => [
+      {
+        id: 'nt_sign_for_fans',
+        label: 'เดินแจกลายเซ็นและถ่ายรูปร่วมกับแฟนบอลริมรั้วจนเกือบครบ',
+        effectHint:
+          'เติมพลังใจและความนิยมระดับประเทศอย่างท่วมท้น โดยใช้เวลาหลังซ้อมเพิ่มเล็กน้อย',
+        moraleDelta: 3,
+        fatigueDelta: 4,
+        teammateDelta: 1,
+        managerDelta: 1,
+        boardDelta: 1,
+        reputationDelta: 4,
+        resultText: 'เสียงปรบมือและรอยยิ้มของกองเชียร์ทีมชาติสร้างแรงฮึกเหิมให้คุณอย่างล้นเหลือ',
+      },
+      {
+        id: 'nt_wave_quick_thanks',
+        label: 'ปรบมือขอบคุณรอบสนามแล้วรีบเข้าห้องแต่งตัวฟื้นฟูร่างกาย',
+        effectHint:
+          'ถนอมพลังงานและรักษาความฟิตเต็มที่สำหรับโปรแกรมแข่งขันที่รออยู่',
+        moraleDelta: 1,
+        fatigueDelta: -3,
+        teammateDelta: 0,
+        managerDelta: 1,
+        boardDelta: 0,
+        reputationDelta: 1,
+        resultText: 'แฟนบอลเข้าใจในความเป็นมืออาชีพและส่งเสียงเชียร์ไล่หลังให้กำลังใจอย่างอบอุ่น',
+      },
+    ],
+  },
+  {
+    key: 'nt_hotel_camp_evening',
+    category: 'LIFESTYLE',
+    sceneVariant: 'nightclub',
+    contextTag: 'national_duty',
+    isEligible: (ctx) => ctx.isNationalDuty,
+    title: 'ค่ำคืนเงียบสงบในโรงแรมเก็บตัวทีมชาติ',
+    buildDescription: ({ nationalTeamName }) =>
+      `หลังซ้อมเข้มข้นตลอดสัปดาห์ในแคมป์ ${nationalTeamName ?? 'ทีมชาติ'} สตาฟฟ์ปล่อยเวลาอิสระช่วงหัวค่ำในโรงแรมก่อนปิดไฟเข้านอน`,
+    buildOptions: () => [
+      {
+        id: 'nt_tea_and_card_games',
+        label: 'ตั้งวงดื่มชาและเล่นบอร์ดเกมเบาๆ กับกลุ่มเพื่อนในแคมป์',
+        effectHint:
+          'เพิ่มความสนิทสนมในแคมป์ทีมชาติและช่วยคลายความเครียดก่อนแมตช์สำคัญ',
+        moraleDelta: 2,
+        fatigueDelta: -2,
+        teammateDelta: 3,
+        managerDelta: 0,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'บรรยากาศเป็นกันเองในโรงแรมเก็บตัวช่วยให้ทุกคนในทีมชาติผ่อนคลายและกลมเกลียวขึ้น',
+      },
+      {
+        id: 'nt_early_stretch_sleep',
+        label: 'ยืดเหยียดกล้ามเนื้อในห้องพักและเข้านอนตั้งแต่หัวค่ำ',
+        effectHint:
+          'ฟื้นฟูความสดของร่างกายได้เต็มที่พร้อมลงสนามในฟอร์มที่ดีที่สุด',
+        moraleDelta: 1,
+        fatigueDelta: -7,
+        teammateDelta: 0,
+        managerDelta: 1,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'การนอนหลับเต็มอิ่มในแคมป์ทำให้เช้าวันใหม่ของคุณสดใสและมีพลังเต็มเปี่ยม',
+      },
+    ],
+  },
+  // --- Transfer Rumors / Transfer Window Context Pool ---
+  {
+    key: 'transfer_agent_hotline',
+    category: 'MEDIA',
+    sceneVariant: 'press_social',
+    contextTag: 'transfer_rumors',
+    isEligible: (ctx) => ctx.hasTransferRumors || ctx.isTransferWindowOpen,
+    title: 'สายด่วนจากเอเย่นต์ท่ามกลางกระแสตลาดซื้อขาย',
+    buildDescription: ({ agentName, rumorClubName, clubName }) =>
+      rumorClubName
+        ? `${agentName ? `เอเย่นต์ "${agentName}"` : 'เอเย่นต์ส่วนตัว'} โทรมาอัปเดตว่า ${rumorClubName} กำลังจับตาสถานการณ์ของคุณอย่างใกล้ชิด ขณะที่อนาคตกับ ${clubName} กำลังถูกสื่อจับจ้อง`
+        : `${agentName ? `เอเย่นต์ "${agentName}"` : 'เอเย่นต์ส่วนตัว'} ติดต่อมาช่วงตลาดนักเตะเปิดเพื่อปรึกษาทิศทางดีลและการวางท่าทีต่อหน้าสื่อ`,
+    buildOptions: ({ clubName }) => [
+      {
+        id: 'keep_options_open',
+        label: 'ให้เอเย่นต์เปิดรับฟังข้อเสนออย่างเงียบๆ โดยไม่ให้ข่าวรั่ว',
+        effectHint:
+          'เตรียมความพร้อมเรื่องอนาคตโดยไม่สร้างแรงกระเพื่อมในห้องแต่งตัวมากเกินไป',
+        moraleDelta: 2,
+        fatigueDelta: 1,
+        teammateDelta: 0,
+        managerDelta: 0,
+        boardDelta: 0,
+        reputationDelta: 1,
+        resultText: 'คุณวางแผนอนาคตอย่างรอบคอบโดยยังคงรักษาบรรยากาศการทำงานที่สโมสรไว้ได้',
+      },
+      {
+        id: 'commit_present_club',
+        label: `ย้ำกับเอเย่นต์ว่าขอโฟกัสเต็มร้อยกับ ${clubName} ในตอนนี้`,
+        effectHint:
+          'แสดงความภักดีและความนิ่งให้สโมสรปัจจุบันประทับใจ แต่อาจชะลอโอกาสเจรจาดีลใหม่ชั่วคราว',
+        moraleDelta: 1,
+        fatigueDelta: -1,
+        teammateDelta: 1,
+        managerDelta: 2,
+        boardDelta: 2,
+        reputationDelta: 1,
+        resultText: `ท่าทีที่หนักแน่นของคุณส่งสัญญาณชัดเจนว่าคุณทุ่มเทให้ ${clubName} เต็มที่`,
+      },
+    ],
+  },
+  {
+    key: 'transfer_locker_farewell_talk',
+    category: 'TEAMMATE',
+    sceneVariant: 'locker_room',
+    contextTag: 'transfer_rumors',
+    isEligible: (ctx) => ctx.hasTransferRumors || ctx.isTransferWindowOpen,
+    title: 'เพื่อนร่วมทีมซักถามตรงๆ เรื่องข่าวย้ายทีม',
+    getTargetTeammate: (ctx) => ctx.peerMate,
+    buildDescription: ({ peerMate, rumorClubName, clubName }) =>
+      peerMate
+        ? `หลังเห็นพาดหัวข่าวตลาดซื้อขาย "${peerMate.name}" (${peerMate.position}) เดินมาถามคุณตรงๆ ในห้องแต่งตัวว่าข่าวโยงกับ ${rumorClubName ?? 'สโมสรอื่น'} มีมูลความจริงแค่ไหน`
+        : `กระแสข่าวย้ายออกจาก ${clubName} เริ่มสะพัด จนเพื่อนร่วมทีมหลายคนแอบถามไถ่ด้วยความเป็นห่วง`,
+    buildOptions: ({ peerMate }) => {
+      const mateLabel = peerMate ? peerMate.name : 'เพื่อนร่วมทีม';
+      return [
+        {
+          id: 'reassure_teammates',
+          label: `ยืนยันกับ ${mateLabel} ว่าตราบใดที่ยังอยู่จะสู้เต็มที่ทุกนัด`,
+          effectHint:
+            'รักษาสปิริตในห้องแต่งตัวและได้ใจเพื่อนร่วมทีมอย่างมากในสถานการณ์ที่เต็มไปด้วยข่าวลือ',
+          moraleDelta: 1,
+          fatigueDelta: 0,
+          teammateDelta: 3,
+          bondDelta: 5,
+          managerDelta: 1,
+          boardDelta: 1,
+          reputationDelta: 1,
+          resultText: `${mateLabel} และเพื่อนร่วมทีมโล่งใจและมั่นใจในความเป็นมืออาชีพของคุณ`,
+        },
+        {
+          id: 'stay_cryptic_smile',
+          label: 'ยิ้มรับแบบมีเลศนัยและบอกว่าฟุตบอลอะไรก็เกิดขึ้นได้',
+          effectHint:
+            'เพิ่มความน่าจับตาในตลาดและรักษาความได้เปรียบในการต่อรอง แต่อาจทำให้ห้องแต่งตัวหวั่นไหว',
+          moraleDelta: 1,
+          fatigueDelta: 0,
+          teammateDelta: -2,
+          bondDelta: -3,
+          managerDelta: -1,
+          boardDelta: -1,
+          reputationDelta: 2,
+          resultText: `คำตอบคลุมเครือของคุณยิ่งทำให้ ${mateLabel} และสื่อคาดเดาอนาคตของคุณกันไปต่างๆ นานา`,
+        },
+      ];
+    },
+  },
+  {
+    key: 'transfer_manager_future_chat',
+    category: 'COACH',
+    sceneVariant: 'tactics_room',
+    contextTag: 'transfer_rumors',
+    isEligible: (ctx) => ctx.hasTransferRumors || ctx.isTransferWindowOpen,
+    title: 'กุนซือเรียกคุยตัวต่อตัวเรื่องแผนในตลาดนักเตะ',
+    buildDescription: ({ clubName, rumorClubName }) =>
+      rumorClubName
+        ? `ผู้จัดการทีม ${clubName} เรียกคุณเข้าห้องทำงานหลังมีข่าวลือหนักกับ ${rumorClubName} เพื่อเช็กสภาพจิตใจและบทบาทในทีมระยะยาว`
+        : `ช่วงตลาดซื้อขายเปิด กุนซือ ${clubName} ขอคุยเป็นการส่วนตัวเพื่อประเมินความมุ่งมั่นของคุณกับแผนการทำทีม`,
+    buildOptions: () => [
+      {
+        id: 'honest_professional_talk',
+        label: 'พูดคุยอย่างเปิดอกและยืนยันความพร้อมในสนามซ้อมเสมอ',
+        effectHint:
+          'ได้รับความเคารพและความไว้วางใจจากผู้จัดการทีมมากขึ้นแม้ข่าวลือยังไม่จาง',
+        moraleDelta: 2,
+        fatigueDelta: 0,
+        teammateDelta: 0,
+        managerDelta: 3,
+        boardDelta: 2,
+        reputationDelta: 0,
+        resultText: 'การสนทนาที่ตรงไปตรงมาทำให้กุนซือเชื่อมั่นในความเป็นมืออาชีพของคุณ',
+      },
+      {
+        id: 'hint_ambition_move',
+        label: 'บอกตรงๆ ว่าต้องการโอกาสลงเล่นและเวทีที่ท้าทายยิ่งขึ้น',
+        effectHint:
+          'แสดงความทะเยอทะยานชัดเจน แต่อาจทำให้ผู้จัดการทีมเริ่มมองหาตัวเลือกสำรองเผื่อไว้',
+        moraleDelta: 1,
+        fatigueDelta: 1,
+        teammateDelta: 0,
+        managerDelta: -2,
+        boardDelta: -2,
+        reputationDelta: 2,
+        resultText: 'กุนซือรับฟังความทะเยอทะยานของคุณแม้บรรยากาศในห้องทำงานจะเคร่งเครียดขึ้นเล็กน้อย',
+      },
+    ],
+  },
+  {
+    key: 'transfer_carpark_ambush',
+    category: 'MEDIA',
+    sceneVariant: 'press_social',
+    contextTag: 'transfer_rumors',
+    isEligible: (ctx) => ctx.hasTransferRumors || ctx.isTransferWindowOpen,
+    title: 'นักข่าวตลาดซื้อขายดักรอหน้าประตูศูนย์ฝึก',
+    buildDescription: ({ rumorClubName }) =>
+      `ทันทีที่คุณขับรถออกจากศูนย์ฝึก นักข่าวสายตลาดนักเตะยื่นไมค์ถามทันทีว่า "ตกลงข่าวลือกับ ${rumorClubName ?? 'สโมสรคู่แข่ง'} ใกล้ปิดดีลแล้วหรือยัง?"`,
+    buildOptions: () => [
+      {
+        id: 'no_comment_drive_off',
+        label: 'ยิ้มให้กล้องแล้วตอบสั้นๆ ว่า "ขอโฟกัสแค่เกมนัดหน้าครับ"',
+        effectHint:
+          'คุมเกมสื่อได้นิ่งสนิท รักษาความสัมพันธ์ที่ดีกับบอร์ดและสโมสร',
+        moraleDelta: 0,
+        fatigueDelta: 0,
+        teammateDelta: 1,
+        managerDelta: 2,
+        boardDelta: 2,
+        reputationDelta: 1,
+        resultText: 'การตอบแบบมืออาชีพช่วยลดไฟข่าวลือลงและได้คำชมจากฝ่ายประชาสัมพันธ์สโมสร',
+      },
+      {
+        id: 'tease_big_news',
+        label: 'ทิ้งคำพูดชวนลุ้นว่า "รอดูความคืบหน้าในอีกไม่กี่วันข้างหน้า"',
+        effectHint:
+          'ปั่นกระแสข่าวและยอดพูดถึงในโซเชียลพุ่งแรง แต่เสี่ยงโดนบอร์ดบริหารและโค้ชตำหนิ',
+        moraleDelta: 1,
+        fatigueDelta: 1,
+        teammateDelta: -1,
+        managerDelta: -2,
+        boardDelta: -3,
+        reputationDelta: 3,
+        riskChance: 0.25,
+        riskOutcome: {
+          boardDelta: -3,
+          managerDelta: -2,
+          moraleDelta: -2,
+          resultText: 'คลิปคำพูดของคุณกลายเป็นพาดหัวข่าวใหญ่จนบอร์ดบริหารเรียกไปตักเตือนทันที',
+        },
+        resultText: 'ประโยคสั้นๆ ของคุณกลายเป็นประเด็นร้อนในหน้าฟีดข่าวซื้อขายตลอดทั้งวัน',
+      },
+    ],
+  },
+  {
+    key: 'transfer_scout_showcase_drill',
+    category: 'FITNESS',
+    sceneVariant: 'training_pitch',
+    contextTag: 'transfer_rumors',
+    isEligible: (ctx) => ctx.hasTransferRumors || ctx.isTransferWindowOpen,
+    title: 'แมวมองต่างแดนแอบมาเช็กฟอร์มถึงสนามซ้อม',
+    buildDescription: ({ rumorClubName }) =>
+      `มีรายงานว่าทีมแมวมองจาก ${rumorClubName ?? 'สโมสรต่างลีก'} เดินทางมาสังเกตการณ์ซ้อมประจำสัปดาห์เพื่อประเมินความฟิตและความคล่องตัวของคุณ`,
+    buildOptions: () => [
+      {
+        id: 'impress_scouts_sprint',
+        label: 'เร่งสปีดและโชว์จังหวะเลี้ยงกินตัวเต็มกำลังต่อหน้าแมวมอง',
+        effectHint:
+          'มีโอกาสพัฒนาสปีดและความโดดเด่นเข้าตาแมวมอง แต่ต้องใช้พลังงานร่างกายหนักขึ้น',
+        moraleDelta: 2,
+        fatigueDelta: 9,
+        teammateDelta: 0,
+        managerDelta: 1,
+        boardDelta: 0,
+        reputationDelta: 3,
+        bonusStat: 'pace',
+        bonusStatChance: 0.24,
+        resultText: 'สปีดและจังหวะฉีกหนีตัวประกบของคุณทำให้แมวมองจดบันทึกไม่หยุด',
+      },
+      {
+        id: 'play_steady_team_role',
+        label: 'ซ้อมตามจังหวะปกติและเน้นความเข้าใจเกมร่วมกับเพื่อน',
+        effectHint:
+          'ถนอมความฟิตของร่างกายและแสดงวินัยการเล่นเป็นทีมอย่างสม่ำเสมอ',
+        moraleDelta: 1,
+        fatigueDelta: 1,
+        teammateDelta: 2,
+        managerDelta: 2,
+        boardDelta: 1,
+        reputationDelta: 1,
+        resultText: 'ความนิ่งและการจ่ายบอลที่แน่นอนของคุณสร้างความประทับใจได้อย่างเป็นธรรมชาติ',
+      },
+    ],
+  },
+  {
+    key: 'transfer_city_relocation_offer',
+    category: 'LIFESTYLE',
+    sceneVariant: 'nightclub',
+    contextTag: 'transfer_rumors',
+    isEligible: (ctx) => ctx.hasTransferRumors,
+    title: 'นายหน้าส่งข้อมูลที่พักและไลฟ์สไตล์เมืองใหม่มาให้ดู',
+    buildDescription: ({ rumorClubName }) =>
+      `ตัวแทนเจรจาส่งโบรชัวร์ย่านที่พักสุดหรูและสิ่งอำนวยความสะดวกใกล้สโมสร ${rumorClubName ?? 'เป้าหมายใหม่'} มาให้คุณพิจารณาล่วงหน้า`,
+    buildOptions: ({ clubName }) => [
+      {
+        id: 'browse_new_lifestyle',
+        label: 'เปิดดูรายละเอียดและวางแผนการใช้ชีวิตหากต้องย้ายเมืองจริง',
+        effectHint:
+          'ช่วยเพิ่มความตื่นเต้นและแรงจูงใจในการก้าวสู่บทใหม่ของอาชีพ',
+        moraleDelta: 2,
+        fatigueDelta: 0,
+        teammateDelta: 0,
+        managerDelta: -1,
+        boardDelta: 0,
+        reputationDelta: 1,
+        resultText: 'คุณได้เห็นภาพอนาคตที่ชัดเจนขึ้นและมีความกระตือรือร้นในการพัฒนาตัวเองต่อ',
+      },
+      {
+        id: 'close_brochure_focus',
+        label: `ปิดเอกสารไว้ก่อนแล้วโฟกัสกับงานปัจจุบันที่ ${clubName}`,
+        effectHint:
+          'ช่วยรักษาสมาธิไม่ให้วอกแวกและเก็บความสดของสภาพจิตใจไว้ในสนาม',
+        moraleDelta: 1,
+        fatigueDelta: -3,
+        teammateDelta: 1,
+        managerDelta: 2,
+        boardDelta: 1,
+        reputationDelta: 0,
+        resultText: 'คุณไม่ปล่อยให้สิ่งเร้าภายนอกดึงสมาธิไปจากเป้าหมายในสัปดาห์นี้',
+      },
+    ],
+  },
+  // --- Hot Form / High Momentum Context Pool ---
+  {
+    key: 'hotform_viral_highlight',
+    category: 'FANS',
+    sceneVariant: 'press_social',
+    contextTag: 'hot_form',
+    isEligible: (ctx) => ctx.isHotForm,
+    title: 'คลิปไฮไลต์ฟอร์มร้อนแรงของคุณไวรัลทะลุล้านวิว',
+    buildDescription: ({ recentGoals, lastRating }) =>
+      recentGoals > 0
+        ? `จังหวะทำประตูและฟอร์มเรตติ้ง ${lastRating.toFixed(1)} จากนัดล่าสุดของคุณถูกตัดต่อเป็นคลิปไฮไลต์ยอดนิยมจนแฟนบอลทั่วลีกพูดถึงไม่หยุด`
+        : `ฟอร์มอันยอดเยี่ยมระดับ ${lastRating.toFixed(1)} ในช่วงหลังทำให้คลิปทักษะของคุณติดเทรนด์โซเชียลตลอดสัปดาห์`,
+    buildOptions: () => [
+      {
+        id: 'repost_thank_supporters',
+        label: 'รีโพสต์คลิปพร้อมข้อความขอบคุณแรงเชียร์จากแฟนบอลทุกคน',
+        effectHint:
+          'ต่อยอดกระแสความนิยมและเติมความมั่นใจอย่างรวดเร็วในหมู่แฟนบอล',
+        moraleDelta: 2,
+        fatigueDelta: 1,
+        teammateDelta: 1,
+        managerDelta: 1,
+        boardDelta: 1,
+        reputationDelta: 4,
+        resultText: 'ยอดผู้ติดตามและเสียงชื่นชมในคอมเมนต์พุ่งกระฉูด กลายเป็นแรงส่งชั้นดีให้คุณ',
+      },
+      {
+        id: 'stay_humble_grind',
+        label: 'กดถูกใจเงียบๆ แล้วเก็บความมุ่งมั่นไปซ้อมต่อในสนาม',
+        effectHint:
+          'แสดงวุฒิภาวะของผู้เล่นระดับท็อปและได้ใจกุนซือเต็มๆ',
+        moraleDelta: 1,
+        fatigueDelta: -2,
+        teammateDelta: 1,
+        managerDelta: 3,
+        boardDelta: 1,
+        reputationDelta: 2,
+        resultText: 'ความนิ่งแม้กำลังอยู่ในช่วงขาขึ้นทำให้สตาฟฟ์โค้ชมองคุณเป็นมืออาชีพตัวจริง',
+      },
+    ],
+  },
+  {
+    key: 'hotform_coach_film_praise',
+    category: 'COACH',
+    sceneVariant: 'tactics_room',
+    contextTag: 'hot_form',
+    isEligible: (ctx) => ctx.isHotForm,
+    title: 'กุนซือเปิดคลิปฟอร์มคุณเป็นตัวอย่างให้ทั้งทีมศึกษา',
+    buildDescription: ({ clubName }) =>
+      `ในการประชุมทีม ${clubName} กุนซือหยิบคลิปการเคลื่อนที่และการตัดสินใจของคุณช่วงหลังขึ้นมาเปิดเป็นแบบอย่างต่อหน้าเพื่อนร่วมทีมทุกคน`,
+    buildOptions: () => [
+      {
+        id: 'share_tactical_insight',
+        label: 'ลุกขึ้นอธิบายมุมมองการอ่านจังหวะเกมให้เพื่อนร่วมทีมฟัง',
+        effectHint:
+          'ยกระดับบารมีผู้นำในห้องแต่งตัวและเสริมความเข้าใจเกมกับสตาฟฟ์โค้ช',
+        moraleDelta: 2,
+        fatigueDelta: 1,
+        teammateDelta: 3,
+        managerDelta: 3,
+        boardDelta: 1,
+        reputationDelta: 1,
+        resultText: 'เพื่อนร่วมทีมปรบมือให้คำแนะนำของคุณ บรรยากาศความเชื่อมั่นในทีมพุ่งสูง',
+      },
+      {
+        id: 'smile_credit_team',
+        label: 'ยิ้มรับคำชมและยกความดีความชอบให้บอลจากเพื่อนร่วมทีม',
+        effectHint:
+          'ได้ใจทั้งเพื่อนร่วมทีมและโค้ชโดยไม่สร้างความกดดันหรืออีโก้เกินจำเป็น',
+        moraleDelta: 2,
+        fatigueDelta: 0,
+        teammateDelta: 3,
+        managerDelta: 2,
+        boardDelta: 0,
+        reputationDelta: 1,
+        resultText: 'ความถ่อมตัวในช่วงท็อปฟอร์มทำให้เพื่อนร่วมทีมยิ่งอยากซัพพอร์ตคุณในสนาม',
+      },
+    ],
+  },
+  {
+    key: 'hotform_celebration_invite',
+    category: 'LIFESTYLE',
+    sceneVariant: 'nightclub',
+    contextTag: 'hot_form',
+    isEligible: (ctx) => ctx.isHotForm,
+    title: 'โปรโมเตอร์ดังชวนเปิดโซน VIP ฉลองฟอร์มฮอต',
+    buildDescription: ({ lastMotm }) =>
+      lastMotm
+        ? 'หลังคว้ารางวัล Man of the Match และโชว์ฟอร์มสุดฮอต เลานจ์สุดหรูในเมืองติดต่อเชิญคุณไปเป็นแขก VIP พิเศษคืนวันพุธ'
+        : 'ด้วยฟอร์มที่กำลังเข้าฝัก กลุ่มคนดังในเมืองส่งการ์ดเชิญคุณไปร่วมงานปาร์ตี้เอ็กซ์คลูซีฟกลางสัปดาห์',
+    buildOptions: () => [
+      {
+        id: 'attend_vip_celebration',
+        label: 'แวะไปร่วมงานฉลองและดื่มด่ำกับบรรยากาศช่วงขาขึ้น',
+        effectHint:
+          'เพิ่มชื่อเสียงและอารมณ์คึกคักส่วนตัว แต่ต้องแลกกับความล้าและเสี่ยงข่าวซุบซิบหากอยู่ดึกเกินไป',
+        moraleDelta: 2,
+        fatigueDelta: 10,
+        teammateDelta: 0,
+        managerDelta: -1,
+        boardDelta: 0,
+        reputationDelta: 3,
+        riskChance: 0.25,
+        riskOutcome: {
+          moraleDelta: -2,
+          managerDelta: -3,
+          reputationDelta: -2,
+          resultText: 'สื่อสายบันเทิงลงภาพคุณกลับดึกจนกุนซือเตือนเรื่องการรักษาฟอร์มต่อเนื่อง',
+        },
+        resultText: 'คุณเป็นจุดสนใจของงานตลอดค่ำคืนและกลับถึงบ้านด้วยความมั่นใจเต็มเปี่ยม',
+      },
+      {
+        id: 'decline_stay_locked_in',
+        label: 'ขอบคุณแล้วปฏิเสธเพื่อรักษาความสดและความต่อเนื่องของฟอร์ม',
+        effectHint:
+          'ถนอมความฟิตให้ฟอร์มร้อนแรงเดินหน้าต่อได้อย่างมั่นคงและได้ใจสตาฟฟ์โค้ช',
+        moraleDelta: 1,
+        fatigueDelta: -5,
+        teammateDelta: 0,
+        managerDelta: 2,
+        boardDelta: 1,
+        reputationDelta: 1,
+        resultText: 'คุณไม่หลงระเริงไปกับแสงสีและรักษามาตรฐานร่างกายได้อย่างยอดเยี่ยม',
+      },
+    ],
+  },
+  {
+    key: 'hotform_opponent_target_prep',
+    category: 'FITNESS',
+    sceneVariant: 'physio_lab',
+    contextTag: 'hot_form',
+    isEligible: (ctx) => ctx.isHotForm,
+    title: 'โค้ชฟิตเนสเตือนคู่แข่งจ้องเข้าหนักหลังฟอร์มคุณเข้าฝัก',
+    buildDescription: () =>
+      'จากฟอร์มร้อนแรงช่วงหลัง ทีมวิเคราะห์คาดว่าคู่แข่งนัดหน้าจะส่งตัวประกบติดและเข้าปะทะหนักใส่คุณตลอด 90 นาที',
+    buildOptions: () => [
+      {
+        id: 'extra_balance_conditioning',
+        label: 'เข้าโปรแกรมเสริมความแข็งแกร่งแกนกลางลำตัวและการทรงตัว',
+        effectHint:
+          'ช่วยเสริมความแกร่งรับมือแรงปะทะและมีลุ้นเพิ่มค่ากายภาพ แม้จะเหนื่อยเพิ่มเล็กน้อย',
+        moraleDelta: 1,
+        fatigueDelta: 6,
+        teammateDelta: 0,
+        managerDelta: 2,
+        boardDelta: 0,
+        reputationDelta: 0,
+        bonusStat: 'physical',
+        bonusStatChance: 0.24,
+        resultText: 'กล้ามเนื้อแกนกลางและจังหวะบังบอลของคุณแข็งแกร่งขึ้นจนรับมือการเข้าปะทะได้มั่นใจ',
+      },
+      {
+        id: 'light_mobility_recovery',
+        label: 'เน้นคลายกล้ามเนื้อและยืดเหยียดเพื่อให้ร่างกายคล่องตัวที่สุด',
+        effectHint:
+          'ลดความล้าและช่วยให้เคลื่อนที่หลบการเข้าสกัดได้พลิ้วขึ้น',
+        moraleDelta: 1,
+        fatigueDelta: -6,
+        teammateDelta: 0,
+        managerDelta: 1,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'ร่างกายของคุณเบาสบายและคล่องตัวพร้อมรับมือแรงปะทะในเกมถัดไป',
+      },
+    ],
+  },
+  {
+    key: 'hotform_teammate_combo_drill',
+    category: 'TEAMMATE',
+    sceneVariant: 'training_pitch',
+    contextTag: 'hot_form',
+    isEligible: (ctx) => ctx.isHotForm,
+    title: 'คู่หูแนวรุกชวนซ้อมจังหวะทำชิ่งต่อยอดฟอร์มฮอต',
+    getTargetTeammate: (ctx) => ctx.attackerMate,
+    buildDescription: ({ attackerMate }) =>
+      attackerMate
+        ? `"${attackerMate.name}" (${attackerMate.position}) ชวนคุณอยู่ซ้อมจังหวะทำชิ่งและวิ่งสอดหลังไลน์ต่ออีก 30 นาที เพื่อต่อยอดความเข้าขาจากฟอร์มช่วงหลัง`
+        : 'แนวรุกแกนหลักของทีมชวนคุณอยู่ซ้อมจังหวะเข้าทำพิเศษต่อหลังซ้อมหลักเพื่อรักษาโมเมนตัมสุดร้อนแรง',
+    buildOptions: ({ attackerMate }) => {
+      const mateLabel = attackerMate ? attackerMate.name : 'คู่หูแนวรุก';
+      return [
+        {
+          id: 'join_combo_drill',
+          label: `อยู่ซ้อมจังหวะประสานงานกับ ${mateLabel} ต่อจนลงตัว`,
+          effectHint:
+            'เพิ่มความสนิทและเคมีเกมรุกกับเพื่อนร่วมทีมอย่างมาก พร้อมลุ้นพัฒนาทักษะการเลี้ยงหรือจ่ายบอล',
+          moraleDelta: 2,
+          fatigueDelta: 6,
+          teammateDelta: 3,
+          bondDelta: 6,
+          managerDelta: 2,
+          boardDelta: 0,
+          reputationDelta: 1,
+          bonusStat: 'dribbling',
+          bonusStatChance: 0.22,
+          resultText: `จังหวะรับส่งบอลระหว่างคุณกับ ${mateLabel} คมกริบและรู้ใจกันแทบไม่ต้องมอง`,
+        },
+        {
+          id: 'save_legs_brief_chat',
+          label: `ซ้อมจังหวะเบาๆ พอเป็นพิธีแล้วพักถนอมแรงกับ ${mateLabel}`,
+          effectHint:
+            'ยังได้ทบทวนความเข้าใจเกมโดยไม่ทำให้กล้ามเนื้อล้าเกินไป',
+          moraleDelta: 1,
+          fatigueDelta: -2,
+          teammateDelta: 2,
+          bondDelta: 3,
+          managerDelta: 0,
+          boardDelta: 0,
+          reputationDelta: 0,
+          resultText: `คุณและ ${mateLabel} แลกเปลี่ยนสัญญาณมือในสนามและเก็บความสดไว้ลุยวันแข่ง`,
+        },
+      ];
+    },
+  },
+  {
+    key: 'hotform_commercial_rush',
+    category: 'MEDIA',
+    sceneVariant: 'press_social',
+    contextTag: 'hot_form',
+    isEligible: (ctx) => ctx.isHotForm,
+    title: 'เอเจนซีรุมติดต่อถ่ายโฆษณาด่วนระหว่างกระแสกำลังมาแรง',
+    buildDescription: ({ ovr }) =>
+      `ด้วยฟอร์มระดับท็อปในช่วงสัปดาห์ที่ผ่านมา เอเจนซีโฆษณาติดต่อขอคิวถ่ายสปอตโฆษณาด่วนค่าตัวงามแบบวันเดียวจบ (ประเมินพลัง ${ovr})`,
+    buildOptions: ({ ovr }) => {
+      const fee = Math.round((1800 + Math.max(0, ovr - 62) * 150) / 100) * 100;
+      return [
+        {
+          id: 'shoot_quick_commercial',
+          label: 'ตอบตกลงถ่ายโฆษณาสั้นช่วงบ่ายรับค่าตัวพิเศษ',
+          effectHint:
+            'รับรายได้ก้อนงามและเพิ่มชื่อเสียงในตลาด แต่ตารางถ่ายทำอาจทำให้เหนื่อยเพิ่มเล็กน้อย',
+          moraleDelta: 1,
+          fatigueDelta: 8,
+          teammateDelta: 0,
+          managerDelta: -1,
+          boardDelta: 1,
+          reputationDelta: 3,
+          moneyDelta: fee,
+          resultText: 'การถ่ายทำผ่านไปอย่างราบรื่น คุณรับค่าตอบแทนก้อนโตและมีชื่อติดป้ายโฆษณาใหญ่',
+        },
+        {
+          id: 'defer_commercial_offseason',
+          label: 'ขอเลื่อนคิวถ่ายไปช่วงพักเบรกเพื่อทุ่มสมาธิให้ฟอร์มในสนาม',
+          effectHint:
+            'รักษาความต่อเนื่องของผลงานและได้คะแนนความทุ่มเทจากสโมสร',
+          moraleDelta: 1,
+          fatigueDelta: -3,
+          teammateDelta: 0,
+          managerDelta: 2,
+          boardDelta: 1,
+          reputationDelta: 0,
+          resultText: 'สโมสรชื่นชมการจัดลำดับความสำคัญของคุณที่วางฟุตบอลไว้เหนือสิ่งอื่นใด',
+        },
+      ];
+    },
+  },
+  // --- Expanded General & Situational Pool ---
+  {
+    key: 'academy_mentoring_session',
+    category: 'TEAMMATE',
+    sceneVariant: 'training_pitch',
+    contextTag: 'general',
+    title: 'อาสาสอนทักษะให้นักเตะอะคาเดมีช่วงเย็น',
+    getTargetTeammate: (ctx) => ctx.youthMate,
+    buildDescription: ({ clubName, youthMate }) =>
+      youthMate
+        ? `สตาฟฟ์เยาวชนของ ${clubName} ชวนคุณและ "${youthMate.name}" ไปร่วมติวเทคนิคให้เด็กอะคาเดมีรุ่น U17 หลังซ้อมชุดใหญ่เสร็จ`
+        : `สตาฟฟ์อะคาเดมีของ ${clubName} เชิญคุณไปเป็นวิทยากรพิเศษสอนทักษะการเล่นให้เยาวชนในช่วงเย็น`,
+    buildOptions: ({ youthMate }) => {
+      const mateLabel = youthMate ? youthMate.name : 'กลุ่มดาวรุ่ง';
+      return [
+        {
+          id: 'mentor_academy_kids',
+          label: `ลงสนามติวทักษะให้น้องๆ ร่วมกับ ${mateLabel} อย่างเต็มที่`,
+          effectHint:
+            'ได้ใจสโมสร แฟนบอล และรุ่นน้องในทีม พร้อมลุ้นพัฒนาเซนส์การจ่ายบอล แต่เสียแรงซ้อมเพิ่ม',
+          moraleDelta: 2,
+          fatigueDelta: 5,
+          teammateDelta: 3,
+          bondDelta: 4,
+          managerDelta: 2,
+          boardDelta: 2,
+          reputationDelta: 2,
+          bonusStat: 'passing',
+          bonusStatChance: 0.18,
+          resultText: `เด็กๆ อะคาเดมีตื่นเต้นกับการสอนของคุณ และ ${mateLabel} ก็ชื่นชมความเป็นพี่ใหญ่ของคุณ`,
+        },
+        {
+          id: 'short_qna_talk',
+          label: 'แวะพูดคุยให้กำลังใจและตอบคำถามสั้นๆ ก่อนกลับไปพักฟื้น',
+          effectHint:
+            'สร้างแรงบันดาลใจให้น้องๆ โดยยังถนอมความสดของร่างกายไว้ได้',
+          moraleDelta: 1,
+          fatigueDelta: -1,
+          teammateDelta: 1,
+          managerDelta: 1,
+          boardDelta: 1,
+          reputationDelta: 1,
+          resultText: 'คำแนะนำสั้นๆ แต่ตรงจุดของคุณสร้างแรงฮึกเหิมให้นักเตะเยาวชนได้เป็นอย่างดี',
+        },
+      ];
+    },
+  },
+  {
+    key: 'jersey_signing_supporters',
+    category: 'FANS',
+    sceneVariant: 'training_pitch',
+    contextTag: 'general',
+    title: 'แฟนบอลรุ่นเล็กมาดักรอขอลายเซ็นหน้าสนามซ้อม',
+    buildDescription: ({ clubName }) =>
+      `กลุ่มเด็กๆ ในชุดแข่ง ${clubName} ยืนถือเสื้อและสมุดรอขอลายเซ็นคุณอยู่หน้าประตูศูนย์ฝึกท่ามกลางอากาศเย็น`,
+    buildOptions: () => [
+      {
+        id: 'stay_sign_selfies',
+        label: 'ลงจากรถไปเซ็นเสื้อ ถ่ายรูป และคุยกับน้องๆ จนครบทุกคน',
+        effectHint:
+          'เติมพลังใจและความรักจากแฟนบอลท้องถิ่นอย่างอบอุ่น โดยใช้เวลาช่วงเย็นเล็กน้อย',
+        moraleDelta: 3,
+        fatigueDelta: 2,
+        teammateDelta: 0,
+        managerDelta: 1,
+        boardDelta: 2,
+        reputationDelta: 3,
+        resultText: 'ภาพคุณนั่งเซ็นเสื้อให้เด็กๆ ถูกแชร์ต่อจนแฟนบอลทั้งเมืองหลงรักความติดดินของคุณ',
+      },
+      {
+        id: 'sign_few_rush_home',
+        label: 'แวะเซ็นให้แถวหน้าอย่างรวดเร็วแล้วขอตัวรีบกลับพักผ่อน',
+        effectHint:
+          'ประหยัดเวลาและได้พักฟื้นร่างกายเร็วขึ้น',
+        moraleDelta: 0,
+        fatigueDelta: -3,
+        teammateDelta: 0,
+        managerDelta: 0,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'คุณรักษากิจวัตรพักผ่อนได้ตามตารางโดยไม่ให้เด็กๆ มือเปล่ากลับบ้าน',
+      },
+    ],
+  },
+  {
+    key: 'set_piece_extra_craft',
+    category: 'COACH',
+    sceneVariant: 'training_pitch',
+    contextTag: 'general',
+    title: 'ซ้อมลูกตั้งเตะและฟรีคิกพิเศษร่วมกับโค้ชผู้ช่วย',
+    buildDescription: () =>
+      'ผู้ช่วยโค้ชลูกตั้งเตะชวนคุณอยู่ซ้อมปั่นฟรีคิกและเปิดลูกเตะมุมเพิ่มเติมหลังเซสชันซ้อมทีมจบลง',
+    buildOptions: () => [
+      {
+        id: 'drill_dead_balls',
+        label: 'อยู่ฝึกปั่นลูกนิ่ง 40 ลูกจนจับน้ำหนักเท้าได้แม่นยำ',
+        effectHint:
+          'มีโอกาสพัฒนาความคมในการยิงประตูและสร้างความประทับใจให้ทีมโค้ช แลกกับความล้าที่เพิ่มขึ้น',
+        moraleDelta: 1,
+        fatigueDelta: 8,
+        teammateDelta: 0,
+        managerDelta: 2,
+        boardDelta: 0,
+        reputationDelta: 1,
+        bonusStat: 'shooting',
+        bonusStatChance: 0.26,
+        resultText: 'ลูกปั่นโค้งข้ามกำแพงของคุณเข้าเป้าหลายลูกติดจนโค้ชลูกนิ่งยิ้มแก้มปริ',
+      },
+      {
+        id: 'focus_positioning_only',
+        label: 'ซ้อมเฉพาะการอ่านจังหวะวิ่งทำทางเบาๆ เพื่อเลี่ยงการล้ากล้ามเนื้อ',
+        effectHint:
+          'ประหยัดแรงกล้ามเนื้อขาไว้พร้อมสำหรับเกมสุดสัปดาห์',
+        moraleDelta: 0,
+        fatigueDelta: -2,
+        teammateDelta: 1,
+        managerDelta: 1,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'คุณเก็บรายละเอียดการเคลื่อนที่ได้ครบโดยไม่ฝืนกล้ามเนื้อมากเกินไป',
+      },
+    ],
+  },
+  {
+    key: 'mobility_yoga_lab',
+    category: 'FITNESS',
+    sceneVariant: 'physio_lab',
+    contextTag: 'general',
+    title: 'เซสชันโยคะฟื้นฟูข้อต่อและความยืดหยุ่นกล้ามเนื้อ',
+    buildDescription: () =>
+      'ผู้เชี่ยวชาญด้านชีวกลศาสตร์ของสโมสรจัดคลาสโยคะยืดเหยียดและการทรงตัวสำหรับนักเตะที่ต้องการเพิ่มความคล่องตัว',
+    buildOptions: () => [
+      {
+        id: 'full_mobility_flow',
+        label: 'เข้าคลาสยืดเหยียดและฝึกการทรงตัวเต็ม 1 ชั่วโมง',
+        effectHint:
+          'ช่วยลดความตึงล้าของร่างกายและมีลุ้นเพิ่มความคล่องแคล่วในการควบคุมบอล',
+        moraleDelta: 1,
+        fatigueDelta: -9,
+        teammateDelta: 1,
+        managerDelta: 1,
+        boardDelta: 0,
+        reputationDelta: 0,
+        bonusStat: 'dribbling',
+        bonusStatChance: 0.18,
+        resultText: 'หลังจบคลาสข้อต่อและกล้ามเนื้อสะโพกของคุณคลายตัวและเคลื่อนไหวได้ลื่นไหลขึ้นมาก',
+      },
+      {
+        id: 'quick_stretch_massage',
+        label: 'ทำแค่ท่ายืดพื้นฐาน 15 นาทีแล้วไปนวดผ่อนคลายเบาๆ',
+        effectHint:
+          'ฟื้นฟูร่างกายได้อย่างสบายๆ ไม่มีภาระหนัก',
+        moraleDelta: 2,
+        fatigueDelta: -5,
+        teammateDelta: 0,
+        managerDelta: 0,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'คุณรู้สึกสดชื่นและผ่อนคลายทั้งร่างกายและจิตใจ',
+      },
+    ],
+  },
+  {
+    key: 'club_documentary_filming',
+    category: 'MEDIA',
+    sceneVariant: 'locker_room',
+    contextTag: 'general',
+    title: 'ทีมงานถ่ายทำสารคดีสโมสรขอตามติดชีวิตวันซ้อม',
+    buildDescription: ({ clubName }) =>
+      `กองถ่ายสารคดีเบื้องหลังของ ${clubName} ขออนุญาตติดไมโครโฟนและตามเก็บภาพบรรยากาศของคุณตั้งแต่ห้องแต่งตัวจนถึงสนามซ้อม`,
+    buildOptions: () => [
+      {
+        id: 'be_open_camera',
+        label: 'เปิดใจเล่าเบื้องหลังความมุ่งมั่นและเล่นมุกเป็นกันเองกับกล้อง',
+        effectHint:
+          'ช่วยเพิ่มความนิยมและได้ใจฝ่ายสื่อสโมสร แต่อาจเสียสมาธิในการซ้อมเล็กน้อย',
+        moraleDelta: 2,
+        fatigueDelta: 3,
+        teammateDelta: 1,
+        managerDelta: 0,
+        boardDelta: 2,
+        reputationDelta: 3,
+        resultText: 'ฟุตเทจของคุณมีเสน่ห์และเป็นธรรมชาติจนทีมงานยกให้เป็นตัวชูโรงของตอนนั้น',
+      },
+      {
+        id: 'keep_low_key_camera',
+        label: 'ขอให้ถ่ายเฉพาะภาพซ้อมห่างๆ เพื่อรักษาสมาธิเต็มที่',
+        effectHint:
+          'รักษาวินัยและความนิ่งในการเตรียมทีมโดยไม่เสียจังหวะ',
+        moraleDelta: 0,
+        fatigueDelta: -1,
+        teammateDelta: 1,
+        managerDelta: 2,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'โค้ชชื่นชมความเอาจริงเอาจังของคุณที่ไม่ยอมให้กล้องมารบกวนงานในสนาม',
+      },
+    ],
+  },
+  {
+    key: 'squad_console_tournament',
+    category: 'LIFESTYLE',
+    sceneVariant: 'locker_room',
+    contextTag: 'general',
+    title: 'เพื่อนร่วมทีมจัดทัวร์นาเมนต์เกมฟุตบอลหลังซ้อม',
+    getTargetTeammate: (ctx) => ctx.peerMate,
+    buildDescription: ({ peerMate }) =>
+      peerMate
+        ? `"${peerMate.name}" (${peerMate.position}) เปิดห้องสันทนาการสโมสรชวนเพื่อนๆ แข่งเกมฟุตบอลแบบแพ้คัดออกช่วงบ่ายวันว่าง`
+        : 'เพื่อนร่วมทีมนัดรวมตัวในห้องพักนักกีฬาเพื่อดวลเกมฟุตบอลกระชับมิตรช่วงบ่าย',
+    buildOptions: ({ peerMate }) => {
+      const mateLabel = peerMate ? peerMate.name : 'เพื่อนร่วมทีม';
+      return [
+        {
+          id: 'join_console_cup',
+          label: `ลงแข่งจับคู่กับ ${mateLabel} ลุ้นแชมป์ห้องสันทนาการ`,
+          effectHint:
+            'เติมความสุขและความสนิทสนมในห้องแต่งตัวได้อย่างดีเยี่ยมโดยไม่เปลืองแรงมาก',
+          moraleDelta: 3,
+          fatigueDelta: 2,
+          teammateDelta: 3,
+          bondDelta: 5,
+          managerDelta: 0,
+          boardDelta: 0,
+          reputationDelta: 0,
+          resultText: `เสียงเชียร์และเสียงฮาตลอดการแข่งขันทำให้คุณกับ ${mateLabel} สนิทกันยิ่งกว่าเดิม`,
+        },
+        {
+          id: 'watch_briefly_rest',
+          label: 'นั่งดูคู่เปิดสนามขำๆ สักพักแล้วขอตัวไปงีบพักเอาแรง',
+          effectHint:
+            'ได้ร่วมวงกับเพื่อนเล็กน้อยพร้อมได้พักผ่อนฟื้นฟูร่างกาย',
+          moraleDelta: 1,
+          fatigueDelta: -5,
+          teammateDelta: 1,
+          bondDelta: 2,
+          managerDelta: 1,
+          boardDelta: 0,
+          reputationDelta: 0,
+          resultText: 'คุณได้ทั้งรอยยิ้มจากเพื่อนๆ และได้งีบพักให้ร่างกายกลับมาสดชื่น',
+        },
+      ];
+    },
+  },
+  {
+    key: 'cold_plunge_recovery_challenge',
+    category: 'FITNESS',
+    sceneVariant: 'physio_lab',
+    contextTag: 'general',
+    title: 'โปรแกรมสลับน้ำร้อน-น้ำเย็นเร่งการฟื้นตัว',
+    buildDescription: () =>
+      'ทีมวิทยาศาสตร์การกีฬาชวนนักเตะเข้าโปรแกรม Contrast Therapy แช่น้ำเย็นจัดสลับน้ำอุ่นเพื่อไล่กรดแลคติกหลังสัปดาห์ซ้อมหนัก',
+    buildOptions: () => [
+      {
+        id: 'complete_ice_contrast',
+        label: 'อดทนแช่น้ำเย็นจัดสลับน้ำอุ่นจนครบ 3 รอบตามเกณฑ์',
+        effectHint:
+          'ลดอาการล้าสะสมได้อย่างเห็นผลและช่วยเสริมความทนทานของร่างกาย',
+        moraleDelta: 1,
+        fatigueDelta: -11,
+        teammateDelta: 1,
+        managerDelta: 1,
+        boardDelta: 0,
+        reputationDelta: 0,
+        bonusStat: 'physical',
+        bonusStatChance: 0.16,
+        resultText: 'แม้ช่วงแรกจะหนาวสั่นสุดขีด แต่หลังครบเซตขาสองข้างของคุณเบาสบายขึ้นอย่างชัดเจน',
+      },
+      {
+        id: 'warm_hydro_only',
+        label: 'เลือกแช่สระน้ำอุ่นผ่อนคลายเบาๆ แทนน้ำแข็งจัด',
+        effectHint:
+          'สบายตัวและเติมขวัญกำลังใจ โดยช่วยคลายความล้าได้ในระดับพอเหมาะ',
+        moraleDelta: 2,
+        fatigueDelta: -5,
+        teammateDelta: 0,
+        managerDelta: 0,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'ความอุ่นของสระธาราบำบัดช่วยให้คุณผ่อนคลายและหายเครียดจากการซ้อม',
+      },
+    ],
+  },
+  {
+    key: 'tactical_chalkboard_review',
+    category: 'COACH',
+    sceneVariant: 'tactics_room',
+    contextTag: 'general',
+    title: 'วิเคราะห์แผนเจาะแนวรับคู่แข่งนัดถัดไปแบบตัวต่อตัว',
+    buildDescription: () =>
+      'ผู้จัดการทีมชวนคุณนั่งดูแผนผังยืนตำแหน่งและช่องว่างระหว่างไลน์ของคู่แข่งเกมถัดไปในห้องแท็กติกช่วงบ่าย',
+    buildOptions: () => [
+      {
+        id: 'study_passing_lanes',
+        label: 'เจาะลึกช่องทางจ่ายบอลทะลุไลน์และจังหวะวิ่งเชื่อมเกม',
+        effectHint:
+          'ได้ใจผู้จัดการทีมและมีลุ้นเพิ่มความเฉียบคมในการจ่ายบอล',
+        moraleDelta: 1,
+        fatigueDelta: 2,
+        teammateDelta: 1,
+        managerDelta: 3,
+        boardDelta: 0,
+        reputationDelta: 0,
+        bonusStat: 'passing',
+        bonusStatChance: 0.22,
+        resultText: 'คุณมองเห็นจุดอ่อนในแนวรับคู่แข่งชัดเจนขึ้นมากและโค้ชพอใจความกระตือรือร้นของคุณ',
+      },
+      {
+        id: 'study_defensive_pressing',
+        label: 'เน้นศึกษาจังหวะบีบเพรสซิ่งและพื้นที่ต้องช่วยปิดเกมรับ',
+        effectHint:
+          'แสดงวินัยเกมรับให้โค้ชเห็นและมีลุ้นพัฒนาทักษะการป้องกัน',
+        moraleDelta: 1,
+        fatigueDelta: 2,
+        teammateDelta: 1,
+        managerDelta: 3,
+        boardDelta: 0,
+        reputationDelta: 0,
+        bonusStat: 'defending',
+        bonusStatChance: 0.22,
+        resultText: 'การอ่านจังหวะดักบอลของคุณแม่นยำขึ้นตามแผนที่กุนซือวางไว้',
+      },
+    ],
+  },
+  {
+    key: 'barber_media_day_look',
+    category: 'LIFESTYLE',
+    sceneVariant: 'nightclub',
+    contextTag: 'general',
+    title: 'ช่างตัดผมชื่อดังแวะมาปรับลุคก่อนวันถ่ายภาพสโมสร',
+    buildDescription: ({ clubName }) =>
+      `สโมสร ${clubName} มีคิวถ่ายภาพโปรโมตประจำเดือน เพื่อนร่วมทีมแนะนำช่างตัดผมสายเซเลบมาให้บริการถึงที่พัก`,
+    buildOptions: () => [
+      {
+        id: 'fresh_fade_style',
+        label: 'จัดทรงใหม่สุดเนี้ยบพร้อมถ่ายรูปโปรโมตลงโซเชียล',
+        effectHint:
+          'เสริมความมั่นใจและภาพลักษณ์ให้ดูโดดเด่นสะดุดตา แลกกับค่าบริการเล็กน้อย',
+        moraleDelta: 3,
+        fatigueDelta: 0,
+        teammateDelta: 1,
+        managerDelta: 0,
+        boardDelta: 0,
+        reputationDelta: 2,
+        moneyDelta: -300,
+        resultText: 'ลุคใหม่สุดคมช่วยเพิ่มความมั่นใจให้คุณและได้รับคำชมจากเพื่อนร่วมทีมเพียบ',
+      },
+      {
+        id: 'simple_trim_save',
+        label: 'ตัดแต่งเรียบง่ายพอเรียบร้อยแล้วเก็บเงินไว้ใช้เรื่องอื่น',
+        effectHint:
+          'ดูแลภาพลักษณ์ให้เรียบร้อยโดยไม่ต้องเสียค่าใช้จ่ายสูง',
+        moraleDelta: 1,
+        fatigueDelta: -1,
+        teammateDelta: 0,
+        managerDelta: 1,
+        boardDelta: 0,
+        reputationDelta: 0,
+        resultText: 'คุณดูสุภาพเรียบร้อยพร้อมสำหรับวันถ่ายภาพโดยไม่ฟุ่มเฟือย',
+      },
+    ],
+  },
 ];
 
 const VIP_ASSET_OFF_PITCH_TEMPLATES: {
@@ -10360,15 +11541,50 @@ const VIP_ASSET_OFF_PITCH_TEMPLATES: {
 ];
 
 const WEEKDAY_LABELS = ['วันจันทร์', 'วันอังคาร', 'วันพุธ', 'วันพฤหัสบดี', 'วันศุกร์'];
+const OFF_PITCH_COOLDOWN_LIMIT = 20;
 
-export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEvent[] {
+function extractOffPitchTemplateKeyFromId(id?: string): string | undefined {
+  if (!id) return undefined;
+  const match = id.match(/^w_\d+_\d+_\d+_(.+)$/);
+  return match ? match[1] : undefined;
+}
+
+function recordRecentOffPitchKeys(
+  prevKeys: string[] | undefined,
+  events: WeeklyOffPitchEvent[]
+): string[] {
+  const next = [...(prevKeys ?? [])];
+  for (const ev of events) {
+    const key = ev.templateKey ?? extractOffPitchTemplateKeyFromId(ev.id);
+    if (!key) continue;
+    const existingIdx = next.indexOf(key);
+    if (existingIdx >= 0) {
+      next.splice(existingIdx, 1);
+    }
+    next.push(key);
+  }
+  return next.slice(-OFF_PITCH_COOLDOWN_LIMIT);
+}
+
+function orderTemplatesByFreshness(
+  templates: OffPitchTemplate[],
+  recentKeys: string[]
+): OffPitchTemplate[] {
+  const recentIndex = new Map<string, number>();
+  recentKeys.forEach((key, idx) => recentIndex.set(key, idx));
+
+  const fresh = templates.filter((tpl) => !recentIndex.has(tpl.key));
+  const shuffledFresh = [...fresh].sort(() => Math.random() - 0.5);
+
+  const stale = templates
+    .filter((tpl) => recentIndex.has(tpl.key))
+    .sort((a, b) => (recentIndex.get(a.key) ?? 0) - (recentIndex.get(b.key) ?? 0));
+
+  return [...shuffledFresh, ...stale];
+}
+
+function buildOffPitchContext(save: CareerSave, squad: SquadTeammate[]): OffPitchTemplateContext {
   const club = getClubById(save.contract.clubId);
-  const squad = ensureSquadBonds(
-    save.player,
-    save.clubSquad && save.clubSquad.length > 0
-      ? save.clubSquad
-      : generateClubSquad(club.id, save.player, 68)
-  );
 
   const attackerMate =
     squad.find((t) => ['ST', 'LW', 'RW', 'CAM'].includes(t.position)) || squad[0];
@@ -10386,17 +11602,46 @@ export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEv
       (a, b) => Math.abs(a.age - save.player.age) - Math.abs(b.age - save.player.age)
     )[0] || squad[1];
 
+  const externalOffers = (save.pendingOffers ?? []).filter((o) => !o.isRenewal);
+  const activeRumors = (save.transferRumors ?? []).filter((r) => !r.convertedToOffer);
   const hasRumorOrOffer =
-    (save.pendingOffers?.length ?? 0) > 0 || (save.transferRumors?.length ?? 0) > 0;
-  const lastMatchLost = Boolean(
-    save.lastMatch && save.lastMatch.teamScore < save.lastMatch.opponentScore
+    externalOffers.length > 0 ||
+    (save.transferRumors?.length ?? 0) > 0 ||
+    Boolean(save.contract.transferRequested || save.contract.transferListed);
+
+  const rumorClubId = externalOffers[0]?.clubId ?? activeRumors[0]?.clubId ?? save.transferRumors?.[0]?.clubId;
+  const rumorClubName = rumorClubId ? getClubById(resolveClubId(rumorClubId)).name : undefined;
+
+  const lastMatch = save.lastMatch;
+  const lastMatchLost = Boolean(lastMatch && lastMatch.teamScore < lastMatch.opponentScore);
+  const lastRating = lastMatch?.rating ?? 0;
+  const recentGoals = lastMatch?.playerGoals ?? 0;
+  const lastMotm = Boolean(lastMatch?.motm);
+  const recentRatings = save.player.recentMatchRatings ?? [];
+  const recentAvg =
+    recentRatings.length >= 2
+      ? recentRatings.slice(-3).reduce((acc, r) => acc + r, 0) / Math.min(3, recentRatings.length)
+      : lastRating;
+  const isHotForm = Boolean(
+    lastMotm ||
+      lastRating >= 7.8 ||
+      recentGoals >= 2 ||
+      (lastMatch && lastMatch.playerGoals + lastMatch.playerAssists >= 2) ||
+      recentAvg >= 7.5 ||
+      (save.player.morale >= 85 && (save.player.reputation ?? 10) >= 60 && recentAvg >= 7.1)
   );
+
+  const activeCamp = save.activeIntlCallup;
+  const isNationalDuty = Boolean(activeCamp && save.player.injuryWeeks === 0);
+  const activeIntlFixture =
+    activeCamp?.fixtures?.[activeCamp.currentFixtureIndex] ?? activeCamp?.fixtures?.[0];
+
   const firstSponsorId = save.activeSponsors?.[0]?.brandId;
   const firstSponsorBrand = firstSponsorId
     ? SPONSOR_BRANDS.find((b) => b.id === firstSponsorId)?.name
     : undefined;
 
-  const ctx: OffPitchTemplateContext = {
+  return {
     clubName: club.name,
     ovr: save.player.ovr,
     wageWeekly: save.contract.wageWeekly,
@@ -10407,50 +11652,35 @@ export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEv
     hasRumorOrOffer,
     lastMatchLost,
     isUserCaptain: Boolean(save.player.isClubCaptain),
+    isNationalDuty,
+    nationalTeamName: activeCamp?.teamNameTh,
+    intlTournamentName: activeCamp?.tournamentNameTh,
+    nextIntlOpponentName: activeIntlFixture?.opponentNameTh,
+    hasTransferRumors: hasRumorOrOffer,
+    isTransferWindowOpen: Boolean(save.transferWindowOpen),
+    rumorClubName,
+    isHotForm,
+    recentGoals,
+    lastRating,
+    lastMotm,
+    morale: save.player.morale,
+    reputation: save.player.reputation ?? 10,
+    playerAge: save.player.age,
+    careerApps: save.player.careerApps,
     attackerMate,
     youthMate,
     captainMate,
     peerMate,
     rivalMate,
   };
+}
 
-  const ownedTiers = new Set((save.player.ownedAssets || []).map((a) => a.tier));
-  const unlockedVipTemplates = VIP_ASSET_OFF_PITCH_TEMPLATES.filter((v) =>
-    ownedTiers.has(v.requiredTier)
-  ).map((v) => v.template);
-
-  const count = Math.random() < 0.65 ? 5 : 4;
-  const shuffledPool = [...OFF_PITCH_TEMPLATES].sort(() => Math.random() - 0.5);
-
-  const pickDistinctScenes = (pool: OffPitchTemplate[], needed: number): OffPitchTemplate[] => {
-    const chosen: OffPitchTemplate[] = [];
-    const seenScenes = new Set<OffPitchSceneVariant>();
-    for (const tpl of pool) {
-      if (chosen.length >= needed) break;
-      if (!seenScenes.has(tpl.sceneVariant)) {
-        chosen.push(tpl);
-        seenScenes.add(tpl.sceneVariant);
-      }
-    }
-    for (const tpl of pool) {
-      if (chosen.length >= needed) break;
-      if (!chosen.some((c) => c.key === tpl.key)) {
-        chosen.push(tpl);
-      }
-    }
-    return chosen;
-  };
-
-  let picked: OffPitchTemplate[] = [];
-  if (unlockedVipTemplates.length > 0 && Math.random() < 0.72) {
-    const vipChosen =
-      unlockedVipTemplates[Math.floor(Math.random() * unlockedVipTemplates.length)];
-    const standardRest = pickDistinctScenes(shuffledPool, count - 1);
-    picked = [vipChosen, ...standardRest].sort(() => Math.random() - 0.5);
-  } else {
-    picked = pickDistinctScenes(shuffledPool, count);
-  }
-
+function materializeOffPitchEvent(
+  save: CareerSave,
+  tpl: OffPitchTemplate,
+  ctx: OffPitchTemplateContext,
+  idx: number
+): WeeklyOffPitchEvent {
   const capRelGain = (val: number) =>
     val > 0 ? Math.min(2, Math.max(1, Math.round(val * 0.55))) : val;
   const capMoraleGain = (val: number) =>
@@ -10458,29 +11688,192 @@ export function generateWeeklyOffPitchEvents(save: CareerSave): WeeklyOffPitchEv
   const capBondGain = (val: number) =>
     val > 0 ? Math.min(3, Math.max(1, Math.round(val * 0.5))) : val;
 
-  return picked.map((tpl, idx) => {
-    const targetMate = tpl.getTargetTeammate?.(ctx);
-    const scaledOptions = tpl.buildOptions(ctx).map((opt) => ({
-      ...opt,
-      moraleDelta: capMoraleGain(opt.moraleDelta),
-      teammateDelta: capRelGain(opt.teammateDelta),
-      managerDelta: capRelGain(opt.managerDelta),
-      boardDelta: capRelGain(opt.boardDelta),
-      reputationDelta: capRelGain(opt.reputationDelta),
-      bondDelta: typeof opt.bondDelta === 'number' ? capBondGain(opt.bondDelta) : opt.bondDelta,
+  const targetMate = tpl.getTargetTeammate?.(ctx);
+  const scaledOptions = tpl.buildOptions(ctx).map((opt) => ({
+    ...opt,
+    moraleDelta: capMoraleGain(opt.moraleDelta),
+    teammateDelta: capRelGain(opt.teammateDelta),
+    managerDelta: capRelGain(opt.managerDelta),
+    boardDelta: capRelGain(opt.boardDelta),
+    reputationDelta: capRelGain(opt.reputationDelta),
+    bondDelta: typeof opt.bondDelta === 'number' ? capBondGain(opt.bondDelta) : opt.bondDelta,
+  }));
+
+  return {
+    id: `w_${save.season}_${save.week}_${idx}_${tpl.key}`,
+    templateKey: tpl.key,
+    dayLabel: WEEKDAY_LABELS[idx] || `วันที่ ${idx + 1}`,
+    category: tpl.category,
+    sceneVariant: tpl.sceneVariant,
+    title: tpl.title,
+    description: tpl.buildDescription(ctx),
+    options: scaledOptions,
+    targetTeammateId: targetMate?.id,
+    targetTeammateName: targetMate?.name,
+  };
+}
+
+export function generateWeeklyOffPitchEvents(
+  save: CareerSave,
+  options?: { excludeKeys?: Set<string>; targetCount?: number }
+): WeeklyOffPitchEvent[] {
+  const club = getClubById(save.contract.clubId);
+  const squad = ensureSquadBonds(
+    save.player,
+    save.clubSquad && save.clubSquad.length > 0
+      ? save.clubSquad
+      : generateClubSquad(club.id, save.player, 68)
+  );
+  const ctx = buildOffPitchContext(save, squad);
+
+  const ownedTiers = new Set((save.player.ownedAssets || []).map((a) => a.tier));
+  const unlockedVipTemplates = VIP_ASSET_OFF_PITCH_TEMPLATES.filter((v) =>
+    ownedTiers.has(v.requiredTier)
+  ).map((v) => v.template);
+
+  const recentKeys =
+    save.recentOffPitchEventKeys && save.recentOffPitchEventKeys.length > 0
+      ? save.recentOffPitchEventKeys
+      : (save.weeklyEvents ?? [])
+          .map((e) => e.templateKey ?? extractOffPitchTemplateKeyFromId(e.id))
+          .filter((k): k is string => Boolean(k));
+  const recentSet = new Set(recentKeys);
+
+  const excludeKeys = options?.excludeKeys ?? new Set<string>();
+  const eligibleBase = OFF_PITCH_TEMPLATES.filter(
+    (tpl) => !excludeKeys.has(tpl.key) && (!tpl.isEligible || tpl.isEligible(ctx))
+  );
+  const eligibleVip = unlockedVipTemplates.filter((tpl) => !excludeKeys.has(tpl.key));
+
+  const count = options?.targetCount ?? (Math.random() < 0.65 ? 5 : 4);
+  if (count <= 0) return [];
+
+  const chosen: OffPitchTemplate[] = [];
+  const chosenKeys = new Set<string>();
+  const seenScenes = new Set<OffPitchSceneVariant>();
+
+  const takeFromPool = (pool: OffPitchTemplate[], maxToAdd: number) => {
+    if (maxToAdd <= 0) return;
+    const ordered = orderTemplatesByFreshness(pool, recentKeys);
+    let added = 0;
+
+    // Pass 1: fresh (not in cooldown) + unseen scene
+    for (const tpl of ordered) {
+      if (added >= maxToAdd || chosen.length >= count) break;
+      if (chosenKeys.has(tpl.key) || recentSet.has(tpl.key)) continue;
+      if (!seenScenes.has(tpl.sceneVariant)) {
+        chosen.push(tpl);
+        chosenKeys.add(tpl.key);
+        seenScenes.add(tpl.sceneVariant);
+        added++;
+      }
+    }
+
+    // Pass 2: fresh (not in cooldown), any scene
+    for (const tpl of ordered) {
+      if (added >= maxToAdd || chosen.length >= count) break;
+      if (chosenKeys.has(tpl.key) || recentSet.has(tpl.key)) continue;
+      chosen.push(tpl);
+      chosenKeys.add(tpl.key);
+      seenScenes.add(tpl.sceneVariant);
+      added++;
+    }
+
+    // Pass 3: fallback to least-recently-seen eligible templates if fresh pool is exhausted
+    for (const tpl of ordered) {
+      if (added >= maxToAdd || chosen.length >= count) break;
+      if (chosenKeys.has(tpl.key)) continue;
+      if (!seenScenes.has(tpl.sceneVariant)) {
+        chosen.push(tpl);
+        chosenKeys.add(tpl.key);
+        seenScenes.add(tpl.sceneVariant);
+        added++;
+      }
+    }
+    for (const tpl of ordered) {
+      if (added >= maxToAdd || chosen.length >= count) break;
+      if (chosenKeys.has(tpl.key)) continue;
+      chosen.push(tpl);
+      chosenKeys.add(tpl.key);
+      seenScenes.add(tpl.sceneVariant);
+      added++;
+    }
+  };
+
+  if (ctx.isNationalDuty) {
+    const ntPool = eligibleBase.filter((tpl) => tpl.contextTag === 'national_duty');
+    const ntTarget = Math.min(count >= 5 ? 3 : 2, ntPool.length);
+    takeFromPool(ntPool, ntTarget);
+  }
+
+  if ((ctx.hasTransferRumors || ctx.isTransferWindowOpen) && chosen.length < count) {
+    const trPool = eligibleBase.filter((tpl) => tpl.contextTag === 'transfer_rumors');
+    const trTarget = ctx.hasTransferRumors ? (ctx.isNationalDuty ? 1 : 2) : 1;
+    takeFromPool(trPool, Math.min(trTarget, count - chosen.length));
+  }
+
+  if (ctx.isHotForm && chosen.length < count) {
+    const hfPool = eligibleBase.filter((tpl) => tpl.contextTag === 'hot_form');
+    const hfTarget = !ctx.isNationalDuty && !ctx.hasTransferRumors ? 2 : 1;
+    takeFromPool(hfPool, Math.min(hfTarget, count - chosen.length));
+  }
+
+  if (eligibleVip.length > 0 && chosen.length < count && Math.random() < 0.72) {
+    const freshVip = eligibleVip.filter((v) => !recentSet.has(v.key));
+    takeFromPool(freshVip.length > 0 ? freshVip : eligibleVip, 1);
+  }
+
+  if (chosen.length < count) {
+    const generalPool = eligibleBase.filter((tpl) => (tpl.contextTag ?? 'general') === 'general');
+    takeFromPool(generalPool, count - chosen.length);
+  }
+
+  if (chosen.length < count) {
+    takeFromPool(eligibleBase, count - chosen.length);
+  }
+
+  const orderedPicked = [...chosen].sort(() => Math.random() - 0.5);
+  return orderedPicked.map((tpl, idx) => materializeOffPitchEvent(save, tpl, ctx, idx));
+}
+
+function refreshWeeklyOffPitchEvents(
+  save: CareerSave,
+  options?: { preserveResolved?: boolean }
+): CareerSave {
+  const existingEvents = save.weeklyEvents ?? [];
+  const resolved = options?.preserveResolved
+    ? existingEvents.filter((e) => Boolean(e.outcome))
+    : [];
+
+  if (resolved.length > 0 && resolved.length < existingEvents.length) {
+    const excludeKeys = new Set(
+      resolved
+        .map((e) => e.templateKey ?? extractOffPitchTemplateKeyFromId(e.id))
+        .filter((k): k is string => Boolean(k))
+    );
+    const needed = existingEvents.length - resolved.length;
+    const replacementTail = generateWeeklyOffPitchEvents(save, {
+      excludeKeys,
+      targetCount: needed,
+    });
+    const combined = [...resolved, ...replacementTail].map((ev, idx) => ({
+      ...ev,
+      dayLabel: WEEKDAY_LABELS[idx] || `วันที่ ${idx + 1}`,
+      id: ev.outcome ? ev.id : `w_${save.season}_${save.week}_${idx}_${ev.templateKey ?? idx}`,
     }));
     return {
-      id: `w_${save.season}_${save.week}_${idx}_${tpl.key}`,
-      dayLabel: WEEKDAY_LABELS[idx] || `วันที่ ${idx + 1}`,
-      category: tpl.category,
-      sceneVariant: tpl.sceneVariant,
-      title: tpl.title,
-      description: tpl.buildDescription(ctx),
-      options: scaledOptions,
-      targetTeammateId: targetMate?.id,
-      targetTeammateName: targetMate?.name,
+      ...save,
+      weeklyEvents: combined,
+      recentOffPitchEventKeys: recordRecentOffPitchKeys(save.recentOffPitchEventKeys, replacementTail),
     };
-  });
+  }
+
+  const nextEvents = generateWeeklyOffPitchEvents(save);
+  return {
+    ...save,
+    weeklyEvents: nextEvents,
+    recentOffPitchEventKeys: recordRecentOffPitchKeys(save.recentOffPitchEventKeys, nextEvents),
+  };
 }
 
 export function resolveWeeklyOffPitchEvent(
@@ -12078,15 +13471,14 @@ export function acceptTransferOffer(save: CareerSave, offer: TransferOffer): Car
     [club.id]: save.clubRecordsByClub?.[club.id] ?? generateClubRecordBook(club.id, nextPlayer.name),
   };
 
-  let readySave: CareerSave = {
+  let readySave: CareerSave = refreshWeeklyOffPitchEvents({
     ...transferredSave,
     clubStatsByClub: nextClubStatsByClub,
     clubRecordsByClub: nextClubRecordsByClub,
-    weeklyEvents: generateWeeklyOffPitchEvents(transferredSave),
     miniObjective: wasFreeAgent
       ? generateMiniObjective(transferredSave)
       : save.miniObjective ?? generateMiniObjective(transferredSave),
-  };
+  });
 
   if (!wasFreeAgent) {
     readySave = syncEuropeanCompetitionsToWeek(readySave, nextWeekClamped);
@@ -15111,7 +16503,7 @@ export function acceptNationalTeamCallup(save: CareerSave): CareerSave {
   };
   const prevIntl = save.player.intlCareer ?? createEmptyIntlCareer();
   const nextTrust = clamp((prevIntl.coachTrust ?? 70) + 3, 10, 100);
-  return {
+  const nextSave: CareerSave = {
     ...save,
     player: {
       ...save.player,
@@ -15124,6 +16516,10 @@ export function acceptNationalTeamCallup(save: CareerSave): CareerSave {
     lastIntlTournamentSnapshot: acceptedCamp,
     lastIntlCampResult: null,
   };
+  const hasNtEvent = (nextSave.weeklyEvents ?? []).some((e) =>
+    (e.templateKey ?? extractOffPitchTemplateKeyFromId(e.id) ?? '').startsWith('nt_')
+  );
+  return hasNtEvent ? nextSave : refreshWeeklyOffPitchEvents(nextSave, { preserveResolved: true });
 }
 
 export function declineNationalTeamCallup(save: CareerSave): CareerSave {
@@ -15131,7 +16527,7 @@ export function declineNationalTeamCallup(save: CareerSave): CareerSave {
   const camp = save.activeIntlCallup;
   const prevIntl = save.player.intlCareer ?? createEmptyIntlCareer();
   const nextTrust = clamp((prevIntl.coachTrust ?? 70) - 8, 10, 100);
-  return {
+  const nextSave: CareerSave = {
     ...save,
     player: {
       ...save.player,
@@ -15153,6 +16549,14 @@ export function declineNationalTeamCallup(save: CareerSave): CareerSave {
       ...save.careerLogs,
     ].slice(0, 60),
   };
+  const hasPendingNtEvent = (nextSave.weeklyEvents ?? []).some(
+    (e) =>
+      !e.outcome &&
+      (e.templateKey ?? extractOffPitchTemplateKeyFromId(e.id) ?? '').startsWith('nt_')
+  );
+  return hasPendingNtEvent
+    ? refreshWeeklyOffPitchEvents(nextSave, { preserveResolved: true })
+    : nextSave;
 }
 
 export function prepareNationalTeamLiveMatch(save: CareerSave): LiveMatchPlan | null {

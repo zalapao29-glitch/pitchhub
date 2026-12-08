@@ -1,5 +1,6 @@
 // Verified real club crest/logo URLs across world leagues (falls back to SVG crest if unavailable or load error)
 import { LEGACY_CLUB_ID_MAP } from './clubs';
+import { getNationalTeamCrestUrl } from './nationalCrests';
 
 export const CLUB_LOGO_URLS: Record<string, string> = {
   "arg_t1_ajr": "https://a.espncdn.com/i/teamlogos/soccer/500/3.png",
@@ -451,7 +452,10 @@ export const CLUB_LOGO_URLS: Record<string, string> = {
 };
 
 export function getClubLogoUrl(clubId: string): string | undefined {
-  if (!clubId || clubId.startsWith('nt_')) return undefined;
+  if (!clubId) return undefined;
+  if (clubId.startsWith('nt_')) {
+    return getNationalTeamCrestUrl(clubId);
+  }
   const direct = CLUB_LOGO_URLS[clubId];
   if (direct) return direct;
   const legacyTarget = LEGACY_CLUB_ID_MAP[clubId];
