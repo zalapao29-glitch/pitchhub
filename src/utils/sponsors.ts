@@ -10,6 +10,39 @@ import {
   SponsorTerminatedItem,
 } from '../types/game';
 
+export const MAX_SPONSOR_SLOTS = 6;
+
+export const SPONSOR_SLOT_TIERS: { slots: number; minRep: number; labelTh: string }[] = [
+  { slots: 1, minRep: 0, labelTh: '0–19' },
+  { slots: 2, minRep: 20, labelTh: '20–39' },
+  { slots: 3, minRep: 40, labelTh: '40–59' },
+  { slots: 4, minRep: 60, labelTh: '60–74' },
+  { slots: 5, minRep: 75, labelTh: '75–89' },
+  { slots: 6, minRep: 90, labelTh: '90–100' },
+];
+
+export function getMaxSponsorSlots(reputation: number): number {
+  const rep = Math.max(0, Math.min(100, Math.round(reputation)));
+  if (rep >= 90) return 6;
+  if (rep >= 75) return 5;
+  if (rep >= 60) return 4;
+  if (rep >= 40) return 3;
+  if (rep >= 20) return 2;
+  return 1;
+}
+
+export function getNextSponsorSlotUnlock(
+  reputation: number
+): { nextSlots: number; requiredRep: number } | null {
+  const rep = Math.max(0, Math.min(100, Math.round(reputation)));
+  for (const tier of SPONSOR_SLOT_TIERS) {
+    if (rep < tier.minRep) {
+      return { nextSlots: tier.slots, requiredRep: tier.minRep };
+    }
+  }
+  return null;
+}
+
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
@@ -60,6 +93,7 @@ export interface SponsorEligibilityResult {
   missingReasons: string[];
   existingInCategory?: ActiveSponsorContract;
   alreadySigned: boolean;
+  slotsFull: boolean;
 }
 
 export function evaluateSponsorEligibility(
@@ -71,6 +105,7 @@ export function evaluateSponsorEligibility(
   const repDiscountApplied = hasLuxurySponsorHalo(player);
   const effectiveRepReq = getEffectiveSponsorRepReq(brand, player);
   const playerRep = player.reputation ?? 40;
+  const maxSlots = getMaxSponsorSlots(playerRep);
   const { avgRating, ratedMatches } = getPlayerRecentFormRating(player);
   const existingInCategory = activeSponsors.find((c) => c.category === brand.category);
   const alreadySigned = activeSponsors.some((c) => c.brandId === brand.id);
@@ -101,24 +136,31 @@ export function evaluateSponsorEligibility(
     missingReasons,
     existingInCategory,
     alreadySigned,
+    slotsFull: activeSponsors.length >= maxSlots,
   };
 }
 
 export interface SponsorPortfolioSummary {
   activeCount: number;
   maxSlots: number;
+  absoluteMaxSlots: number;
+  nextSlotUnlock: { nextSlots: number; requiredRep: number } | null;
   weeklyRetainerTotal: number;
   weeklyRepTotal: number;
   lifetimeSponsorEarnings: number;
   activeWithWarnings: number;
   sportswearContract?: ActiveSponsorContract;
   lifestyleContract?: ActiveSponsorContract;
+  automotiveTechContract?: ActiveSponsorContract;
 }
 
 export function getSponsorPortfolioSummary(save: CareerSave): SponsorPortfolioSummary {
   const active = save.activeSponsors || [];
+  const playerRep = save.player.reputation ?? 40;
+  const maxSlots = getMaxSponsorSlots(playerRep);
+  const nextSlotUnlock = getNextSponsorSlotUnlock(playerRep);
   let weeklyRetainerTotal = 0;
-  let weeklyRepTotal = 0;
+  let rawWeeklyRepTotal = 0;
   let lifetimeSponsorEarnings = 0;
   let activeWithWarnings = 0;
 
@@ -126,7 +168,7 @@ export function getSponsorPortfolioSummary(save: CareerSave): SponsorPortfolioSu
     const def = getSponsorBrandById(c.brandId);
     if (def) {
       weeklyRetainerTotal += def.weeklyRetainer;
-      weeklyRepTotal += def.weeklyRepGain;
+      rawWeeklyRepTotal += def.weeklyRepGain;
     }
     lifetimeSponsorEarnings += c.totalEarned;
     if (c.warningsCount > 0) activeWithWarnings += 1;
@@ -134,25 +176,28 @@ export function getSponsorPortfolioSummary(save: CareerSave): SponsorPortfolioSu
 
   return {
     activeCount: active.length,
-    maxSlots: 2,
+    maxSlots,
+    absoluteMaxSlots: MAX_SPONSOR_SLOTS,
+    nextSlotUnlock,
     weeklyRetainerTotal,
-    weeklyRepTotal,
+    weeklyRepTotal: Math.min(4, rawWeeklyRepTotal),
     lifetimeSponsorEarnings,
     activeWithWarnings,
     sportswearContract: active.find((c) => c.category === 'sportswear'),
     lifestyleContract: active.find((c) => c.category === 'lifestyle'),
+    automotiveTechContract: active.find((c) => c.category === 'automotive_tech'),
   };
 }
 
 export function sanitizeActiveSponsors(raw?: ActiveSponsorContract[]): ActiveSponsorContract[] {
   if (!Array.isArray(raw)) return [];
-  const seenCategories = new Set<string>();
+  const seenBrands = new Set<string>();
   const cleaned: ActiveSponsorContract[] = [];
   for (const item of raw) {
     if (!item || typeof item.brandId !== 'string') continue;
     const def = getSponsorBrandById(item.brandId);
-    if (!def || seenCategories.has(def.category)) continue;
-    seenCategories.add(def.category);
+    if (!def || seenBrands.has(def.id)) continue;
+    seenBrands.add(def.id);
     const rawWarnings = Math.max(0, item.warningsCount || 0);
     const rawRedStrikes = Math.max(0, item.redCardStrikes || 0);
     const needsDisciplineCleanup =
@@ -176,7 +221,7 @@ export function sanitizeActiveSponsors(raw?: ActiveSponsorContract[]): ActiveSpo
           : item.lastWarningText,
       totalEarned: Math.max(0, item.totalEarned || 0),
     });
-    if (cleaned.length >= 2) break;
+    if (cleaned.length >= MAX_SPONSOR_SLOTS) break;
   }
   return cleaned;
 }
@@ -184,7 +229,7 @@ export function sanitizeActiveSponsors(raw?: ActiveSponsorContract[]): ActiveSpo
 export function signSponsorContract(
   save: CareerSave,
   brandId: string,
-  options?: { replaceExisting?: boolean }
+  options?: { replaceExisting?: boolean; replaceBrandId?: string }
 ):
   | { ok: true; nextSave: CareerSave; brand: SponsorBrandDef; replacedBrand?: SponsorBrandDef }
   | { ok: false; error: string } {
@@ -204,25 +249,40 @@ export function signSponsorContract(
     };
   }
 
+  const playerRep = save.player.reputation ?? 40;
+  const maxSlots = getMaxSponsorSlots(playerRep);
   const currentActive = save.activeSponsors || [];
   let replacedBrand: SponsorBrandDef | undefined;
   let nextActive = [...currentActive];
 
-  if (check.existingInCategory) {
-    if (!options?.replaceExisting) {
-      return {
-        ok: false,
-        error: `คุณมีสปอนเซอร์หมวด "${brand.categoryLabelTh}" อยู่แล้ว กรุณายกเลิกหรือกดเปลี่ยนสัญญา`,
-      };
+  if (options?.replaceBrandId) {
+    const target = nextActive.find((c) => c.brandId === options.replaceBrandId);
+    if (!target) {
+      return { ok: false, error: 'ไม่พบสัญญาเดิมที่ต้องการสลับออก' };
     }
-    replacedBrand = getSponsorBrandById(check.existingInCategory.brandId);
-    nextActive = nextActive.filter((c) => c.category !== brand.category);
+    replacedBrand = getSponsorBrandById(target.brandId);
+    nextActive = nextActive.filter((c) => c.brandId !== options.replaceBrandId);
+  } else if (nextActive.length >= maxSlots && options?.replaceExisting) {
+    const fallbackTarget =
+      nextActive.find((c) => c.category === brand.category) ??
+      [...nextActive].sort((a, b) => {
+        const retA = getSponsorBrandById(a.brandId)?.weeklyRetainer ?? 0;
+        const retB = getSponsorBrandById(b.brandId)?.weeklyRetainer ?? 0;
+        return retA - retB;
+      })[0];
+    if (fallbackTarget) {
+      replacedBrand = getSponsorBrandById(fallbackTarget.brandId);
+      nextActive = nextActive.filter((c) => c.brandId !== fallbackTarget.brandId);
+    }
   }
 
-  if (nextActive.length >= 2) {
+  if (nextActive.length >= maxSlots) {
+    const nextUnlock = getNextSponsorSlotUnlock(playerRep);
     return {
       ok: false,
-      error: 'ถือสัญญาสปอนเซอร์พร้อมกันได้สูงสุด 2 หมวด (อุปกรณ์กีฬา 1 + ไลฟ์สไตล์ 1)',
+      error: nextUnlock
+        ? `สล็อตสัญญาเต็ม (${nextActive.length}/${maxSlots}) · เพิ่มชื่อเสียงเป็น ${nextUnlock.requiredRep}+ เพื่อปลดล็อก ${nextUnlock.nextSlots} สล็อต หรือเลือกสลับสัญญาเดิม`
+        : `ถือสัญญาครบสูงสุด ${maxSlots}/${MAX_SPONSOR_SLOTS} สล็อตแล้ว · ยกเลิกหรือสลับสัญญาเดิมเพื่อเซ็นแบรนด์ใหม่`,
     };
   }
 
@@ -246,7 +306,7 @@ export function signSponsorContract(
       week: save.week,
       type: 'SPONSOR' as const,
       text: replacedBrand
-        ? `เปลี่ยนสปอนเซอร์หมวด${brand.categoryLabelTh}จาก ${replacedBrand.name} เป็น ${brand.name} (€${brand.weeklyRetainer.toLocaleString()}/สัปดาห์)`
+        ? `สลับสปอนเซอร์จาก ${replacedBrand.name} มาเซ็นสัญญากับ ${brand.name} (€${brand.weeklyRetainer.toLocaleString()}/สัปดาห์)`
         : `เซ็นสัญญาสปอนเซอร์ส่วนตัวกับ ${brand.name} (€${brand.weeklyRetainer.toLocaleString()}/สัปดาห์ · โบนัสยิง €${brand.goalBonus.toLocaleString()})`,
     },
     ...save.careerLogs,
@@ -322,7 +382,7 @@ export function applySponsorWeeklyTick(save: CareerSave): {
     };
   });
 
-  const cappedWeeklyRepGain = Math.min(2, weeklyRepGain);
+  const cappedWeeklyRepGain = Math.min(4, weeklyRepGain);
   if (weeklyRetainerPaid === 0 && cappedWeeklyRepGain === 0) {
     return { nextSave: save, weeklyRetainerPaid: 0, weeklyRepGain: 0 };
   }
@@ -395,6 +455,8 @@ export function evaluateSponsorPostMatch(
   save: CareerSave,
   opts: {
     playerGoals: number;
+    playerAssists?: number;
+    cleanSheet?: boolean;
     motm: boolean;
     rating: number;
     hasRedCard: boolean;
@@ -418,6 +480,8 @@ export function evaluateSponsorPostMatch(
         weeklyRetainerPaid,
         weeklyRepGain,
         goalBonusPaid: 0,
+        assistBonusPaid: 0,
+        cleanSheetBonusPaid: 0,
         motmBonusPaid: 0,
         titleBonusPaid,
         totalCashEarned: weeklyRetainerPaid + titleBonusPaid,
@@ -428,6 +492,8 @@ export function evaluateSponsorPostMatch(
   }
 
   let goalBonusPaid = 0;
+  let assistBonusPaid = 0;
+  let cleanSheetBonusPaid = 0;
   let motmBonusPaid = 0;
   const warningsIssued: SponsorMatchWarningItem[] = [];
   const terminatedBrands: SponsorTerminatedItem[] = [];
@@ -439,10 +505,14 @@ export function evaluateSponsorPostMatch(
     if (!brand) continue;
 
     const matchGoalPay = Math.max(0, opts.playerGoals) * brand.goalBonus;
+    const matchAssistPay = Math.max(0, opts.playerAssists ?? 0) * (brand.assistBonus ?? 0);
+    const matchCleanSheetPay = opts.cleanSheet ? brand.cleanSheetBonus ?? 0 : 0;
     const matchMotmPay = opts.motm ? brand.motmBonus : 0;
-    const matchPay = matchGoalPay + matchMotmPay;
+    const matchPay = matchGoalPay + matchAssistPay + matchCleanSheetPay + matchMotmPay;
 
     goalBonusPaid += matchGoalPay;
+    assistBonusPaid += matchAssistPay;
+    cleanSheetBonusPaid += matchCleanSheetPay;
     motmBonusPaid += matchMotmPay;
 
     const needsCleanup =
@@ -558,7 +628,7 @@ export function evaluateSponsorPostMatch(
     }
   }
 
-  const totalMatchPay = goalBonusPaid + motmBonusPaid;
+  const totalMatchPay = goalBonusPaid + assistBonusPaid + cleanSheetBonusPaid + motmBonusPaid;
   const repPenalty = terminatedBrands.length * 2;
   const nextRep =
     repPenalty > 0
@@ -583,6 +653,8 @@ export function evaluateSponsorPostMatch(
       weeklyRetainerPaid,
       weeklyRepGain,
       goalBonusPaid,
+      assistBonusPaid,
+      cleanSheetBonusPaid,
       motmBonusPaid,
       titleBonusPaid,
       totalCashEarned: weeklyRetainerPaid + totalMatchPay + titleBonusPaid,

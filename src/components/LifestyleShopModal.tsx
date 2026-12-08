@@ -21,6 +21,7 @@ import {
 } from '../types/game';
 import {
   LIFESTYLE_SHOP_ITEMS,
+  getMaxSponsorSlots,
   getLongevitySummary,
   getPersonalStaffSummary,
   getPlayerMaxPlayingAge,
@@ -38,6 +39,7 @@ interface LifestyleShopModalProps {
   player: PlayerProfile;
   bankBalance: number;
   activeSponsorCount?: number;
+  maxSponsorSlots?: number;
   investmentsCount?: number;
   hasPendingInvestmentEvent?: boolean;
   initialCategory?: 'all' | ShopItemCategory;
@@ -121,6 +123,7 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
   player,
   bankBalance,
   activeSponsorCount = 0,
+  maxSponsorSlots,
   investmentsCount = 0,
   hasPendingInvestmentEvent = false,
   initialCategory = 'equipment',
@@ -237,7 +240,10 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
                 className="min-h-[44px] px-3.5 py-2 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/50 text-xs font-bold text-amber-200 cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
               >
                 <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span>สปอนเซอร์ ({activeSponsorCount}/2)</span>
+                <span>
+                  สปอนเซอร์ ({activeSponsorCount}/
+                  {maxSponsorSlots ?? getMaxSponsorSlots(player.reputation ?? 40)})
+                </span>
               </button>
             )}
             <button

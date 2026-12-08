@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Award,
   Car,
   CheckCircle2,
   Crown,
   Flame,
+  Lock,
   ShieldAlert,
   Sparkles,
   TrendingUp,
@@ -19,7 +21,9 @@ import {
   SponsorCategory,
 } from '../types/game';
 import {
+  MAX_SPONSOR_SLOTS,
   SPONSOR_BRANDS,
+  SPONSOR_SLOT_TIERS,
   evaluateSponsorEligibility,
   getSponsorBrandById,
   getSponsorPortfolioSummary,
@@ -31,7 +35,8 @@ interface SponsorsPanelProps {
   save: CareerSave;
   onSignSponsor: (
     brandId: string,
-    replaceExisting: boolean
+    replaceExisting: boolean,
+    replaceBrandId?: string
   ) => { ok: true; message: string } | { ok: false; error: string };
   onTerminateSponsor: (
     brandId: string
@@ -45,6 +50,10 @@ const TIER_LABEL_CLASS: Record<SponsorBrandDef['tier'], string> = {
   global_elite: 'text-amber-300',
 };
 
+function formatCompactMoney(amount: number): string {
+  return `€${amount.toLocaleString()}`;
+}
+
 export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
   save,
   onSignSponsor,
@@ -52,7 +61,9 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
   onOpenShop,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | SponsorCategory>('all');
+  const [onlyEligible, setOnlyEligible] = useState(false);
   const [confirmDropId, setConfirmDropId] = useState<string | null>(null);
+  const [swapTargetBrandId, setSwapTargetBrandId] = useState<string | null>(null);
   const [panelNotice, setPanelNotice] = useState<{
     tone: 'emerald' | 'rose' | 'amber';
     text: string;
@@ -61,20 +72,53 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
   const summary = useMemo(() => getSponsorPortfolioSummary(save), [save]);
   const luxuryHalo = useMemo(() => hasLuxurySponsorHalo(save.player), [save.player]);
   const playerRep = save.player.reputation ?? 40;
+  const activeContracts = save.activeSponsors || [];
+
+  const categoryCounts = useMemo(() => {
+    let sportswear = 0;
+    let lifestyle = 0;
+    let automotiveTech = 0;
+    let readyCount = 0;
+    for (const b of SPONSOR_BRANDS) {
+      if (b.category === 'sportswear') sportswear += 1;
+      else if (b.category === 'lifestyle') lifestyle += 1;
+      else automotiveTech += 1;
+      const check = evaluateSponsorEligibility(save, b);
+      if (check.eligible && !check.alreadySigned) readyCount += 1;
+    }
+    return {
+      all: SPONSOR_BRANDS.length,
+      sportswear,
+      lifestyle,
+      automotive_tech: automotiveTech,
+      readyCount,
+    };
+  }, [save]);
 
   const filteredBrands = useMemo(() => {
-    const list =
+    const base =
       categoryFilter === 'all'
         ? SPONSOR_BRANDS
         : SPONSOR_BRANDS.filter((b) => b.category === categoryFilter);
+    const list = onlyEligible
+      ? base.filter((b) => {
+          const check = evaluateSponsorEligibility(save, b);
+          return check.eligible && !check.alreadySigned;
+        })
+      : base;
     return [...list].sort((a, b) => a.minReputation - b.minReputation);
-  }, [categoryFilter]);
+  }, [categoryFilter, onlyEligible, save]);
 
-  const handleSign = (brand: SponsorBrandDef, replaceExisting: boolean) => {
-    const res = onSignSponsor(brand.id, replaceExisting);
+  const handleSign = (
+    brand: SponsorBrandDef,
+    replaceExisting: boolean,
+    replaceBrandId?: string
+  ) => {
+    const res = onSignSponsor(brand.id, replaceExisting, replaceBrandId);
     if (res.ok) {
       setPanelNotice({ tone: 'emerald', text: res.message });
       setConfirmDropId(null);
+      setSwapTargetBrandId(null);
     } else {
       setPanelNotice({ tone: 'rose', text: res.error });
     }
@@ -85,57 +129,34 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
     if (res.ok) {
       setPanelNotice({ tone: 'amber', text: res.message });
       setConfirmDropId(null);
+      setSwapTargetBrandId(null);
     } else {
       setPanelNotice({ tone: 'rose', text: res.error });
     }
   };
 
-  const renderSlotCard = (
-    slotCategory: SponsorCategory,
-    slotTitle: string,
-    contract?: ActiveSponsorContract
-  ) => {
-    const brand = contract ? getSponsorBrandById(contract.brandId) : undefined;
-    if (!contract || !brand) {
-      return (
-        <div className="bg-[#0E151D] border border-dashed border-slate-700/80 rounded-xl p-4 sm:p-5 flex flex-col justify-between gap-3">
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              สล็อตหมวด · {slotTitle}
-            </div>
-            <div className="text-sm font-bold text-slate-200">ยังไม่มีแบรนด์สปอนเซอร์ในหมวดนี้</div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              เลือกแบรนด์ที่ผ่านเงื่อนไขชื่อเสียงและฟอร์มการเล่นจากคลังด้านล่างเพื่อรับรายได้รายสัปดาห์และโบนัสหลังเกม
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setCategoryFilter(slotCategory)}
-            className="self-start min-h-[40px] px-3.5 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-xs font-semibold text-emerald-300 cursor-pointer"
-          >
-            ดูแบรนด์หมวด{slotTitle}
-          </button>
-        </div>
-      );
-    }
+  const renderActiveContractCard = (contract: ActiveSponsorContract) => {
+    const brand = getSponsorBrandById(contract.brandId);
+    if (!brand) return null;
 
     const warningRatio = contract.warningsCount / Math.max(1, brand.maxWarnings);
     const isConfirming = confirmDropId === brand.id;
 
     return (
       <div
-        className={`bg-[#0E151D] border rounded-xl p-4 sm:p-5 space-y-3.5 flex flex-col justify-between ${
+        key={contract.brandId}
+        className={`bg-[#0E151D] border rounded-xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 ${
           contract.warningsCount >= brand.maxWarnings
             ? 'border-rose-500/70'
             : contract.warningsCount > 0
             ? 'border-amber-400/60'
-            : 'border-emerald-500/45'
+            : 'border-emerald-500/40'
         }`}
       >
-        <div className="space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <SponsorBrandBadge brand={brand} size={48} />
+        <div className="space-y-2.5">
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <SponsorBrandBadge brand={brand} size={42} />
               <div className="min-w-0">
                 <div className="text-[11px] text-slate-400 truncate">
                   {brand.categoryLabelTh} ·{' '}
@@ -143,17 +164,17 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
                     {brand.tierLabelTh}
                   </span>
                 </div>
-                <h4 className="text-base font-bold text-white truncate">{brand.name}</h4>
+                <h4 className="text-sm sm:text-base font-bold text-white truncate">{brand.name}</h4>
                 <div className="text-[11px] text-slate-400 font-mono-num">
-                  เซ็นสัญญา S{contract.signedSeason}·W{contract.signedWeek} · สะสม €
-                  {contract.totalEarned.toLocaleString()}
+                  S{contract.signedSeason}·W{contract.signedWeek} · สะสม{' '}
+                  {formatCompactMoney(contract.totalEarned)}
                 </div>
               </div>
             </div>
 
             <div className="text-right shrink-0">
-              <div className="font-mono-num text-sm font-bold text-emerald-400">
-                +€{brand.weeklyRetainer.toLocaleString()}/W
+              <div className="font-mono-num text-xs sm:text-sm font-bold text-emerald-400">
+                +{formatCompactMoney(brand.weeklyRetainer)}/W
               </div>
               {brand.weeklyRepGain > 0 && (
                 <div className="font-mono-num text-[11px] text-amber-300">
@@ -163,34 +184,46 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 text-xs font-mono-num">
-            <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-2">
-              <span className="text-[10px] text-slate-400 block">โบนัสยิงประตู</span>
-              <span className="font-bold text-white">+€{brand.goalBonus.toLocaleString()}</span>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] font-mono-num">
+            <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2 py-1.5">
+              <span className="text-[10px] text-slate-400 block">ยิง / แอสซิสต์</span>
+              <span className="font-bold text-white">
+                +{formatCompactMoney(brand.goalBonus)} / +{formatCompactMoney(brand.assistBonus ?? 0)}
+              </span>
             </div>
-            <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-2">
-              <span className="text-[10px] text-slate-400 block">โบนัส MOTM</span>
-              <span className="font-bold text-amber-300">+€{brand.motmBonus.toLocaleString()}</span>
+            <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2 py-1.5">
+              <span className="text-[10px] text-slate-400 block">คลีนชีต</span>
+              <span className="font-bold text-sky-300">
+                {(brand.cleanSheetBonus ?? 0) > 0
+                  ? `+${formatCompactMoney(brand.cleanSheetBonus ?? 0)}`
+                  : '—'}
+              </span>
             </div>
-            <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-2">
-              <span className="text-[10px] text-slate-400 block">โบนัสแชมป์</span>
-              <span className="font-bold text-emerald-400">+€{brand.titleBonus.toLocaleString()}</span>
+            <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2 py-1.5">
+              <span className="text-[10px] text-slate-400 block">MOTM</span>
+              <span className="font-bold text-amber-300">+{formatCompactMoney(brand.motmBonus)}</span>
+            </div>
+            <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2 py-1.5">
+              <span className="text-[10px] text-slate-400 block">คว้าแชมป์</span>
+              <span className="font-bold text-emerald-400">+{formatCompactMoney(brand.titleBonus)}</span>
             </div>
           </div>
 
-          {/* Discipline & Form Warning Bar */}
-          <div className="bg-[#131C24] border border-slate-800 rounded-lg p-3 space-y-2">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-slate-300 font-medium inline-flex items-center gap-1.5">
+          {/* Discipline & Form Bar */}
+          <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-300 font-medium inline-flex items-center gap-1 min-w-0 truncate">
                 {contract.warningsCount > 0 ? (
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 ) : (
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 )}
-                สถานะวินัย &amp; เงื่อนไขฟอร์ม (ขั้นต่ำ {brand.minMatchRatingWarning.toFixed(1)})
+                <span className="truncate">
+                  ขั้นต่ำ {brand.minMatchRatingWarning.toFixed(1)} · หลีกเลี่ยงใบแดง
+                </span>
               </span>
               <span
-                className={`font-mono-num font-bold ${
+                className={`font-mono-num font-bold shrink-0 ${
                   contract.warningsCount >= brand.maxWarnings
                     ? 'text-rose-400'
                     : contract.warningsCount > 0
@@ -198,7 +231,7 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
                     : 'text-emerald-400'
                 }`}
               >
-                คำเตือน {contract.warningsCount}/{brand.maxWarnings}
+                เตือน {contract.warningsCount}/{brand.maxWarnings}
               </span>
             </div>
 
@@ -215,34 +248,30 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
               />
             </div>
 
-            {contract.lastWarningText ? (
+            {(contract.lastWarningText || contract.poorFormStreak > 0) && (
               <div className="text-[11px] text-amber-200 leading-snug">
-                ล่าสุด: {contract.lastWarningText}
-              </div>
-            ) : (
-              <div className="text-[11px] text-slate-400">
-                {contract.poorFormStreak > 0
-                  ? `ฟอร์มต่ำกว่า ${brand.minMatchRatingWarning.toFixed(1)} แล้ว 1 นัด — ระวังนัดหน้าถูกออกคำเตือน`
-                  : 'ภาพลักษณ์ยอดเยี่ยม (หลีกเลี่ยงใบแดงและเรตติ้งตกต่อเนื่องเพื่อรักษาสัญญา)'}
+                {contract.lastWarningText
+                  ? `ล่าสุด: ${contract.lastWarningText}`
+                  : `ฟอร์มต่ำกว่า ${brand.minMatchRatingWarning.toFixed(1)} แล้ว 1 นัด — ระวังนัดหน้า`}
               </div>
             )}
           </div>
         </div>
 
-        <div className="pt-1 flex items-center justify-end gap-2">
+        <div className="flex items-center justify-end gap-2">
           {isConfirming ? (
             <>
               <button
                 type="button"
                 onClick={() => handleTerminate(brand.id)}
-                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
               >
-                ยืนยันยกเลิกสัญญา
+                ยืนยันยกเลิก
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDropId(null)}
-                className="min-h-[40px] px-3 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-slate-300 text-xs font-medium cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-slate-300 text-xs font-medium cursor-pointer whitespace-nowrap"
               >
                 เก็บไว้
               </button>
@@ -251,9 +280,9 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
             <button
               type="button"
               onClick={() => setConfirmDropId(brand.id)}
-              className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#16202A] hover:bg-rose-950/45 border border-slate-700 hover:border-rose-700/60 text-slate-300 hover:text-rose-200 text-xs font-medium transition-colors cursor-pointer"
+              className="min-h-[44px] px-3.5 py-2 rounded-lg bg-[#16202A] hover:bg-rose-950/45 border border-slate-700 hover:border-rose-700/60 text-slate-300 hover:text-rose-200 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
             >
-              ยกเลิกสัญญานี้
+              ยกเลิกสัญญา
             </button>
           )}
         </div>
@@ -262,76 +291,131 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Portfolio Header & KPI Strip */}
-      <section className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
-          <div>
-            <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+      <section className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-xl font-bold text-white flex items-center gap-2">
               <Crown className="w-5 h-5 text-amber-400 shrink-0" />
-              แบรนด์สปอนเซอร์ส่วนตัว (Personal Brand &amp; Endorsements)
+              <span className="truncate">แบรนด์สปอนเซอร์ส่วนตัว</span>
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              ถือสัญญาได้สูงสุด 2 หมวดพร้อมกัน (อุปกรณ์กีฬา &amp; สตั๊ด 1 + ไลฟ์สไตล์ &amp; หรูหรา 1) เพื่อรับรายได้ประจำสัปดาห์และโบนัสผลงาน
+              ปลดล็อกสัญญาพร้อมกันได้สูงสุด <span className="font-mono-num text-slate-200 font-semibold">{MAX_SPONSOR_SLOTS}/{MAX_SPONSOR_SLOTS}</span> สล็อตตามระดับชื่อเสียง เพื่อรับรายได้รายสัปดาห์และโบนัสผลงาน
             </p>
           </div>
           {onOpenShop && (
             <button
               type="button"
               onClick={onOpenShop}
-              className="min-h-[44px] px-4 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-4 py-2 rounded-lg bg-[#16202A] hover:bg-[#1E2B38] border border-slate-700 text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center justify-center gap-1.5"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              ร้านค้าไลฟ์สไตล์ &amp; ทรัพย์สิน
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>ร้านค้าไลฟ์สไตล์ &amp; ทรัพย์สิน</span>
             </button>
           )}
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
-            <div className="text-xs text-slate-400">สัญญาที่ถืออยู่</div>
-            <div className="font-mono-num text-lg font-bold text-white mt-1">
-              {summary.activeCount}/{summary.maxSlots} หมวด
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3">
+            <div className="text-[11px] text-slate-400">สล็อตสัญญาที่ถือ</div>
+            <div className="font-mono-num text-lg font-bold text-white mt-0.5">
+              {summary.activeCount}/{summary.maxSlots}{' '}
+              <span className="text-xs font-normal text-slate-400">(สูงสุด {summary.absoluteMaxSlots})</span>
+            </div>
+            <div className="text-[11px] text-amber-300/90 mt-0.5 font-mono-num">
+              {summary.nextSlotUnlock
+                ? `Rep ${summary.nextSlotUnlock.requiredRep}+ ปลดล็อก ${summary.nextSlotUnlock.nextSlots} สล็อต`
+                : 'ปลดล็อกครบ 6/6 สล็อตแล้ว'}
             </div>
           </div>
-          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
-            <div className="text-xs text-slate-400 inline-flex items-center gap-1">
-              <Wallet className="w-3.5 h-3.5 text-emerald-400" />
-              รายได้สปอนเซอร์/สัปดาห์
+          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3">
+            <div className="text-[11px] text-slate-400 inline-flex items-center gap-1">
+              <Wallet className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              รายได้/สัปดาห์
             </div>
-            <div className="font-mono-num text-lg font-bold text-emerald-400 mt-1">
-              +€{summary.weeklyRetainerTotal.toLocaleString()}
+            <div className="font-mono-num text-lg font-bold text-emerald-400 mt-0.5">
+              +{formatCompactMoney(summary.weeklyRetainerTotal)}
             </div>
+            <div className="text-[11px] text-slate-400 mt-0.5">จ่ายอัตโนมัติทุกสัปดาห์</div>
           </div>
-          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
-            <div className="text-xs text-slate-400 inline-flex items-center gap-1">
-              <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
-              ชื่อเสียงปัจจุบัน · รับเพิ่ม
+          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3">
+            <div className="text-[11px] text-slate-400 inline-flex items-center gap-1">
+              <TrendingUp className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              ชื่อเสียง · รับเพิ่ม
             </div>
-            <div className="font-mono-num text-lg font-bold text-amber-300 mt-1">
+            <div className="font-mono-num text-lg font-bold text-amber-300 mt-0.5">
               {playerRep}/100{' '}
               <span className="text-xs text-slate-400 font-normal">
                 (+{summary.weeklyRepTotal}/W)
               </span>
             </div>
+            <div className="text-[11px] text-slate-400 mt-0.5">สะสมสูงสุด +4 Rep/สัปดาห์</div>
           </div>
-          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3.5">
-            <div className="text-xs text-slate-400 inline-flex items-center gap-1">
-              <Award className="w-3.5 h-3.5 text-sky-400" />
-              รายได้สะสมจากสปอนเซอร์
+          <div className="bg-[#0E151D] border border-slate-800 rounded-lg p-3">
+            <div className="text-[11px] text-slate-400 inline-flex items-center gap-1">
+              <Award className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              รายได้สะสมทั้งหมด
             </div>
-            <div className="font-mono-num text-lg font-bold text-sky-300 mt-1">
-              €{summary.lifetimeSponsorEarnings.toLocaleString()}
+            <div className="font-mono-num text-lg font-bold text-sky-300 mt-0.5">
+              {formatCompactMoney(summary.lifetimeSponsorEarnings)}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-0.5">
+              {summary.activeWithWarnings > 0
+                ? `มีสัญญาติดคำเตือน ${summary.activeWithWarnings} ดีล`
+                : 'วินัยปกติทุกสัญญา'}
             </div>
           </div>
         </div>
 
+        {/* Reputation-Scaled 6-Slot Progression Strip */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span className="font-semibold text-slate-300">
+              ความคืบหน้าสล็อตตามชื่อเสียง (1–6 สล็อต)
+            </span>
+            <span className="font-mono-num">
+              ปลดล็อกแล้ว {summary.maxSlots}/{MAX_SPONSOR_SLOTS} · ใช้ไป {summary.activeCount} ช่อง
+            </span>
+          </div>
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+            {SPONSOR_SLOT_TIERS.map((tier, idx) => {
+              const unlocked = playerRep >= tier.minRep;
+              const contract = activeContracts[idx];
+              const brand = contract ? getSponsorBrandById(contract.brandId) : undefined;
+              return (
+                <div
+                  key={tier.slots}
+                  className={`rounded-lg border px-2.5 py-2 text-[11px] font-mono-num ${
+                    brand
+                      ? 'bg-emerald-950/30 border-emerald-500/45 text-emerald-200'
+                      : unlocked
+                      ? 'bg-[#0E151D] border-slate-700 border-dashed text-slate-300'
+                      : 'bg-[#0B1117] border-slate-800/80 text-slate-500'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-bold">#{tier.slots}</span>
+                    {!unlocked && <Lock className="w-3 h-3 text-slate-500 shrink-0" />}
+                  </div>
+                  <div className="truncate font-semibold text-white/95 mt-0.5">
+                    {brand ? brand.shortName : unlocked ? 'ว่าง' : `Rep ${tier.minRep}+`}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {brand ? 'ใช้งานอยู่' : unlocked ? `Rep ${tier.labelTh}` : 'ล็อกอยู่'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         {luxuryHalo && (
-          <div className="rounded-lg bg-amber-500/10 border border-amber-400/35 px-3.5 py-2.5 text-xs text-amber-200 flex items-center gap-2">
+          <div className="rounded-lg bg-amber-500/10 border border-amber-400/35 px-3.5 py-2 text-xs text-amber-200 flex items-center gap-2">
             <Car className="w-4 h-4 text-amber-300 shrink-0" />
             <span>
               สิทธิพิเศษจากทรัพย์สินหรู (ซุปเปอร์คาร์/คฤหาสน์/เจ็ต): ลดเกณฑ์ชื่อเสียงที่ต้องใช้ลง{' '}
-              <strong className="font-mono-num text-amber-100">-6 แต้ม</strong> ทุกแบรนด์!
+              <strong className="font-mono-num text-amber-100">-6 แต้ม</strong> ทุกแบรนด์
             </span>
           </div>
         )}
@@ -355,39 +439,75 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
           </div>
         )}
 
-        {/* 2 Active Endorsement Slots */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {renderSlotCard('sportswear', 'อุปกรณ์กีฬา & สตั๊ด', summary.sportswearContract)}
-          {renderSlotCard('lifestyle', 'ไลฟ์สไตล์ & สินค้าหรู', summary.lifestyleContract)}
-        </div>
+        {/* Active Contracts Grid */}
+        {activeContracts.length === 0 ? (
+          <div className="bg-[#0E151D] border border-dashed border-slate-700/80 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div>
+              <div className="text-sm font-bold text-slate-200">
+                ยังไม่มีสัญญาสปอนเซอร์ (ว่าง {summary.maxSlots}/{summary.maxSlots} ช่องที่ปลดล็อกแล้ว)
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                เลือกแบรนด์ที่ผ่านเกณฑ์ด้านล่างเพื่อเริ่มรับรายได้รายสัปดาห์และโบนัสยิงประตู แอสซิสต์ คลีนชีต และแชมป์
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOnlyEligible(true)}
+              className="self-start sm:self-auto min-h-[44px] px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/45 text-xs font-bold text-emerald-300 cursor-pointer whitespace-nowrap"
+            >
+              ดูแบรนด์ที่เซ็นได้ตอนนี้ ({categoryCounts.readyCount})
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <span className="font-semibold text-slate-200">
+                สัญญาที่กำลังถืออยู่ ({summary.activeCount}/{summary.maxSlots})
+              </span>
+              {summary.activeCount < summary.maxSlots ? (
+                <span className="text-emerald-300 font-mono-num">
+                  ว่างอีก {summary.maxSlots - summary.activeCount} สล็อต — เซ็นเพิ่มได้จากคลังด้านล่าง
+                </span>
+              ) : (
+                <span className="text-amber-300 font-mono-num">
+                  สล็อตเต็มแล้ว — เลือกสลับหรือยกเลิกสัญญาเดิมเพื่อรับแบรนด์ใหม่
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {activeContracts.map((c) => renderActiveContractCard(c))}
+            </div>
+          </div>
+        )}
       </section>
 
-      {/* Sponsor Brand Catalog (12 Brands) */}
-      <section className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Sponsor Brand Catalog (18 Brands) */}
+      <section className="bg-[#131C24] border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-white flex items-center gap-2">
               <Flame className="w-5 h-5 text-emerald-400 shrink-0" />
-              คลังแบรนด์สปอนเซอร์ ({SPONSOR_BRANDS.length} แบรนด์ระดับโลก &amp; ท้องถิ่น)
+              คลังแบรนด์สปอนเซอร์ ({SPONSOR_BRANDS.length} แบรนด์ · 3 หมวด)
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              สร้างชื่อเสียงและรักษาฟอร์มในสนามเพื่อปลดล็อกดีลใหญ่ระดับโลก — ระวังใบแดงหรือฟอร์มตกต่อเนื่องจนถูกยกเลิกสัญญา
+              ไต่ชื่อเสียงเพื่อปลดล็อกสล็อตและดีลใหญ่ — ระวังใบแดงหรือฟอร์มตกต่อเนื่องจนถูกยกเลิกสัญญา
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {(
               [
-                ['all', `ทั้งหมด (${SPONSOR_BRANDS.length})`],
-                ['sportswear', 'อุปกรณ์กีฬา & สตั๊ด (6)'],
-                ['lifestyle', 'ไลฟ์สไตล์ & หรูหรา (6)'],
+                ['all', `ทั้งหมด (${categoryCounts.all})`],
+                ['sportswear', `อุปกรณ์กีฬา (${categoryCounts.sportswear})`],
+                ['lifestyle', `ไลฟ์สไตล์ (${categoryCounts.lifestyle})`],
+                ['automotive_tech', `ยานยนต์/เทค/สื่อ (${categoryCounts.automotive_tech})`],
               ] as const
             ).map(([key, label]) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => setCategoryFilter(key)}
-                className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   categoryFilter === key
                     ? 'bg-emerald-500 border-emerald-400 text-slate-950'
                     : 'bg-[#0E151D] border-slate-800 text-slate-300 hover:border-slate-600'
@@ -396,154 +516,235 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
                 {label}
               </button>
             ))}
+
+            <button
+              type="button"
+              onClick={() => setOnlyEligible((prev) => !prev)}
+              className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                onlyEligible
+                  ? 'bg-amber-400 border-amber-300 text-slate-950'
+                  : 'bg-[#0E151D] border-slate-800 text-amber-300 hover:border-amber-400/50'
+              }`}
+            >
+              พร้อมเซ็น ({categoryCounts.readyCount})
+            </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filteredBrands.map((brand) => {
-            const check = evaluateSponsorEligibility(save, brand);
-            const activeInSameSlot = check.existingInCategory;
-            const isUpgradingSlot =
-              Boolean(activeInSameSlot) && !check.alreadySigned && check.eligible;
+        {filteredBrands.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-700 bg-[#0E151D] p-5 text-center space-y-2">
+            <p className="text-xs text-slate-300">
+              ยังไม่มีแบรนด์ที่พร้อมเซ็นใหม่ในหมวดนี้ตามเงื่อนไขปัจจุบัน
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setCategoryFilter('all');
+                setOnlyEligible(false);
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-lg bg-[#16202A] border border-slate-700 text-xs font-semibold text-emerald-300 cursor-pointer whitespace-nowrap"
+            >
+              แสดงแบรนด์ทั้งหมด
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {filteredBrands.map((brand) => {
+              const check = evaluateSponsorEligibility(save, brand);
+              const isSwapping = swapTargetBrandId === brand.id;
 
-            return (
-              <div
-                key={brand.id}
-                className={`rounded-xl border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-colors ${
-                  check.alreadySigned
-                    ? 'bg-emerald-950/20 border-emerald-400/70'
-                    : check.eligible
-                    ? 'bg-[#0E151D] border-slate-700 hover:border-slate-500'
-                    : 'bg-[#0B1118] border-slate-800/85 opacity-85'
-                }`}
-              >
-                <div className="space-y-3">
-                  {/* Brand Header with Custom SVG Badge */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <SponsorBrandBadge brand={brand} size={52} />
-                      <div className="min-w-0">
-                        <div className="text-[11px] text-slate-400 truncate">
-                          {brand.categoryLabelTh} ·{' '}
-                          <span className={`font-bold ${TIER_LABEL_CLASS[brand.tier]}`}>
-                            {brand.tierLabelTh}
-                          </span>
+              return (
+                <div
+                  key={brand.id}
+                  className={`rounded-xl border p-3.5 sm:p-4 flex flex-col justify-between gap-3 transition-colors ${
+                    check.alreadySigned
+                      ? 'bg-emerald-950/20 border-emerald-400/70'
+                      : check.eligible
+                      ? 'bg-[#0E151D] border-slate-700 hover:border-slate-500'
+                      : 'bg-[#0B1118] border-slate-800/85 opacity-85'
+                  }`}
+                >
+                  <div className="space-y-2.5">
+                    {/* Brand Header */}
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <SponsorBrandBadge brand={brand} size={44} />
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {brand.categoryLabelTh} ·{' '}
+                            <span className={`font-bold ${TIER_LABEL_CLASS[brand.tier]}`}>
+                              {brand.tierLabelTh}
+                            </span>
+                          </div>
+                          <h4 className="text-sm sm:text-base font-bold text-white truncate">
+                            {brand.name}
+                          </h4>
+                          <div className="text-[11px] font-mono-num text-slate-400 mt-0.5 truncate">
+                            ชื่อเสียง{' '}
+                            <span
+                              className={
+                                playerRep >= check.effectiveRepReq
+                                  ? 'text-emerald-400 font-bold'
+                                  : 'text-rose-400 font-bold'
+                              }
+                            >
+                              {check.effectiveRepReq}+
+                            </span>
+                            {check.repDiscountApplied && (
+                              <span className="text-amber-300"> (-6)</span>
+                            )}
+                            {brand.minOvr ? ` · OVR ${brand.minOvr}+` : ''}
+                            {brand.minAvgRating ? ` · ฟอร์ม ${brand.minAvgRating.toFixed(1)}+` : ''}
+                          </div>
                         </div>
-                        <h4 className="text-base font-bold text-white truncate">{brand.name}</h4>
-                        <div className="text-[11px] font-mono-num text-slate-400 mt-0.5">
-                          เกณฑ์ชื่อเสียง{' '}
-                          <span
-                            className={
-                              playerRep >= check.effectiveRepReq
-                                ? 'text-emerald-400 font-bold'
-                                : 'text-rose-400 font-bold'
-                            }
-                          >
-                            {check.effectiveRepReq}+
-                          </span>
-                          {check.repDiscountApplied && (
-                            <span className="text-amber-300"> (ลดจาก {brand.minReputation})</span>
-                          )}
-                          {brand.minOvr ? ` · OVR ${brand.minOvr}+` : ''}
-                          {brand.minAvgRating ? ` · ฟอร์ม ${brand.minAvgRating.toFixed(1)}+` : ''}
-                        </div>
+                      </div>
+
+                      {check.alreadySigned ? (
+                        <span className="text-[11px] font-bold text-emerald-300 whitespace-nowrap shrink-0 inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          ถืออยู่
+                        </span>
+                      ) : check.eligible ? (
+                        <span className="text-[11px] font-bold text-emerald-400 whitespace-nowrap shrink-0">
+                          พร้อมเซ็น
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap shrink-0">
+                          ล็อก
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-slate-300 leading-relaxed line-clamp-2">
+                      {brand.taglineTh}
+                    </p>
+
+                    {/* Compact Financial & Performance Breakdown */}
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono-num">
+                      <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-1.5">
+                        <span className="text-[10px] text-slate-400 block">ค่าเหนื่อย/สัปดาห์</span>
+                        <span className="font-bold text-emerald-400">
+                          +{formatCompactMoney(brand.weeklyRetainer)}
+                        </span>
+                      </div>
+                      <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-1.5">
+                        <span className="text-[10px] text-slate-400 block">ยิงประตู / แอสซิสต์</span>
+                        <span className="font-bold text-white">
+                          +{formatCompactMoney(brand.goalBonus)} / +{formatCompactMoney(brand.assistBonus ?? 0)}
+                        </span>
+                      </div>
+                      <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-1.5">
+                        <span className="text-[10px] text-slate-400 block">MOTM / คลีนชีต</span>
+                        <span className="font-bold text-amber-300">
+                          +{formatCompactMoney(brand.motmBonus)}
+                          {(brand.cleanSheetBonus ?? 0) > 0
+                            ? ` / +${formatCompactMoney(brand.cleanSheetBonus ?? 0)}`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-1.5">
+                        <span className="text-[10px] text-slate-400 block">โบนัสคว้าแชมป์</span>
+                        <span className="font-bold text-sky-300">
+                          +{formatCompactMoney(brand.titleBonus)}
+                        </span>
                       </div>
                     </div>
 
-                    {check.alreadySigned ? (
-                      <span className="text-[11px] font-bold text-emerald-300 whitespace-nowrap shrink-0 inline-flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        ถือสัญญาอยู่
+                    {/* Discipline & Missing Requirements */}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-400">
+                      <span className="inline-flex items-center gap-1">
+                        <ShieldAlert className="w-3.5 h-3.5 text-amber-400/80 shrink-0" />
+                        เตือน &lt; {brand.minMatchRatingWarning.toFixed(1)} · สูงสุด {brand.maxWarnings} ครั้ง
                       </span>
-                    ) : check.eligible ? (
-                      <span className="text-[11px] font-bold text-emerald-400 whitespace-nowrap shrink-0">
-                        พร้อมเซ็นสัญญา
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap shrink-0">
-                        ยังไม่ปลดล็อก
-                      </span>
+                      {brand.weeklyRepGain > 0 && (
+                        <span className="font-mono-num text-amber-300 font-semibold">
+                          +{brand.weeklyRepGain} Rep/W
+                        </span>
+                      )}
+                    </div>
+
+                    {!check.eligible && check.missingReasons.length > 0 && (
+                      <div className="rounded-lg bg-[#131C24] border border-slate-800 px-2.5 py-1.5 text-[11px] text-rose-300">
+                        ขาด: {check.missingReasons.join(' · ')}
+                      </div>
                     )}
                   </div>
 
-                  <p className="text-xs text-slate-300 leading-relaxed">{brand.taglineTh}</p>
-
-                  {/* Financial & Performance Bonus Breakdown */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-num">
-                    <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-2">
-                      <span className="text-[10px] text-slate-400 block">ค่าเหนื่อย/W</span>
-                      <span className="font-bold text-emerald-400">
-                        +€{brand.weeklyRetainer.toLocaleString()}
-                      </span>
+                  {/* Inline Swap Picker when Slots Full */}
+                  {isSwapping && activeContracts.length > 0 ? (
+                    <div className="rounded-lg bg-[#131C24] border border-amber-400/45 p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-bold text-amber-300">
+                          เลือกสัญญาเดิมที่จะสลับออก:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSwapTargetBrandId(null)}
+                          className="text-slate-400 hover:text-white font-semibold cursor-pointer px-1.5 py-0.5"
+                        >
+                          ปิด
+                        </button>
+                      </div>
+                      <div className="space-y-1.5">
+                        {activeContracts.map((c) => {
+                          const activeDef = getSponsorBrandById(c.brandId);
+                          if (!activeDef) return null;
+                          return (
+                            <button
+                              key={c.brandId}
+                              type="button"
+                              onClick={() => handleSign(brand, true, c.brandId)}
+                              className="w-full min-h-[40px] px-2.5 py-1.5 rounded-lg bg-[#0E151D] hover:bg-amber-400 hover:text-slate-950 border border-slate-700 text-left text-xs font-semibold text-slate-200 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                            >
+                              <span className="truncate">แทนที่ {activeDef.name}</span>
+                              <span className="font-mono-num text-[11px] shrink-0">
+                                €{activeDef.weeklyRetainer.toLocaleString()}/W
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-2">
-                      <span className="text-[10px] text-slate-400 block">ยิงประตู</span>
-                      <span className="font-bold text-white">
-                        +€{brand.goalBonus.toLocaleString()}
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={check.alreadySigned || !check.eligible}
+                      onClick={() => {
+                        if (check.slotsFull) {
+                          setSwapTargetBrandId(brand.id);
+                        } else {
+                          handleSign(brand, false);
+                        }
+                      }}
+                      className={`w-full min-h-[44px] py-2 px-3.5 rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap truncate inline-flex items-center justify-center gap-1.5 ${
+                        check.alreadySigned
+                          ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200'
+                          : !check.eligible
+                          ? 'bg-slate-800/80 border border-slate-700 text-slate-500'
+                          : check.slotsFull
+                          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                          : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                      }`}
+                    >
+                      {check.slotsFull && check.eligible && !check.alreadySigned && (
+                        <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {check.alreadySigned
+                          ? 'กำลังถือสัญญานี้'
+                          : !check.eligible
+                          ? 'ยังไม่ผ่านเงื่อนไข'
+                          : check.slotsFull
+                          ? `สล็อตเต็ม (${summary.activeCount}/${summary.maxSlots}) · สลับแทนสัญญาเดิม`
+                          : `เซ็นสัญญา (+${formatCompactMoney(brand.weeklyRetainer)}/W)`}
                       </span>
-                    </div>
-                    <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-2">
-                      <span className="text-[10px] text-slate-400 block">MOTM</span>
-                      <span className="font-bold text-amber-300">
-                        +€{brand.motmBonus.toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="bg-[#131C24] border border-slate-800 rounded-lg px-2.5 py-2">
-                      <span className="text-[10px] text-slate-400 block">คว้าแชมป์</span>
-                      <span className="font-bold text-sky-300">
-                        +€{brand.titleBonus.toLocaleString()}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Discipline Clause & Missing Requirements */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 pt-0.5">
-                    <span className="inline-flex items-center gap-1">
-                      <ShieldAlert className="w-3.5 h-3.5 text-amber-400/80 shrink-0" />
-                      เตือนเมื่อเรต &lt; {brand.minMatchRatingWarning.toFixed(1)} ต่อเนื่อง / ใบแดง (สูงสุด{' '}
-                      {brand.maxWarnings} ครั้ง)
-                    </span>
-                    {brand.weeklyRepGain > 0 && (
-                      <span className="font-mono-num text-amber-300 font-semibold">
-                        +{brand.weeklyRepGain} ชื่อเสียง/W
-                      </span>
-                    )}
-                  </div>
-
-                  {!check.eligible && check.missingReasons.length > 0 && (
-                    <div className="rounded-lg bg-[#131C24] border border-slate-800 px-3 py-2 text-[11px] text-rose-300">
-                      เงื่อนไขที่ขาด: {check.missingReasons.join(' · ')}
-                    </div>
+                    </button>
                   )}
                 </div>
-
-                {/* Action Button */}
-                <button
-                  type="button"
-                  disabled={check.alreadySigned || !check.eligible}
-                  onClick={() => handleSign(brand, isUpgradingSlot)}
-                  className={`w-full min-h-[44px] py-2.5 px-4 rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:cursor-not-allowed ${
-                    check.alreadySigned
-                      ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200'
-                      : !check.eligible
-                      ? 'bg-slate-800/80 border border-slate-700 text-slate-500'
-                      : isUpgradingSlot
-                      ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
-                      : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
-                  }`}
-                >
-                  {check.alreadySigned
-                    ? 'กำลังเป็นพรีเซนเตอร์แบรนด์นี้'
-                    : !check.eligible
-                    ? 'ยังไม่ผ่านเงื่อนไขการรับข้อเสนอ'
-                    : isUpgradingSlot
-                    ? `อัปเกรด/เปลี่ยนมาเซ็นกับ ${brand.name}`
-                    : `เซ็นสัญญาสปอนเซอร์ (+€${brand.weeklyRetainer.toLocaleString()}/สัปดาห์)`}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );

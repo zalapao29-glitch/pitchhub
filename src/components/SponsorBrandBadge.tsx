@@ -161,6 +161,52 @@ export const SponsorBrandBadge: React.FC<SponsorBrandBadgeProps> = ({
             <line x1="25" y1="22" x2="39" y2="22" stroke={brand.accentPrimary} strokeWidth="2.4" strokeLinecap="round" />
           </g>
         );
+      case 'urban_tailor':
+        return (
+          <g>
+            <polygon points="18,22 27,22 32,33 37,22 46,22 40,46 24,46" fill="#0B1117" stroke={brand.accentPrimary} strokeWidth="2.2" />
+            <polygon points="27,22 32,38 37,22" fill={brand.accentPrimary} />
+            <path d="M23 19 L32 28 L41 19" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          </g>
+        );
+      case 'riviera_fragrance':
+        return (
+          <g>
+            <rect x="27" y="14" width="10" height="6" rx="1.5" fill={brand.accentPrimary} />
+            <rect x="21" y="21" width="22" height="27" rx="6" fill="#0B1117" stroke={brand.accentPrimary} strokeWidth="2.4" />
+            <circle cx="32" cy="34" r="6" fill={brand.accentPrimary} fillOpacity="0.35" stroke="#FFFFFF" strokeWidth="1.5" />
+          </g>
+        );
+      case 'pitchcast_media':
+        return (
+          <g>
+            <rect x="16" y="20" width="32" height="24" rx="5" fill="#0B1117" stroke={brand.accentPrimary} strokeWidth="2.4" />
+            <polygon points="28,27 28,37 38,32" fill="#FFFFFF" />
+            <path d="M22 16 C27 13, 37 13, 42 16" stroke={brand.accentPrimary} strokeWidth="2.2" strokeLinecap="round" fill="none" />
+          </g>
+        );
+      case 'kinetix_wearables':
+        return (
+          <g>
+            <circle cx="32" cy="32" r="14" fill="none" stroke={brand.accentPrimary} strokeWidth="3.2" strokeDasharray="52 14" strokeLinecap="round" />
+            <path d="M23 33 L28 33 L31 24 L34 39 L37 31 L41 31" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          </g>
+        );
+      case 'nexa_fintech':
+        return (
+          <g>
+            <polygon points="18,44 18,20 25,20 39,37 39,20 46,20 46,44 39,44 25,27 25,44" fill="#FFFFFF" />
+            <line x1="16" y1="47" x2="48" y2="17" stroke={brand.accentPrimary} strokeWidth="2.8" strokeLinecap="round" />
+          </g>
+        );
+      case 'apex_network':
+        return (
+          <g>
+            <polygon points="32,14 48,46 40,46 32,29 24,46 16,46" fill={brand.accentPrimary} />
+            <polygon points="32,29 38,41 26,41" fill="#FFFFFF" />
+            <circle cx="32" cy="14" r="3" fill="#FFFFFF" />
+          </g>
+        );
       case 'aurelia_luxury':
       default:
         return (

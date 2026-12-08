@@ -161,11 +161,15 @@ import {
 
 import { processMonthlyInvestmentTick } from './investments';
 import {
+  MAX_SPONSOR_SLOTS,
   SPONSOR_BRANDS,
+  SPONSOR_SLOT_TIERS,
   applySponsorTitleBonus,
   applySponsorWeeklyTick,
   evaluateSponsorEligibility,
   evaluateSponsorPostMatch,
+  getMaxSponsorSlots,
+  getNextSponsorSlotUnlock,
   getSponsorBrandById,
   getSponsorPortfolioSummary,
   hasLuxurySponsorHalo,
@@ -175,7 +179,9 @@ import {
 } from './sponsors';
 
 export {
+  MAX_SPONSOR_SLOTS,
   SPONSOR_BRANDS,
+  SPONSOR_SLOT_TIERS,
   buildMatchTeamRoster,
   didUserPlayerGetRedCard,
   ensureSquadBonds,
@@ -183,6 +189,8 @@ export {
   findDirectPositionRival,
   generateClubSquad,
   generateRandomNameByNationality,
+  getMaxSponsorSlots,
+  getNextSponsorSlotUnlock,
   getSponsorBrandById,
   getSponsorPortfolioSummary,
   getTeamChemistrySummary,
@@ -6023,6 +6031,8 @@ function finalizePlayedMatch(
   const sponsorBase = postMatchSave.lastMatch?.sponsorReport;
   const sponsorEval = evaluateSponsorPostMatch(postMatchSave, {
     playerGoals,
+    playerAssists,
+    cleanSheet: opponentScore === 0,
     motm,
     rating,
     hasRedCard,
@@ -8870,6 +8880,8 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
             weeklyRetainerPaid: sponsorTick.weeklyRetainerPaid,
             weeklyRepGain: sponsorTick.weeklyRepGain,
             goalBonusPaid: 0,
+            assistBonusPaid: 0,
+            cleanSheetBonusPaid: 0,
             motmBonusPaid: 0,
             titleBonusPaid: seasonTitleSponsorBonus,
             totalCashEarned: sponsorTick.weeklyRetainerPaid + seasonTitleSponsorBonus,
@@ -9047,6 +9059,8 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
               weeklyRetainerPaid: sponsorTick.weeklyRetainerPaid,
               weeklyRepGain: sponsorTick.weeklyRepGain,
               goalBonusPaid: 0,
+              assistBonusPaid: 0,
+              cleanSheetBonusPaid: 0,
               motmBonusPaid: 0,
               titleBonusPaid: 0,
               totalCashEarned: sponsorTick.weeklyRetainerPaid,
@@ -17462,6 +17476,8 @@ export function commitNationalTeamMatch(
 
   const spIntlPost = evaluateSponsorPostMatch(nextSave, {
     playerGoals,
+    playerAssists,
+    cleanSheet: opponentScore === 0,
     motm: intlMatchResult.motm,
     rating: finalRating,
     hasRedCard,
@@ -18856,6 +18872,8 @@ export function commitEuropeanMatch(
 
   const spEuroPost = evaluateSponsorPostMatch(nextSave, {
     playerGoals,
+    playerAssists,
+    cleanSheet: opponentScore === 0,
     motm,
     rating: finalRating,
     hasRedCard,

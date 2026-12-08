@@ -136,6 +136,7 @@ import {
   getPreMatchManagerInstruction,
   getRecentMatchForm,
   getScheduledMatchForClub,
+  getMaxSponsorSlots,
   getSponsorPortfolioSummary,
   getSquadRoleLabelTh,
   getTeamChemistrySummary,
@@ -204,6 +205,7 @@ import {
 import { PostMatchInterviewModal } from './PostMatchInterviewModal';
 import { RetirementLegacyModal } from './RetirementLegacyModal';
 import { EuropeanNightBanner, PreMatchAtmosphereBanner } from './SceneArtBanners';
+import { SeasonRecapModal } from './SeasonRecapModal';
 import { SponsorsPanel } from './SponsorsPanel';
 import { SquadFormationPitch } from './TacticalMiniPitch';
 import { PlayerTraitsPanel, TraitUnlockModal } from './TraitsPanel';
@@ -308,6 +310,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const [showAwardsModal, setShowAwardsModal] = useState(false);
   const [showCaptaincyModal, setShowCaptaincyModal] = useState(false);
   const [reviewAwardsCeremony, setReviewAwardsCeremony] = useState<SeasonAwardsCeremony | null>(null);
+  const [seasonRecapCeremony, setSeasonRecapCeremony] = useState<SeasonAwardsCeremony | null>(null);
   const [newlyUnlockedTraitsPopup, setNewlyUnlockedTraitsPopup] = useState<PlayerTraitDef[]>([]);
   const [feedbackQueue, setFeedbackQueue] = useState<ActionFeedbackItem[]>([]);
   const [trainFlashKey, setTrainFlashKey] = useState(0);
@@ -496,6 +499,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     } else if (
       save.pendingRetirement &&
       (!ceremony || ceremony.claimed) &&
+      !seasonRecapCeremony &&
       !save.retirementSummary &&
       !activeLiveMatch &&
       !isSimulating &&
@@ -508,6 +512,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   }, [
     save,
     onUpdateSave,
+    seasonRecapCeremony,
     activeLiveMatch,
     isSimulating,
     showInterviewModal,
@@ -870,6 +875,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     if (
       sr &&
       (sr.goalBonusPaid > 0 ||
+        (sr.assistBonusPaid ?? 0) > 0 ||
+        (sr.cleanSheetBonusPaid ?? 0) > 0 ||
         sr.motmBonusPaid > 0 ||
         sr.titleBonusPaid > 0 ||
         sr.warningsIssued.length > 0 ||
@@ -886,6 +893,18 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         sponsorChips.push({
           label: `โบนัสยิงประตู +€${sr.goalBonusPaid.toLocaleString()}`,
           tone: 'gold',
+        });
+      }
+      if ((sr.assistBonusPaid ?? 0) > 0) {
+        sponsorChips.push({
+          label: `โบนัสแอสซิสต์ +€${(sr.assistBonusPaid ?? 0).toLocaleString()}`,
+          tone: 'gold',
+        });
+      }
+      if ((sr.cleanSheetBonusPaid ?? 0) > 0) {
+        sponsorChips.push({
+          label: `โบนัสคลีนชีต +€${(sr.cleanSheetBonusPaid ?? 0).toLocaleString()}`,
+          tone: 'emerald',
         });
       }
       if (sr.motmBonusPaid > 0) {
@@ -1719,12 +1738,17 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       chips,
     });
     maybeCelebrateMilestonesAndMarket(save, nextSave);
+    setSeasonRecapCeremony(ceremony);
+  };
 
-    if (nextSave.pendingInjuryEvent && !nextSave.pendingInjuryEvent.outcome) {
+  const handleCloseSeasonRecap = () => {
+    sfx.playTap();
+    setSeasonRecapCeremony(null);
+    if (save.pendingInjuryEvent && !save.pendingInjuryEvent.outcome) {
       setShowInjuryModal(true);
-    } else if (nextSave.activeIntlCallup?.status === 'pending') {
+    } else if (save.activeIntlCallup?.status === 'pending') {
       setShowIntlModal(true);
-    } else if (nextSave.pendingInvestmentEvent && !nextSave.pendingInvestmentEvent.outcome) {
+    } else if (save.pendingInvestmentEvent && !save.pendingInvestmentEvent.outcome) {
       setShowInvestmentEventModal(true);
     }
   };
@@ -2142,9 +2166,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
 
   const handleSignSponsor = (
     brandId: string,
-    replaceExisting: boolean
+    replaceExisting: boolean,
+    replaceBrandId?: string
   ): { ok: true; message: string } | { ok: false; error: string } => {
-    const res = signSponsorContract(save, brandId, { replaceExisting });
+    const res = signSponsorContract(save, brandId, { replaceExisting, replaceBrandId });
     if (!res.ok) {
       sfx.playTap();
       return { ok: false, error: res.error };
@@ -2167,7 +2192,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     return {
       ok: true,
       message: res.replacedBrand
-        ? `เปลี่ยนจาก ${res.replacedBrand.name} มาเซ็นสัญญากับ ${res.brand.name} เรียบร้อยแล้ว`
+        ? `สลับจาก ${res.replacedBrand.name} มาเซ็นสัญญากับ ${res.brand.name} เรียบร้อยแล้ว`
         : `เซ็นสัญญาสปอนเซอร์กับ ${res.brand.name} เรียบร้อยแล้ว!`,
     };
   };
@@ -5179,17 +5204,29 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                                 </p>
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                sfx.playTap();
-                                setShopInitialCategory('equipment');
-                                setShowShopModal(true);
-                              }}
-                              className="min-h-[40px] px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
-                            >
-                              จัดการไลฟ์สไตล์ &amp; ลงทุน
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  sfx.playTap();
+                                  setShowInvestmentsModal(true);
+                                }}
+                                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#0E151D] hover:bg-[#172330] border border-emerald-400/50 text-emerald-300 font-bold text-xs cursor-pointer whitespace-nowrap"
+                              >
+                                พอร์ตลงทุน{(save.investments?.length ?? 0) > 0 ? ` (${save.investments?.length})` : ''}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  sfx.playTap();
+                                  setShopInitialCategory('equipment');
+                                  setShowShopModal(true);
+                                }}
+                                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer whitespace-nowrap"
+                              >
+                                จัดการไลฟ์สไตล์
+                              </button>
+                            </div>
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
@@ -7551,6 +7588,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           player={player}
           bankBalance={save.bankBalance}
           activeSponsorCount={(save.activeSponsors || []).length}
+          maxSponsorSlots={getMaxSponsorSlots(player.reputation ?? 40)}
           investmentsCount={(save.investments || []).length}
           hasPendingInvestmentEvent={Boolean(
             save.pendingInvestmentEvent && !save.pendingInvestmentEvent.outcome
@@ -7684,6 +7722,20 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             sfx.playTap();
             setShowAwardsModal(false);
           }}
+        />
+      )}
+      {/* Compact End-of-Season Recap Modal */}
+      {seasonRecapCeremony && (
+        <SeasonRecapModal
+          ceremony={seasonRecapCeremony}
+          europeanTitlesWon={(player.europeanCareer?.honorsHistory ?? [])
+            .filter((h) => h.season === seasonRecapCeremony.season && h.wonTitle)
+            .map((h) => h.competitionNameTh)}
+          intlTitlesWon={(player.intlCareer?.honorsHistory ?? [])
+            .filter((h) => h.season === seasonRecapCeremony.season && h.wonTitle)
+            .map((h) => h.tournamentNameTh)}
+          isRetiring={Boolean(save.pendingRetirement)}
+          onContinue={handleCloseSeasonRecap}
         />
       )}
       {/* Career Retirement & Legacy Poster Modal */}

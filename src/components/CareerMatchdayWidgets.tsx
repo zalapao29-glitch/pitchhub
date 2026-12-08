@@ -1475,6 +1475,8 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
               </div>
 
               {(activeMatch.sponsorReport.goalBonusPaid > 0 ||
+                (activeMatch.sponsorReport.assistBonusPaid ?? 0) > 0 ||
+                (activeMatch.sponsorReport.cleanSheetBonusPaid ?? 0) > 0 ||
                 activeMatch.sponsorReport.motmBonusPaid > 0 ||
                 activeMatch.sponsorReport.titleBonusPaid > 0 ||
                 activeMatch.sponsorReport.weeklyRetainerPaid > 0) && (
@@ -1484,6 +1486,12 @@ export const MatchReportModal: React.FC<MatchReportModalProps> = ({
                   )}
                   {activeMatch.sponsorReport.goalBonusPaid > 0 && (
                     <span>โบนัสยิงประตู +€{activeMatch.sponsorReport.goalBonusPaid.toLocaleString()}</span>
+                  )}
+                  {(activeMatch.sponsorReport.assistBonusPaid ?? 0) > 0 && (
+                    <span>โบนัสแอสซิสต์ +€{(activeMatch.sponsorReport.assistBonusPaid ?? 0).toLocaleString()}</span>
+                  )}
+                  {(activeMatch.sponsorReport.cleanSheetBonusPaid ?? 0) > 0 && (
+                    <span>โบนัสคลีนชีต +€{(activeMatch.sponsorReport.cleanSheetBonusPaid ?? 0).toLocaleString()}</span>
                   )}
                   {activeMatch.sponsorReport.motmBonusPaid > 0 && (
                     <span>โบนัส MOTM +€{activeMatch.sponsorReport.motmBonusPaid.toLocaleString()}</span>

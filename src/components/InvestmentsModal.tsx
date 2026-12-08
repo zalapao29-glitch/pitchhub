@@ -39,7 +39,8 @@ interface InvestmentsModalProps {
   onClose: () => void;
 }
 
-const STAKE_PRESETS = [1000, 5000, 15000, 50000, 150000];
+const BASE_STAKE_PRESETS = [1000, 5000, 15000, 50000, 150000];
+const HIGH_ROLLER_STAKE_PRESETS = [10000, 50000, 150000, 500000, 1000000];
 
 const CATEGORY_ICON: Record<InvestmentCategoryId, React.ReactNode> = {
   luxury_watches: <Watch className="w-4 h-4 text-amber-300 shrink-0" />,
@@ -55,6 +56,10 @@ function formatSignedPct(pct: number): string {
 }
 
 function formatCompactMoney(amount: number): string {
+  if (amount >= 1000000) {
+    const m = amount / 1000000;
+    return `€${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+  }
   if (amount >= 1000) {
     return `€${(amount / 1000).toLocaleString()}k`;
   }
@@ -71,10 +76,15 @@ export const InvestmentsModal: React.FC<InvestmentsModalProps> = ({
   const holdings = save.investments ?? [];
   const totals = useMemo(() => getPortfolioTotals(holdings), [holdings]);
 
+  const stakePresets = useMemo(
+    () => (save.bankBalance >= 600000 ? HIGH_ROLLER_STAKE_PRESETS : BASE_STAKE_PRESETS),
+    [save.bankBalance]
+  );
+
   const initialStake = useMemo(() => {
-    const affordable = [...STAKE_PRESETS].reverse().find((amt) => save.bankBalance >= amt);
-    return affordable ?? 1000;
-  }, [save.bankBalance]);
+    const affordable = [...stakePresets].reverse().find((amt) => save.bankBalance >= amt);
+    return affordable ?? stakePresets[0];
+  }, [save.bankBalance, stakePresets]);
 
   const [selectedStake, setSelectedStake] = useState<number>(initialStake);
   const [feedback, setFeedback] = useState<{
@@ -309,21 +319,21 @@ export const InvestmentsModal: React.FC<InvestmentsModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-800/80">
-                      <div className="grid grid-cols-3 gap-3 text-right font-mono-num tabular-nums">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-2.5 sm:gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-800/80">
+                      <div className="grid grid-cols-3 gap-2 sm:gap-4 font-mono-num tabular-nums">
                         <div className="text-left sm:text-right">
                           <div className="text-[10px] text-slate-400">เงินลงทุน</div>
                           <div className="text-xs font-bold text-slate-300">
                             €{holding.investedAmount.toLocaleString()}
                           </div>
                         </div>
-                        <div>
+                        <div className="text-center sm:text-right">
                           <div className="text-[10px] text-slate-400">มูลค่า</div>
                           <div className="text-xs font-extrabold text-white">
                             €{holding.currentValue.toLocaleString()}
                           </div>
                         </div>
-                        <div>
+                        <div className="text-right">
                           <div className="text-[10px] text-slate-400">กำไร/ขาดทุน</div>
                           <div
                             className={`text-xs font-extrabold ${
@@ -338,7 +348,7 @@ export const InvestmentsModal: React.FC<InvestmentsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSellClick(holding)}
-                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/45 text-rose-200 text-xs font-extrabold font-mono-num tabular-nums cursor-pointer whitespace-nowrap shrink-0"
+                        className="w-full sm:w-auto min-h-[44px] px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/45 text-rose-200 text-xs font-extrabold font-mono-num tabular-nums cursor-pointer whitespace-nowrap shrink-0"
                       >
                         ขาย · €{estimate.netProceeds.toLocaleString()}
                       </button>
@@ -357,7 +367,7 @@ export const InvestmentsModal: React.FC<InvestmentsModalProps> = ({
               ลงทุนเพิ่ม (5 หมวดไลฟ์สไตล์นักฟุตบอล)
             </h4>
             <div className="flex flex-wrap items-center gap-1.5">
-              {STAKE_PRESETS.map((amt) => {
+              {stakePresets.map((amt) => {
                 const active = selectedStake === amt;
                 const affordable = save.bankBalance >= amt;
                 return (

@@ -1,10 +1,13 @@
 import React, { useId } from 'react';
 import { AvatarConfig } from '../types/game';
 
+export type PlayerMoodState = 'fired_up' | 'exhausted' | 'frustrated' | 'injured' | 'steady';
+
 interface PlayerAvatarProps {
   avatar: AvatarConfig;
   size?: number;
   className?: string;
+  mood?: PlayerMoodState;
 }
 
 function darkenHex(hex: string, amount = 28): string {
@@ -17,7 +20,12 @@ function darkenHex(hex: string, amount = 28): string {
   return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
 }
 
-export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({ avatar, size = 180, className = '' }) => {
+export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
+  avatar,
+  size = 180,
+  className = '',
+  mood = 'steady',
+}) => {
   const uid = useId().replace(/:/g, '');
   const shadowSkin = darkenHex(avatar.skinTone, 24);
   const kitShadow = darkenHex(avatar.kitPrimary, 22);
@@ -61,6 +69,24 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({ avatar, size = 180, 
 
       {/* Backdrop Card */}
       <rect width="200" height="200" rx="16" fill={`url(#bg-grad-${uid})`} />
+      {mood === 'fired_up' && (
+        <circle
+          cx="100"
+          cy="96"
+          r="78"
+          fill="#10B981"
+          fillOpacity="0.08"
+          stroke="#34D399"
+          strokeOpacity="0.34"
+          strokeWidth="2"
+        />
+      )}
+      {mood === 'exhausted' && (
+        <circle cx="100" cy="96" r="76" fill="#F59E0B" fillOpacity="0.06" />
+      )}
+      {(mood === 'frustrated' || mood === 'injured') && (
+        <circle cx="100" cy="96" r="76" fill="#F43F5E" fillOpacity="0.06" />
+      )}
       <circle cx="100" cy="96" r="76" fill="#FFFFFF" opacity="0.03" />
 
       {/* Back Hair for long style */}
@@ -222,14 +248,48 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({ avatar, size = 180, 
         strokeLinejoin="round"
       />
 
-      {/* Mouth */}
-      <path
-        d="M89,118 Q100,124 111,118"
-        fill="none"
-        stroke="#8B4A44"
-        strokeWidth="2.8"
-        strokeLinecap="round"
-      />
+      {/* Mouth (Mood Reactive) */}
+      {mood === 'fired_up' ? (
+        <path
+          d="M88,116 Q100,127 112,115"
+          fill="none"
+          stroke="#8B4A44"
+          strokeWidth="3"
+          strokeLinecap="round"
+        />
+      ) : mood === 'exhausted' ? (
+        <path
+          d="M92,120 Q100,117 108,120"
+          fill="none"
+          stroke="#8B4A44"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+        />
+      ) : mood === 'frustrated' ? (
+        <path
+          d="M89,122 Q100,115 111,122"
+          fill="none"
+          stroke="#8B4A44"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        />
+      ) : mood === 'injured' ? (
+        <path
+          d="M90,120 Q96,117 101,120 Q106,122 111,119"
+          fill="none"
+          stroke="#8B4A44"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+        />
+      ) : (
+        <path
+          d="M89,118 Q100,124 111,118"
+          fill="none"
+          stroke="#8B4A44"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        />
+      )}
 
       {/* Eyes */}
       {avatar.eyes === 'focused' && (
@@ -292,6 +352,30 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({ avatar, size = 180, 
         <g stroke={avatar.hairColor} strokeWidth="3.4" strokeLinecap="round" fill="none">
           <path d="M73,75 L89,79" />
           <path d="M127,75 L111,79" />
+        </g>
+      )}
+
+      {/* Mood Overlay Cues */}
+      {mood === 'exhausted' && (
+        <g>
+          {/* Heavy tired upper eyelids */}
+          <path d="M74,85 Q81,88 88,85" stroke={shadowSkin} strokeWidth="2.2" fill="none" strokeLinecap="round" />
+          <path d="M112,85 Q119,88 126,85" stroke={shadowSkin} strokeWidth="2.2" fill="none" strokeLinecap="round" />
+          {/* Sweat drops */}
+          <path d="M131,68 C134,74 135,78 131,80 C127,78 128,74 131,68 Z" fill="#7DD3FC" opacity="0.9" />
+          <path d="M68,78 C70,83 71,86 68,88 C65,86 66,83 68,78 Z" fill="#7DD3FC" opacity="0.82" />
+        </g>
+      )}
+      {mood === 'frustrated' && (
+        <g stroke={shadowSkin} strokeWidth="2.2" strokeLinecap="round" fill="none" opacity="0.85">
+          <path d="M77,74 L89,80" />
+          <path d="M123,74 L111,80" />
+        </g>
+      )}
+      {mood === 'injured' && (
+        <g transform="rotate(-14 121 103)">
+          <rect x="112" y="99" width="18" height="7" rx="2.5" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="0.8" />
+          <rect x="118" y="100" width="6" height="5" rx="1" fill="#E2E8F0" />
         </g>
       )}
 

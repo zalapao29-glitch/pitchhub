@@ -1,9 +1,9 @@
 import React, { useId } from 'react';
-import { ChevronRight, Flame, HeartPulse, Sparkles } from 'lucide-react';
+import { ChevronRight, Droplets, Flame, Frown, HeartPulse, Sparkles } from 'lucide-react';
 import { Club, Country, PlayerProfile, PlayerStats } from '../types/game';
 import { PLAYER_TRAITS, getEffectivePlayerStats } from '../utils/engine';
 import { ClubBadge } from './ClubBadge';
-import { PlayerAvatar } from './PlayerAvatar';
+import { PlayerAvatar, PlayerMoodState } from './PlayerAvatar';
 import { OffPitchSceneArt } from './SceneArtBanners';
 import { TraitBadgeEmblem } from './TraitsPanel';
 
@@ -456,6 +456,81 @@ export const HeroLobbyPlayerCard: React.FC<HeroLobbyPlayerCardProps> = ({
       ? 'from-amber-400 to-amber-300'
       : 'from-rose-500 to-rose-400';
 
+  const recentPool =
+    (player.recentMatchRatings && player.recentMatchRatings.length > 0
+      ? player.recentMatchRatings
+      : player.seasonRatings) ?? [];
+  const lastThree = recentPool.slice(-3);
+  const recentAvg =
+    lastThree.length > 0
+      ? lastThree.reduce((sum, r) => sum + r, 0) / lastThree.length
+      : 0;
+  const lastSingleRating = lastThree[lastThree.length - 1] ?? 0;
+
+  let moodState: PlayerMoodState = 'steady';
+  let moodLabel = 'พร้อมลงสนาม';
+  let moodQuote = `สภาพพร้อมรบ ${fitness}% · โฟกัสกับเกมถัดไป`;
+  let moodShellClass = 'border-white/10 bg-[#080E14]/75 text-slate-200';
+  let moodBadgeClass = 'text-sky-300';
+
+  const seedIdx = Math.abs(player.seasonApps + player.fatigue + player.morale + player.seasonGoals);
+
+  if (player.injuryWeeks > 0) {
+    moodState = 'injured';
+    moodLabel = 'พักฟื้น';
+    moodQuote = `บาดเจ็บอีก ${player.injuryWeeks} สัปดาห์ · เร่งฟื้นฟูให้ชัวร์`;
+    moodShellClass = 'border-rose-400/35 bg-rose-950/35 text-rose-100';
+    moodBadgeClass = 'text-rose-300';
+  } else if (fitness < 38) {
+    moodState = 'exhausted';
+    moodLabel = 'ล้าสะสม';
+    const quotes = [
+      `ฟิตเหลือ ${fitness}% ขาหนักแล้ว · ต้องการวันพัก`,
+      `ล้าสะสมมาก (${fitness}%) · ระวังเสี่ยงเจ็บในสนาม`,
+    ];
+    moodQuote = quotes[seedIdx % quotes.length];
+    moodShellClass = 'border-amber-400/40 bg-amber-950/35 text-amber-100';
+    moodBadgeClass = 'text-amber-300';
+  } else if (morale < 45) {
+    moodState = 'frustrated';
+    moodLabel = 'ตึงเครียด';
+    const quotes = [
+      `ขวัญกำลังใจ ${morale}% · ต้องรีบเรียกความมั่นใจคืน`,
+      'บรรยากาศเริ่มกดดัน · ขอลงสนามพิสูจน์ตัวเอง',
+    ];
+    moodQuote = quotes[seedIdx % quotes.length];
+    moodShellClass = 'border-rose-400/35 bg-rose-950/30 text-rose-100';
+    moodBadgeClass = 'text-rose-300';
+  } else if (
+    (lastThree.length >= 2 && recentAvg >= 7.5) ||
+    lastSingleRating >= 8.2 ||
+    (morale >= 82 && fitness >= 70 && player.seasonApps > 0)
+  ) {
+    moodState = 'fired_up';
+    moodLabel = 'กำลังเข้าฝัก';
+    const quotes =
+      recentAvg >= 7.6 || lastSingleRating >= 8.2
+        ? [
+            `ฟอร์มร้อนแรง! เรตติ้งล่าสุด ${lastSingleRating.toFixed(1)} พร้อมลุยต่อ`,
+            'มั่นใจเต็มร้อย! ขอบอลมาเดี๋ยวจัดให้',
+          ]
+        : [
+            `ฟิตปึ๋ง ${fitness}% · จิตใจฮึกเหิมพร้อมล่าชัยชนะ`,
+            'ซ้อมเข้าขาสุดๆ พร้อมระเบิดฟอร์มวันแข่ง!',
+          ];
+    moodQuote = quotes[seedIdx % quotes.length];
+    moodShellClass = 'border-emerald-400/40 bg-emerald-950/35 text-emerald-100';
+    moodBadgeClass = 'text-emerald-300';
+  } else if (fitness < 60) {
+    moodState = 'exhausted';
+    moodLabel = 'เริ่มล้า';
+    moodQuote = `ความฟิต ${fitness}% · คุมจังหวะซ้อมไม่ให้โอเวอร์โหลด`;
+    moodShellClass = 'border-amber-400/30 bg-amber-950/25 text-amber-100';
+    moodBadgeClass = 'text-amber-300';
+  } else if (club.id === 'free_agent') {
+    moodQuote = 'ตั้งใจซ้อมคัดตัวเต็มที่ เพื่อสัญญาอาชีพฉบับแรก!';
+  }
+
   return (
     <section
       className={`relative overflow-hidden rounded-2xl border bg-gradient-to-br ${tier.shell} backdrop-blur-md p-3.5 xl:p-4 flex flex-col justify-between gap-2.5 select-none`}
@@ -586,13 +661,13 @@ export const HeroLobbyPlayerCard: React.FC<HeroLobbyPlayerCardProps> = ({
                 <CaptainArmbandBadge size={24} />
               </div>
             )}
-            <PlayerAvatar avatar={player.avatar} size={132} />
+            <PlayerAvatar avatar={player.avatar} size={132} mood={moodState} />
           </div>
         </div>
       </div>
 
-      {/* Nameplate + Season Form */}
-      <div className="relative z-10 pt-2 border-t border-white/12 text-center space-y-0.5">
+      {/* Nameplate + Season Form + Compact Mood Reaction */}
+      <div className="relative z-10 pt-2 border-t border-white/12 text-center space-y-1">
         <h2 className="text-base xl:text-lg font-extrabold text-white tracking-tight truncate drop-shadow inline-flex items-center justify-center gap-1.5 max-w-full">
           {player.isClubCaptain && <CaptainArmbandBadge size={18} />}
           <span className="truncate">{player.name}</span>
@@ -609,6 +684,25 @@ export const HeroLobbyPlayerCard: React.FC<HeroLobbyPlayerCardProps> = ({
               <span className="text-amber-300 font-bold">เรต {avgRating}</span>
             </>
           )}
+        </div>
+        <div
+          className={`rounded-lg border px-2.5 py-1 text-[11px] flex items-center justify-center gap-1.5 ${moodShellClass}`}
+          title={moodQuote}
+        >
+          {moodState === 'fired_up' ? (
+            <Flame className="w-3 h-3 text-emerald-300 shrink-0" />
+          ) : moodState === 'exhausted' ? (
+            <Droplets className="w-3 h-3 text-amber-300 shrink-0" />
+          ) : moodState === 'frustrated' ? (
+            <Frown className="w-3 h-3 text-rose-300 shrink-0" />
+          ) : moodState === 'injured' ? (
+            <HeartPulse className="w-3 h-3 text-rose-300 shrink-0" />
+          ) : (
+            <Sparkles className="w-3 h-3 text-sky-300 shrink-0" />
+          )}
+          <span className={`font-bold shrink-0 ${moodBadgeClass}`}>{moodLabel}</span>
+          <span className="text-slate-500 shrink-0" aria-hidden="true">·</span>
+          <span className="truncate">{moodQuote}</span>
         </div>
       </div>
 

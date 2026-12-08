@@ -1949,7 +1949,7 @@ export interface HallOfFameEntry {
 // PERSONAL BRAND & SPONSOR ENDORSEMENTS
 // ============================================================
 
-export type SponsorCategory = 'sportswear' | 'lifestyle';
+export type SponsorCategory = 'sportswear' | 'lifestyle' | 'automotive_tech';
 
 export type SponsorTier = 'local' | 'pro' | 'global_elite';
 
@@ -1968,6 +1968,8 @@ export interface SponsorBrandDef {
   weeklyRetainer: number;
   weeklyRepGain: number;
   goalBonus: number;
+  assistBonus?: number;
+  cleanSheetBonus?: number;
   motmBonus: number;
   titleBonus: number;
   /** Minimum match rating before counting toward a poor-form streak */
@@ -2009,6 +2011,8 @@ export interface SponsorMatchReport {
   weeklyRetainerPaid: number;
   weeklyRepGain: number;
   goalBonusPaid: number;
+  assistBonusPaid?: number;
+  cleanSheetBonusPaid?: number;
   motmBonusPaid: number;
   titleBonusPaid: number;
   totalCashEarned: number;
