@@ -4,13 +4,8 @@ import {
   AlertCircle,
   ArrowDownRight,
   ArrowUpRight,
-  Building2,
-  Coins,
-  Cpu,
   TrendingUp,
-  UtensilsCrossed,
   Wallet,
-  Watch,
   X,
 } from 'lucide-react';
 import {
@@ -25,6 +20,7 @@ import {
   getPortfolioTotals,
   getSellProceedsEstimate,
 } from '../utils/investments';
+import { INVESTMENT_VISUAL_THEME, InvestmentBadge } from './InvestmentBadge';
 
 interface InvestmentsModalProps {
   save: CareerSave;
@@ -41,14 +37,6 @@ interface InvestmentsModalProps {
 
 const BASE_STAKE_PRESETS = [1000, 5000, 15000, 50000, 150000];
 const HIGH_ROLLER_STAKE_PRESETS = [10000, 50000, 150000, 500000, 1000000];
-
-const CATEGORY_ICON: Record<InvestmentCategoryId, React.ReactNode> = {
-  luxury_watches: <Watch className="w-4 h-4 text-amber-300 shrink-0" />,
-  hospitality: <UtensilsCrossed className="w-4 h-4 text-orange-300 shrink-0" />,
-  tech_startup: <Cpu className="w-4 h-4 text-sky-300 shrink-0" />,
-  crypto: <Coins className="w-4 h-4 text-violet-300 shrink-0" />,
-  real_estate: <Building2 className="w-4 h-4 text-emerald-300 shrink-0" />,
-};
 
 function formatSignedPct(pct: number): string {
   const sign = pct > 0 ? '+' : '';
@@ -294,21 +282,27 @@ export const InvestmentsModal: React.FC<InvestmentsModalProps> = ({
                     : 0;
                 const isGain = rawDiff >= 0;
 
+                const theme = INVESTMENT_VISUAL_THEME[holding.categoryId];
+
                 return (
                   <div
                     key={holding.id}
-                    className="rounded-xl bg-[#0B131C] border border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className={`rounded-xl ${theme.cardGradientClass} border ${theme.cardBorderClass} ${theme.cardHoverBorderClass} p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors`}
                   >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <div className="w-9 h-9 rounded-lg bg-[#141F2C] border border-slate-700/70 flex items-center justify-center shrink-0 mt-0.5">
-                        {CATEGORY_ICON[holding.categoryId]}
-                      </div>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <InvestmentBadge
+                        categoryId={holding.categoryId}
+                        holdingName={holding.name}
+                        size={44}
+                      />
                       <div className="min-w-0">
                         <div className="text-xs sm:text-sm font-bold text-white truncate">
                           {holding.name}
                         </div>
                         <div className="text-[11px] text-slate-400 mt-0.5">
-                          {cat.shortLabelTh}
+                          <span className={`font-semibold ${theme.titleAccentClass}`}>
+                            {cat.shortLabelTh}
+                          </span>
                           <span className="text-slate-600 mx-1.5" aria-hidden="true">
                             ·
                           </span>
@@ -402,30 +396,41 @@ export const InvestmentsModal: React.FC<InvestmentsModalProps> = ({
               else if (belowMin) ctaLabel = `ขั้นต่ำ €${cat.minInvest.toLocaleString()}`;
               else if (insufficientCash) ctaLabel = 'เงินสดไม่พอ';
 
+              const theme = INVESTMENT_VISUAL_THEME[cat.id];
+
               return (
                 <div
                   key={cat.id}
-                  className="rounded-xl bg-[#0B131C] border border-slate-800 p-3.5 flex flex-col justify-between gap-3"
+                  className={`rounded-xl ${theme.cardGradientClass} border ${theme.cardBorderClass} ${theme.cardHoverBorderClass} p-3.5 flex flex-col justify-between gap-3 transition-colors`}
                 >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-lg bg-[#141F2C] border border-slate-700/70 flex items-center justify-center shrink-0">
-                        {CATEGORY_ICON[cat.id]}
-                      </div>
-                      <div className="min-w-0">
+                  <div className="space-y-2">
+                    <div className="flex items-start gap-2.5">
+                      <InvestmentBadge categoryId={cat.id} size={46} />
+                      <div className="min-w-0 flex-1">
                         <div className="text-xs sm:text-sm font-extrabold text-white truncate">
                           {cat.nameTh}
                         </div>
-                        <div className="text-[11px] text-slate-400 font-mono-num">
-                          เสี่ยง: {cat.riskLabelTh}
-                          <span className="text-slate-600 mx-1.5" aria-hidden="true">
-                            ·
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <span className={`text-[11px] font-semibold ${theme.titleAccentClass}`}>
+                            เสี่ยง: {cat.riskLabelTh}
                           </span>
+                          <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                            {[1, 2, 3, 4, 5].map((lvl) => (
+                              <span
+                                key={lvl}
+                                className={`h-1.5 w-2.5 rounded-xs ${
+                                  lvl <= theme.riskDots ? theme.riskBarClass : 'bg-slate-800'
+                                }`}
+                              />
+                            ))}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 font-mono-num mt-0.5">
                           {cat.rangeLabelTh}
                         </div>
                       </div>
                     </div>
-                    <p className="text-[11px] text-slate-400 leading-relaxed">{cat.vibeTh}</p>
+                    <p className="text-[11px] text-slate-300/90 leading-relaxed">{cat.vibeTh}</p>
                   </div>
 
                   <button

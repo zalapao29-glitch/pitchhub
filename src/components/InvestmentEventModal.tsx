@@ -2,19 +2,12 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
-  Building2,
-  Coins,
-  Cpu,
   Sparkles,
   TrendingUp,
-  UtensilsCrossed,
-  Watch,
   X,
 } from 'lucide-react';
-import {
-  InvestmentCategoryId,
-  InvestmentDecisionEvent,
-} from '../types/game';
+import { InvestmentDecisionEvent } from '../types/game';
+import { INVESTMENT_VISUAL_THEME, InvestmentBadge } from './InvestmentBadge';
 
 interface InvestmentEventModalProps {
   event: InvestmentDecisionEvent;
@@ -23,14 +16,6 @@ interface InvestmentEventModalProps {
   onSelectChoice: (choice: 'A' | 'B') => { ok: boolean; error?: string };
   onClose: () => void;
 }
-
-const EVENT_ICON: Record<InvestmentCategoryId, React.ReactNode> = {
-  luxury_watches: <Watch className="w-5 h-5 text-amber-300 shrink-0" />,
-  hospitality: <UtensilsCrossed className="w-5 h-5 text-orange-300 shrink-0" />,
-  tech_startup: <Cpu className="w-5 h-5 text-sky-300 shrink-0" />,
-  crypto: <Coins className="w-5 h-5 text-violet-300 shrink-0" />,
-  real_estate: <Building2 className="w-5 h-5 text-emerald-300 shrink-0" />,
-};
 
 export const InvestmentEventModal: React.FC<InvestmentEventModalProps> = ({
   event,
@@ -54,6 +39,7 @@ export const InvestmentEventModal: React.FC<InvestmentEventModalProps> = ({
   };
 
   const isSetback = event.kind === 'setback';
+  const categoryTheme = INVESTMENT_VISUAL_THEME[event.categoryId];
 
   return (
     <div
@@ -66,20 +52,18 @@ export const InvestmentEventModal: React.FC<InvestmentEventModalProps> = ({
         initial={{ opacity: 0, y: 16, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.18 }}
-        className="bg-[#0F1721] border border-amber-400/45 rounded-2xl max-w-lg w-full p-4 sm:p-6 space-y-4 my-auto shadow-2xl"
+        className={`bg-[#0F1721] border ${
+          isSetback ? 'border-rose-400/45' : categoryTheme.cardBorderClass
+        } rounded-2xl max-w-lg w-full p-4 sm:p-6 space-y-4 my-auto shadow-2xl`}
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
-            <div
-              className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
-                isSetback
-                  ? 'bg-rose-950/45 border-rose-400/45'
-                  : 'bg-emerald-950/45 border-emerald-400/45'
-              }`}
-            >
-              {EVENT_ICON[event.categoryId]}
-            </div>
+            <InvestmentBadge
+              categoryId={event.categoryId}
+              holdingName={event.holdingName}
+              size={48}
+            />
             <div className="min-w-0">
               <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
                 {isSetback ? (

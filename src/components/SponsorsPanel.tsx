@@ -50,6 +50,12 @@ const TIER_LABEL_CLASS: Record<SponsorBrandDef['tier'], string> = {
   global_elite: 'text-amber-300',
 };
 
+const TIER_CARD_ACCENT: Record<SponsorBrandDef['tier'], string> = {
+  local: 'bg-[#0E151D]',
+  pro: 'bg-gradient-to-br from-sky-950/25 via-[#0E151D] to-[#0E151D]',
+  global_elite: 'bg-gradient-to-br from-amber-950/25 via-[#0E151D] to-[#0E151D]',
+};
+
 function formatCompactMoney(amount: number): string {
   return `€${amount.toLocaleString()}`;
 }
@@ -145,18 +151,20 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
     return (
       <div
         key={contract.brandId}
-        className={`bg-[#0E151D] border rounded-xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 ${
+        className={`${TIER_CARD_ACCENT[brand.tier]} border rounded-xl p-3.5 sm:p-4 flex flex-col justify-between gap-3 ${
           contract.warningsCount >= brand.maxWarnings
             ? 'border-rose-500/70'
             : contract.warningsCount > 0
             ? 'border-amber-400/60'
+            : brand.tier === 'global_elite'
+            ? 'border-amber-400/45'
             : 'border-emerald-500/40'
         }`}
       >
         <div className="space-y-2.5">
           <div className="flex items-start justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
-              <SponsorBrandBadge brand={brand} size={42} />
+              <SponsorBrandBadge brand={brand} size={46} />
               <div className="min-w-0">
                 <div className="text-[11px] text-slate-400 truncate">
                   {brand.categoryLabelTh} ·{' '}
@@ -396,7 +404,11 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-bold">#{tier.slots}</span>
-                    {!unlocked && <Lock className="w-3 h-3 text-slate-500 shrink-0" />}
+                    {brand ? (
+                      <SponsorBrandBadge brand={brand} size={20} />
+                    ) : (
+                      !unlocked && <Lock className="w-3 h-3 text-slate-500 shrink-0" />
+                    )}
                   </div>
                   <div className="truncate font-semibold text-white/95 mt-0.5">
                     {brand ? brand.shortName : unlocked ? 'ว่าง' : `Rep ${tier.minRep}+`}
@@ -560,7 +572,13 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
                     check.alreadySigned
                       ? 'bg-emerald-950/20 border-emerald-400/70'
                       : check.eligible
-                      ? 'bg-[#0E151D] border-slate-700 hover:border-slate-500'
+                      ? `${TIER_CARD_ACCENT[brand.tier]} ${
+                          brand.tier === 'global_elite'
+                            ? 'border-amber-400/40 hover:border-amber-300/70'
+                            : brand.tier === 'pro'
+                            ? 'border-sky-400/35 hover:border-sky-300/60'
+                            : 'border-slate-700 hover:border-slate-500'
+                        }`
                       : 'bg-[#0B1118] border-slate-800/85 opacity-85'
                   }`}
                 >
@@ -568,7 +586,7 @@ export const SponsorsPanel: React.FC<SponsorsPanelProps> = ({
                     {/* Brand Header */}
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <SponsorBrandBadge brand={brand} size={44} />
+                        <SponsorBrandBadge brand={brand} size={48} />
                         <div className="min-w-0">
                           <div className="text-[11px] text-slate-400 truncate">
                             {brand.categoryLabelTh} ·{' '}
