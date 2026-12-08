@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Sparkles,
+  TrendingUp,
   UserCheck,
   Wallet,
   X,
@@ -37,8 +38,11 @@ interface LifestyleShopModalProps {
   player: PlayerProfile;
   bankBalance: number;
   activeSponsorCount?: number;
+  investmentsCount?: number;
+  hasPendingInvestmentEvent?: boolean;
   initialCategory?: 'all' | ShopItemCategory;
   onOpenSponsors?: () => void;
+  onOpenInvestments?: () => void;
   onPurchase: (
     itemId: string
   ) => { ok: true; result: ShopPurchaseResult } | { ok: false; error: string };
@@ -117,8 +121,11 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
   player,
   bankBalance,
   activeSponsorCount = 0,
+  investmentsCount = 0,
+  hasPendingInvestmentEvent = false,
   initialCategory = 'equipment',
   onOpenSponsors,
+  onOpenInvestments,
   onPurchase,
   onClose,
 }) => {
@@ -206,6 +213,23 @@ export const LifestyleShopModal: React.FC<LifestyleShopModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenInvestments && (
+              <button
+                type="button"
+                onClick={onOpenInvestments}
+                className={`min-h-[44px] px-3.5 py-2 rounded-lg border text-xs font-bold cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  hasPendingInvestmentEvent
+                    ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/70 text-emerald-200'
+                    : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/45 text-emerald-200'
+                }`}
+              >
+                <TrendingUp className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span>
+                  ลงทุน{investmentsCount > 0 ? ` (${investmentsCount})` : ''}
+                  {hasPendingInvestmentEvent ? ' !' : ''}
+                </span>
+              </button>
+            )}
             {onOpenSponsors && (
               <button
                 type="button"

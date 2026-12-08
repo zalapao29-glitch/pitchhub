@@ -12,6 +12,7 @@ import {
   MessageSquareQuote,
   ShoppingBag,
   Sparkles,
+  TrendingUp,
   Trophy,
 } from 'lucide-react';
 import { ActionFeedbackChip, ActionFeedbackItem } from '../types/game';
@@ -150,6 +151,13 @@ const KIND_STYLE: Record<
     sweepClass: 'via-amber-100/45',
     hasBurst: true,
     icon: <Trophy className="w-4 h-4 text-amber-300 shrink-0" />,
+  },
+  invest: {
+    border: 'border-emerald-400/75 bg-gradient-to-r from-[#0A1F18]/96 to-[#0E1824]/96 shadow-[0_14px_34px_rgba(16,185,129,0.28)]',
+    ringColor: 'border-emerald-300',
+    sweepClass: 'via-emerald-200/28',
+    hasBurst: true,
+    icon: <TrendingUp className="w-4 h-4 text-emerald-300 shrink-0" />,
   },
 };
 

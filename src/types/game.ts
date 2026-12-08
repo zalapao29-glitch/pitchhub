@@ -506,7 +506,8 @@ export interface ActionFeedbackItem {
     | 'award'
     | 'sponsor'
     | 'captain'
-    | 'record';
+    | 'record'
+    | 'invest';
   title: string;
   chips: ActionFeedbackChip[];
 }
@@ -1734,6 +1735,81 @@ export interface CareerSave {
   retireAtSeasonEnd?: boolean;
   pendingRetirement?: PendingRetirement | null;
   retirementSummary?: HallOfFameEntry | null;
+  investments?: InvestmentHolding[];
+  lastInvestmentUpdate?: InvestmentMonthlySummary | null;
+  pendingInvestmentEvent?: InvestmentDecisionEvent | null;
+  lastInvestmentUpdateWeekKey?: string;
+}
+
+export type InvestmentCategoryId =
+  | 'luxury_watches'
+  | 'hospitality'
+  | 'tech_startup'
+  | 'crypto'
+  | 'real_estate';
+
+export interface InvestmentHolding {
+  id: string;
+  categoryId: InvestmentCategoryId;
+  name: string;
+  investedAmount: number;
+  currentValue: number;
+  totalFeesPaid: number;
+  openedSeason: number;
+  openedWeek: number;
+  monthsHeld: number;
+  lastChangePct: number;
+}
+
+export interface InvestmentCategoryChange {
+  holdingId: string;
+  name: string;
+  categoryId: InvestmentCategoryId;
+  valueBefore: number;
+  valueAfter: number;
+  feePaid: number;
+  changePct: number;
+}
+
+export interface InvestmentMonthlySummary {
+  season: number;
+  week: number;
+  totalInvested: number;
+  totalValueBefore: number;
+  totalValueAfter: number;
+  holdingFeesPaid: number;
+  netChangePct: number;
+  changes: InvestmentCategoryChange[];
+}
+
+export interface InvestmentEventOption {
+  label: string;
+  hint: string;
+  cashCost?: number;
+}
+
+export interface InvestmentEventOutcome {
+  chosenChoice: 'A' | 'B';
+  summaryText: string;
+  cashDelta: number;
+  holdingValueDelta: number;
+  liquidated: boolean;
+}
+
+export interface InvestmentDecisionEvent {
+  id: string;
+  holdingId: string;
+  categoryId: InvestmentCategoryId;
+  holdingName: string;
+  kind: 'buyout' | 'hype' | 'setback';
+  title: string;
+  description: string;
+  buyoutMultiplier?: number;
+  doubleDownCost?: number;
+  cutLossReturnRate?: number;
+  optionA: InvestmentEventOption;
+  optionB: InvestmentEventOption;
+  outcome?: InvestmentEventOutcome;
 }
 
 export type ClubRecordId =

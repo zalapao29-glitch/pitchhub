@@ -159,6 +159,7 @@ import {
   isUserPlayerRedCardEvent,
 } from './socialPressEngine';
 
+import { processMonthlyInvestmentTick } from './investments';
 import {
   SPONSOR_BRANDS,
   applySponsorTitleBonus,
@@ -3377,6 +3378,9 @@ export function createNewCareer(
     clubRecordsByClub: {},
     pendingClubRecordAlerts: [],
     careerRival: null,
+    investments: [],
+    lastInvestmentUpdate: null,
+    pendingInvestmentEvent: null,
   };
 
   return evaluatePlayerTraits(initialSave, { silent: true });
@@ -4042,6 +4046,10 @@ export function migrateSave(raw: CareerSave): CareerSave {
     retireAtSeasonEnd: Boolean(raw.retireAtSeasonEnd),
     pendingRetirement: raw.pendingRetirement ?? null,
     retirementSummary: raw.retirementSummary ?? null,
+    investments: Array.isArray(raw.investments) ? raw.investments : [],
+    lastInvestmentUpdate: raw.lastInvestmentUpdate ?? null,
+    pendingInvestmentEvent: raw.pendingInvestmentEvent ?? null,
+    lastInvestmentUpdateWeekKey: raw.lastInvestmentUpdateWeekKey,
   };
 
   const hydratedEventsSave = isFreeAgent
@@ -8960,6 +8968,12 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
       seasonEndSave.pendingOffers = summerOffers;
     }
     if (retiringNow) {
+      seasonEndSave = processMonthlyInvestmentTick(seasonEndSave, {
+        completedSeason: save.season,
+        completedWeek: save.week,
+        isSeasonEnd: true,
+        retiringNow: true,
+      });
       seasonEndSave = refreshWeeklyOffPitchEvents(seasonEndSave);
       return evaluateCareerMilestones(seasonEndSave);
     }
@@ -8974,7 +8988,13 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
         { lateSeason: true, endOfSeason: true, skipOfferRoll: true }
       )
     );
-    return refreshWeeklyOffPitchEvents(withMarket);
+    const withInvestments = processMonthlyInvestmentTick(withMarket, {
+      completedSeason: save.season,
+      completedWeek: save.week,
+      isSeasonEnd: true,
+      retiringNow: false,
+    });
+    return refreshWeeklyOffPitchEvents(withInvestments);
   }
 
   const nextStateForWindow: CareerSave = {
@@ -9043,6 +9063,12 @@ function advanceCalendar(rawSave: CareerSave): CareerSave {
   if (breakWeeks.includes(nextWeek)) {
     withEvents = evaluateNationalTeamCallup(withEvents, 'break');
   }
+  withEvents = processMonthlyInvestmentTick(withEvents, {
+    completedSeason: save.season,
+    completedWeek: save.week,
+    isSeasonEnd: false,
+    retiringNow: false,
+  });
   return refreshWeeklyOffPitchEvents(withEvents);
 }
 

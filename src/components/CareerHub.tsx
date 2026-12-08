@@ -56,6 +56,7 @@ import {
   FormationType,
   InjuryTreatmentId,
   InteractiveMatchSummary,
+  InvestmentCategoryId,
   LiveMatchPlan,
   MatchEvent,
   NegotiationProposal,
@@ -187,6 +188,8 @@ import { ClubRecordsAndLegendPanel, NewClubRecordBanner } from './ClubRecordsAnd
 import { EuropeanCupView } from './EuropeanCupView';
 import { InjuryChoiceModal } from './InjuryChoiceModal';
 import { InternationalTournamentView } from './InternationalTournamentView';
+import { InvestmentEventModal } from './InvestmentEventModal';
+import { InvestmentsModal } from './InvestmentsModal';
 import { LifestyleShopModal } from './LifestyleShopModal';
 import { LiveMatchModal } from './LiveMatchModal';
 import { NationalTeamModal } from './NationalTeamModal';
@@ -204,6 +207,12 @@ import { EuropeanNightBanner, PreMatchAtmosphereBanner } from './SceneArtBanners
 import { SponsorsPanel } from './SponsorsPanel';
 import { SquadFormationPitch } from './TacticalMiniPitch';
 import { PlayerTraitsPanel, TraitUnlockModal } from './TraitsPanel';
+import {
+  buyInvestment,
+  getInvestmentCategoryDef,
+  resolveInvestmentEvent,
+  sellInvestment,
+} from '../utils/investments';
 
 interface CareerHubProps {
   save: CareerSave;
@@ -285,6 +294,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const [activeLiveMatch, setActiveLiveMatch] = useState<LiveMatchPlan | null>(null);
   const [showOffPitchModal, setShowOffPitchModal] = useState(false);
   const [showShopModal, setShowShopModal] = useState(false);
+  const [showInvestmentsModal, setShowInvestmentsModal] = useState(false);
+  const [showInvestmentEventModal, setShowInvestmentEventModal] = useState(false);
   const [shopInitialCategory, setShopInitialCategory] = useState<'all' | ShopItemCategory>('equipment');
   const [adaptModePromote, setAdaptModePromote] = useState<boolean>(true);
   const [adaptFeedback, setAdaptFeedback] = useState<{
@@ -734,6 +745,50 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     }
   };
 
+  const maybeNotifyMonthlyInvestments = (
+    prevSave: CareerSave,
+    nextSave: CareerSave,
+    deferEventModal = false
+  ) => {
+    const prevUpd = prevSave.lastInvestmentUpdate;
+    const nextUpd = nextSave.lastInvestmentUpdate;
+    if (
+      nextUpd &&
+      (nextUpd.season !== prevUpd?.season || nextUpd.week !== prevUpd?.week) &&
+      nextUpd.changes.length > 0
+    ) {
+      const sign = nextUpd.netChangePct > 0 ? '+' : '';
+      const diffEur = nextUpd.totalValueAfter - nextUpd.totalValueBefore;
+      pushFeedback({
+        kind: 'invest',
+        title: `อัปเดตตลาดลงทุนสิ้นเดือน (S${nextUpd.season} W${nextUpd.week})`,
+        chips: [
+          {
+            label: `${sign}${nextUpd.netChangePct.toFixed(1)}%`,
+            tone: nextUpd.netChangePct >= 0 ? 'emerald' : 'rose',
+          },
+          {
+            label: `${diffEur >= 0 ? '+' : '-'}€${Math.abs(diffEur).toLocaleString()}`,
+            tone: diffEur >= 0 ? 'gold' : 'rose',
+          },
+          {
+            label: `ค่าดูแล €${nextUpd.holdingFeesPaid.toLocaleString()}`,
+            tone: 'amber',
+          },
+        ],
+      });
+    }
+    const nextEv = nextSave.pendingInvestmentEvent;
+    if (
+      !deferEventModal &&
+      nextEv &&
+      !nextEv.outcome &&
+      nextEv.id !== prevSave.pendingInvestmentEvent?.id
+    ) {
+      setShowInvestmentEventModal(true);
+    }
+  };
+
   const emitMatchFeedback = (prevSave: CareerSave, nextSave: CareerSave) => {
     if (nextSave.player.careerTrophies > prevSave.player.careerTrophies) {
       sfx.playFanfare();
@@ -1150,11 +1205,17 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     const nextSave = prepared.nextSave;
     const hasInterview = Boolean(nextSave.pendingInterview && !nextSave.pendingInterview.outcome);
     const hasPendingAwards = Boolean(nextSave.pendingAwardsCeremony && !nextSave.pendingAwardsCeremony.claimed);
+    const hasPendingInvEvent = Boolean(nextSave.pendingInvestmentEvent && !nextSave.pendingInvestmentEvent.outcome);
     onUpdateSave(nextSave);
     emitMatchFeedback(save, nextSave);
     maybeCelebrateObjective(save, nextSave);
     maybeCelebrateMilestonesAndMarket(save, nextSave, { showTraitPopup: true });
     maybeCelebrateIntlCallup(save, nextSave, Boolean(nextSave.lastMatch) || hasInterview || hasPendingAwards);
+    maybeNotifyMonthlyInvestments(
+      save,
+      nextSave,
+      Boolean(nextSave.lastMatch) || hasInterview || hasPendingAwards
+    );
 
     if (nextSave.lastMatch) {
       setIsSimulating(true);
@@ -1180,6 +1241,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     } else if (hasPendingAwards && nextSave.pendingAwardsCeremony) {
       shownCeremonyIdRef.current = nextSave.pendingAwardsCeremony.id;
       setShowAwardsModal(true);
+    } else if (hasPendingInvEvent) {
+      setShowInvestmentEventModal(true);
     }
   };
 
@@ -1293,6 +1356,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     const nextSave = commitInteractiveMatch(save, summary);
     const hasInterview = Boolean(nextSave.pendingInterview && !nextSave.pendingInterview.outcome);
     const hasPendingAwards = Boolean(nextSave.pendingAwardsCeremony && !nextSave.pendingAwardsCeremony.claimed);
+    const hasPendingInvEvent = Boolean(nextSave.pendingInvestmentEvent && !nextSave.pendingInvestmentEvent.outcome);
     setActiveLiveMatch(null);
     setIsSimulating(false);
     onUpdateSave(nextSave);
@@ -1308,6 +1372,11 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     maybeCelebrateObjective(save, nextSave);
     maybeCelebrateMilestonesAndMarket(save, nextSave, { showTraitPopup: true });
     maybeCelebrateIntlCallup(save, nextSave, Boolean(nextSave.lastMatch) || hasInterview || hasPendingAwards);
+    maybeNotifyMonthlyInvestments(
+      save,
+      nextSave,
+      Boolean(nextSave.lastMatch) || hasInterview || hasPendingAwards
+    );
     if (nextSave.lastMatch) {
       setShowMatchReport(true);
     } else if (hasInterview) {
@@ -1315,6 +1384,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     } else if (hasPendingAwards && nextSave.pendingAwardsCeremony) {
       shownCeremonyIdRef.current = nextSave.pendingAwardsCeremony.id;
       setShowAwardsModal(true);
+    } else if (hasPendingInvEvent) {
+      setShowInvestmentEventModal(true);
     }
   };
 
@@ -1331,6 +1402,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     } else if (save.pendingAwardsCeremony && !save.pendingAwardsCeremony.claimed) {
       shownCeremonyIdRef.current = save.pendingAwardsCeremony.id;
       setShowAwardsModal(true);
+    } else if (save.pendingInvestmentEvent && !save.pendingInvestmentEvent.outcome) {
+      setShowInvestmentEventModal(true);
     }
   };
 
@@ -1482,6 +1555,9 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       save.pendingInjuryEvent && !save.pendingInjuryEvent.outcome
     );
     const shouldPromptIntl = Boolean(save.activeIntlCallup?.status === 'pending');
+    const shouldPromptInvEvent = Boolean(
+      save.pendingInvestmentEvent && !save.pendingInvestmentEvent.outcome
+    );
     if (save.pendingInterview?.outcome) {
       onUpdateSave({
         ...save,
@@ -1495,6 +1571,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       setShowInjuryModal(true);
     } else if (shouldPromptIntl) {
       setShowIntlModal(true);
+    } else if (shouldPromptInvEvent) {
+      setShowInvestmentEventModal(true);
     }
   };
 
@@ -1588,6 +1666,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
     }
     if (save.activeIntlCallup?.status === 'pending') {
       setShowIntlModal(true);
+      return;
+    }
+    if (save.pendingInvestmentEvent && !save.pendingInvestmentEvent.outcome) {
+      setShowInvestmentEventModal(true);
     }
   };
 
@@ -1642,6 +1724,8 @@ export const CareerHub: React.FC<CareerHubProps> = ({
       setShowInjuryModal(true);
     } else if (nextSave.activeIntlCallup?.status === 'pending') {
       setShowIntlModal(true);
+    } else if (nextSave.pendingInvestmentEvent && !nextSave.pendingInvestmentEvent.outcome) {
+      setShowInvestmentEventModal(true);
     }
   };
 
@@ -1723,10 +1807,99 @@ export const CareerHub: React.FC<CareerHubProps> = ({
   const handleCloseInjuryModal = () => {
     sfx.playTap();
     setShowInjuryModal(false);
+    const shouldPromptInv = Boolean(
+      save.pendingInvestmentEvent && !save.pendingInvestmentEvent.outcome
+    );
     if (save.pendingInjuryEvent?.outcome) {
       onUpdateSave({
         ...save,
         pendingInjuryEvent: null,
+      });
+    }
+    if (shouldPromptInv) {
+      setShowInvestmentEventModal(true);
+    }
+  };
+
+  const handleBuyInvestment = (
+    categoryId: InvestmentCategoryId,
+    amount: number
+  ): { ok: true; message: string } | { ok: false; error: string } => {
+    const res = buyInvestment(save, categoryId, amount);
+    if (!res.ok) {
+      sfx.playFoul();
+      return { ok: false, error: res.error };
+    }
+    sfx.playSign();
+    onUpdateSave(res.nextSave);
+    const cat = getInvestmentCategoryDef(categoryId);
+    const message = `ลงทุนใน ${res.holding.name} (€${amount.toLocaleString()} · ค่าธรรมเนียม €${res.feePaid.toLocaleString()})`;
+    pushFeedback({
+      kind: 'invest',
+      title: `เปิดพอร์ต${cat.shortLabelTh}`,
+      chips: [
+        { label: `-€${amount.toLocaleString()}`, tone: 'amber' },
+        { label: res.holding.name, tone: 'emerald' },
+      ],
+    });
+    return { ok: true, message };
+  };
+
+  const handleSellInvestment = (
+    holdingId: string
+  ): { ok: true; message: string } | { ok: false; error: string } => {
+    const res = sellInvestment(save, holdingId);
+    if (!res.ok) {
+      sfx.playFoul();
+      return { ok: false, error: res.error };
+    }
+    if (res.netProfit >= 0) {
+      sfx.playObjectiveComplete();
+    } else {
+      sfx.playTap();
+    }
+    onUpdateSave(res.nextSave);
+    const profitSign = res.netProfit >= 0 ? '+' : '-';
+    const message = `ขาย "${res.soldHolding.name}" รับเงินเข้าบัญชี €${res.netProceeds.toLocaleString()} (${profitSign}€${Math.abs(res.netProfit).toLocaleString()})`;
+    pushFeedback({
+      kind: 'invest',
+      title: `ขายสินทรัพย์: ${res.soldHolding.name}`,
+      chips: [
+        { label: `+€${res.netProceeds.toLocaleString()}`, tone: 'gold' },
+        {
+          label: `สุทธิ ${profitSign}€${Math.abs(res.netProfit).toLocaleString()}`,
+          tone: res.netProfit >= 0 ? 'emerald' : 'rose',
+        },
+      ],
+    });
+    return { ok: true, message };
+  };
+
+  const handleSelectInvestmentEventChoice = (
+    choice: 'A' | 'B'
+  ): { ok: boolean; error?: string } => {
+    const res = resolveInvestmentEvent(save, choice);
+    if (!res.ok) {
+      sfx.playFoul();
+      return { ok: false, error: res.error };
+    }
+    const outcome = res.nextSave.pendingInvestmentEvent?.outcome;
+    if (outcome && outcome.cashDelta >= 0 && outcome.holdingValueDelta >= 0) {
+      sfx.playObjectiveComplete();
+    } else {
+      sfx.playSign();
+    }
+    onUpdateSave(res.nextSave);
+    return { ok: true };
+  };
+
+  const handleCloseInvestmentEventModal = () => {
+    sfx.playTap();
+    setShowInvestmentEventModal(false);
+    if (save.pendingInvestmentEvent?.outcome) {
+      onUpdateSave({
+        ...save,
+        pendingInvestmentEvent: null,
       });
     }
   };
@@ -7378,6 +7551,10 @@ export const CareerHub: React.FC<CareerHubProps> = ({
           player={player}
           bankBalance={save.bankBalance}
           activeSponsorCount={(save.activeSponsors || []).length}
+          investmentsCount={(save.investments || []).length}
+          hasPendingInvestmentEvent={Boolean(
+            save.pendingInvestmentEvent && !save.pendingInvestmentEvent.outcome
+          )}
           initialCategory={shopInitialCategory}
           onOpenSponsors={() => {
             sfx.playTap();
@@ -7385,11 +7562,45 @@ export const CareerHub: React.FC<CareerHubProps> = ({
             setActiveTab('contract');
             setContractSubTab('sponsors');
           }}
+          onOpenInvestments={() => {
+            sfx.playTap();
+            setShowShopModal(false);
+            setShowInvestmentsModal(true);
+          }}
           onPurchase={handlePurchaseShopItem}
           onClose={() => {
             sfx.playTap();
             setShowShopModal(false);
           }}
+        />
+      )}
+      {/* Personal Investments Portfolio Modal */}
+      {showInvestmentsModal && (
+        <InvestmentsModal
+          save={save}
+          onBuy={handleBuyInvestment}
+          onSell={handleSellInvestment}
+          onOpenPendingEvent={() => {
+            sfx.playTap();
+            setShowInvestmentEventModal(true);
+          }}
+          onClose={() => {
+            sfx.playTap();
+            setShowInvestmentsModal(false);
+          }}
+        />
+      )}
+      {/* High-Stakes Investment Decision Event Modal */}
+      {showInvestmentEventModal && save.pendingInvestmentEvent && (
+        <InvestmentEventModal
+          event={save.pendingInvestmentEvent}
+          bankBalance={save.bankBalance}
+          holdingCurrentValue={
+            (save.investments ?? []).find((h) => h.id === save.pendingInvestmentEvent?.holdingId)
+              ?.currentValue
+          }
+          onSelectChoice={handleSelectInvestmentEventChoice}
+          onClose={handleCloseInvestmentEventModal}
         />
       )}
       {/* Newly Unlocked Trait Celebration Popup */}
