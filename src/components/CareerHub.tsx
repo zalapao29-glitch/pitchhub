@@ -82,6 +82,7 @@ import { AudioControlButton } from './AudioControlButton';
 import {
   AI_TACTICS_DISPLAY_LABELS,
   CAREER_MILESTONES,
+  MAX_TEAMMATE_RELATION_GAIN_PER_SEASON,
   PERSONAL_AGENTS,
   PLAYER_TRAITS,
   PreSeasonRoutineId,
@@ -135,6 +136,7 @@ import {
   getPlayerMaxPlayingAge,
   getPreMatchManagerInstruction,
   getRecentMatchForm,
+  getReputationCap,
   getScheduledMatchForClub,
   getMaxSponsorSlots,
   getSponsorPortfolioSummary,
@@ -1046,6 +1048,18 @@ export const CareerHub: React.FC<CareerHubProps> = ({
         });
       }
     });
+    if (outcome.expDelta) {
+      Object.entries(outcome.expDelta).forEach(([stat, expAmt]) => {
+        const hadIntPop = (outcome.statDelta[stat as keyof PlayerStats] ?? 0) > 0;
+        if (!hadIntPop && expAmt && expAmt > 0) {
+          const progressAfter = outcome.expProgressAfter?.[stat as keyof PlayerStats] ?? expAmt;
+          chips.push({
+            label: `+${expAmt} EXP ${stat.charAt(0).toUpperCase()}${stat.slice(1)} (${progressAfter}/100)`,
+            tone: 'emerald',
+          });
+        }
+      });
+    }
     if (nextSave.player.ovr > ovrBefore) {
       chips.push({ label: `+${nextSave.player.ovr - ovrBefore} OVR!`, tone: 'gold' });
     }
@@ -3609,7 +3623,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                               <span>
                                 เพื่อน{' '}
                                 <strong className="font-mono-num text-sky-400">
-                                  {player.teammateRelation ?? 30}
+                                  {player.teammateRelation ?? 40}
                                 </strong>
                               </span>
                               <span>
@@ -4317,16 +4331,24 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                     €{save.bankBalance.toLocaleString()}
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-slate-400">ความสัมพันธ์เพื่อนร่วมทีม</span>
-                  <span className="font-mono-num font-semibold text-sky-400">
-                    {player.teammateRelation ?? 75}/100
+                  <span className="font-mono-num font-semibold text-sky-400 text-right">
+                    {player.teammateRelation ?? 40}/100
+                    <span className="text-[11px] text-slate-400 ml-1.5 font-normal">
+                      (+{player.seasonTeammateRelationGain ?? 0}/{MAX_TEAMMATE_RELATION_GAIN_PER_SEASON} ซีซันนี้)
+                    </span>
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-2">
                   <span className="text-slate-400">ชื่อเสียง (Reputation)</span>
-                  <span className="font-mono-num font-semibold text-amber-400">
+                  <span className="font-mono-num font-semibold text-amber-400 text-right">
                     {player.reputation ?? 40}/100
+                    {!getReputationCap(save).isGlobalStage && (
+                      <span className="text-[11px] text-slate-400 ml-1.5 font-normal">
+                        (เพดานลีก {getReputationCap(save).maxReputation})
+                      </span>
+                    )}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -5569,7 +5591,7 @@ export const CareerHub: React.FC<CareerHubProps> = ({
                     <span>
                       {Boolean(contract.tacticalFreedomUnlocked) || managerTrust >= 100
                         ? 'ความไว้ใจเต็ม 100%! โค้ชยกให้คุณเป็นแกนหลักในแผนการเล่นของสโมสร'
-                        : 'เกณฑ์บทบาท: 38+ หมุนเวียน · 58+ ตัวจริง · 78+ ตัวหลัก · 100 แกนหลักของทีม'}
+                        : 'เพดานตามบทบาท: สำรอง 40 · หมุนเวียน 65 · ตัวจริง 85 · ตัวหลัก 100 (40+ นัด)'}
                     </span>
                   </div>
                 </div>

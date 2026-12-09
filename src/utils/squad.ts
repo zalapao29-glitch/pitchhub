@@ -330,7 +330,7 @@ export function generateClubSquad(
 
     const ovr = clampVal(baseStrength + ovrOffset + posBias, 48, 94);
     const recentForm = Number((6.2 + (ovr - baseStrength) * 0.05 + rng() * 1.4).toFixed(1));
-    const baseRel = player.teammateRelation ?? 30;
+    const baseRel = player.teammateRelation ?? 40;
     const isZoneMate =
       (POS_COMPATIBILITY[player.primaryPos] || []).includes(slot.position) && idx !== rivalIndex;
     const initialBond =
@@ -371,7 +371,7 @@ export function generateClubSquad(
     generated[captainIdx] = {
       ...generated[captainIdx],
       bondRole: 'captain',
-      bond: clampVal((generated[captainIdx].bond ?? (player.teammateRelation ?? 30)) + 3, 15, 92),
+      bond: clampVal((generated[captainIdx].bond ?? (player.teammateRelation ?? 40)) + 3, 15, 92),
     };
   }
 
@@ -723,7 +723,7 @@ export function updateSquadFormAfterMatch(
     const nextForm = isStarter
       ? Math.max(5.4, Math.min(9.2, Number((t.recentForm * 0.65 + (6.8 + winBoost + jitter) * 0.35).toFixed(1))))
       : t.recentForm;
-    const baseBond = t.bond ?? 30;
+    const baseBond = t.bond ?? 40;
     const nextBond = isStarter
       ? clampVal(baseBond + matchBondShift, 5, 100)
       : clampVal(baseBond + (matchBondShift > 1 ? 1 : 0), 5, 100);

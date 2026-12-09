@@ -960,8 +960,13 @@ export const TrainingCampModal: React.FC<TrainingCampModalProps> = ({
                 >
                   <span className="text-xs font-semibold truncate">{opt.label}</span>
                   {!isRecovery && (
-                    <span className="font-mono-num text-sm font-bold text-emerald-400 shrink-0">
-                      {player.stats[opt.id as keyof PlayerStats]}
+                    <span className="font-mono-num text-sm font-bold text-emerald-400 shrink-0 inline-flex items-baseline gap-1">
+                      <span>{player.stats[opt.id as keyof PlayerStats]}</span>
+                      {(player.statExp?.[opt.id as keyof PlayerStats] ?? 0) > 0 && (
+                        <span className="text-[10px] font-medium text-sky-300/90">
+                          ({player.statExp?.[opt.id as keyof PlayerStats]}%)
+                        </span>
+                      )}
                     </span>
                   )}
                 </button>
@@ -1998,6 +2003,9 @@ export const SquadRoleProgressionStrip: React.FC<SquadRoleProgressionStripProps>
             >
               {info.managerTrust}/100
             </strong>
+            {info.trustCap < 100 && (
+              <span className="text-[10px] text-slate-400 ml-1">(ตัน {info.trustCap})</span>
+            )}
           </span>
           {typeof startingChance === 'number' && (
             <>

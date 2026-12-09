@@ -180,6 +180,10 @@ export interface PlayerProfile {
   recentMatchRatings?: number[];
   /** 0 to 100 pre-season & match fitness sharpness */
   matchSharpness?: number;
+  /** 0 to 99 EXP accumulator per attribute (100 EXP = +1 attribute point) */
+  statExp?: Partial<Record<keyof PlayerStats, number>>;
+  /** Total positive teammateRelation points gained in current season (capped at +30/season) */
+  seasonTeammateRelationGain?: number;
 }
 
 export interface Club {
@@ -251,6 +255,8 @@ export interface Contract {
   preferredProposedPos?: Position | null;
   /** Parent club ID when player is currently on a loan spell */
   loanFromClubId?: string | null;
+  /** Accumulator tracking half-point increments for -50% Manager Trust gain speed */
+  managerTrustHalfProgress?: number;
 }
 
 export type TransferReason =
@@ -426,6 +432,8 @@ export interface TrainingOutcome {
   focus: TrainingFocus;
   intensity: TrainingIntensity;
   statDelta: Partial<PlayerStats>;
+  expDelta?: Partial<Record<keyof PlayerStats, number>>;
+  expProgressAfter?: Partial<Record<keyof PlayerStats, number>>;
   fatigueDelta: number;
   moraleDelta: number;
   managerTrustDelta?: number;
@@ -1895,6 +1903,10 @@ export interface ClubStatusEvaluation {
   titlesWon: number;
   recordsHeldCount: number;
   isCaptain: boolean;
+  lockedByRequirements?: boolean;
+  nextTierMinSeasons?: number | null;
+  nextTierMinApps?: number | null;
+  nextTierLockHintTh?: string | null;
 }
 
 export type CareerPhase = 'prospect' | 'prime' | 'veteran';

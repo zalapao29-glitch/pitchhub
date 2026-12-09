@@ -141,9 +141,16 @@ export const ClubRecordsAndLegendPanel: React.FC<ClubRecordsAndLegendPanelProps>
             </div>
             <div className="text-[11px] text-slate-400 font-mono-num tabular-nums">
               {status.nextTierMinScore !== null && status.nextTierTitleTh
-                ? `อีก ${(status.nextTierMinScore - status.score).toLocaleString()} คะแนนสู่ "${status.nextTierTitleTh}"`
+                ? status.score >= status.nextTierMinScore && status.nextTierLockHintTh
+                  ? `คะแนนถึงเกณฑ์แล้ว · รอปลดล็อก "${status.nextTierTitleTh}"`
+                  : `อีก ${Math.max(0, status.nextTierMinScore - status.score).toLocaleString()} คะแนนสู่ "${status.nextTierTitleTh}"`
                 : 'สถานะสูงสุดตลอดกาลของสโมสร'}
             </div>
+            {status.nextTierLockHintTh && (
+              <div className="text-[10px] text-amber-300/90 mt-0.5 font-medium">
+                {status.nextTierLockHintTh}
+              </div>
+            )}
           </div>
         </div>
 
@@ -196,7 +203,11 @@ export const ClubRecordsAndLegendPanel: React.FC<ClubRecordsAndLegendPanelProps>
                   >
                     {tier.titleTh}
                   </div>
-                  <div className="text-[10px] text-slate-500 truncate">{tier.titleEn}</div>
+                  <div className="text-[10px] text-slate-500 truncate">
+                    {!reached && tier.minSeasons > 0
+                      ? `ขั้นต่ำ ${tier.minSeasons} ฤดูกาล · ${tier.minApps} นัด`
+                      : tier.titleEn}
+                  </div>
                 </div>
               );
             })}
