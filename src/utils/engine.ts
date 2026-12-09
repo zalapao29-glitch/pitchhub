@@ -140,10 +140,12 @@ import {
 } from '../types/game';
 import {
   buildMatchTeamRoster,
+  doesLegacySquadNeedRefresh,
   ensureSquadBonds,
   findDirectPositionRival,
   generateClubSquad,
   generateRandomNameByNationality,
+  getClubBaselineStarterOvr,
   getTeamChemistrySummary,
   pickLocalizedPlayerName,
   solveStartingXI,
@@ -2410,7 +2412,8 @@ export function getSquadRoleProgressionInfo(save: CareerSave): SquadRoleProgress
     trustRequiredForNext = 78;
     appsRequiredForNext = keyMinApps;
     ratingRequiredForNext = 7.25;
-    requirementHintTh = `ลงเล่น ${clubApps}/${keyMinApps} นัด · ไว้ใจโค้ช ${managerTrust}/78 (ตัน 85) · เรต ≥ 7.25 (${avgRecentRating.toFixed(2)}) · OVR ≥ ${club.prestige}`;
+    const keyPlayerReqOvr = Math.round(getClubBaselineStarterOvr(club.prestige));
+    requirementHintTh = `ลงเล่น ${clubApps}/${keyMinApps} นัด · ไว้ใจโค้ช ${managerTrust}/78 (ตัน 85) · เรต ≥ 7.25 (${avgRecentRating.toFixed(2)}) · OVR ≥ ${keyPlayerReqOvr}`;
   }
 
   return {
@@ -2443,7 +2446,8 @@ export function evaluateSquadRoleProgression(
   const info = getSquadRoleProgressionInfo(save);
   const curRole = info.currentRole;
   const trust = info.managerTrust;
-  const rivalOvr = info.rivalOvr ?? club.prestige;
+  const rivalOvr = info.rivalOvr ?? Math.round(getClubBaselineStarterOvr(club.prestige));
+  const keyPlayerReqOvr = Math.round(getClubBaselineStarterOvr(club.prestige));
 
   const shortRatedCount = (
     save.player.recentMatchRatings?.length
@@ -2484,7 +2488,7 @@ export function evaluateSquadRoleProgression(
     trust >= (info.trustRequiredForNext ?? 78) &&
     longRatedCount >= 10 &&
     info.avgRecentRating >= (info.ratingRequiredForNext ?? 7.25) &&
-    save.player.ovr >= club.prestige
+    save.player.ovr >= keyPlayerReqOvr
   ) {
     promotedTo = 'Key Player';
   }
@@ -4234,9 +4238,14 @@ export function migrateSave(raw: CareerSave): CareerSave {
       clubId: m.clubId ? resolveClubId(m.clubId) : resolvedContractClub.id,
     }));
 
+  const squadNeedsRefresh = doesLegacySquadNeedRefresh(
+    raw.clubSquad,
+    migratedPlayer.name,
+    resolvedContractClub.prestige
+  );
   const baseSquad = isFreeAgent
     ? []
-    : raw.clubSquad && raw.clubSquad.length >= 15
+    : !squadNeedsRefresh && raw.clubSquad
     ? raw.clubSquad
     : generateClubSquad(
         resolvedContractClub.id,
@@ -6685,11 +6694,17 @@ function buildFormationTeamRosters(params: {
     clubSquad: save.clubSquad,
     countryCodeOverride: userCountryCodeOverride,
   });
+  const userAvoidNames = [
+    save.player.name,
+    ...userRoster.starters.map((p) => p.name),
+    ...(userRoster.bench ?? []).map((p) => p.name),
+  ];
   const oppRoster = buildMatchTeamRoster({
     club: opponent,
     slots: oppSlots,
     isUserTeam: false,
     countryCodeOverride: oppCountryCodeOverride,
+    avoidNames: userAvoidNames,
   });
   return { userRoster, oppRoster };
 }
@@ -19550,12 +19565,28 @@ function buildLeagueSeasonCandidates(
     const winRatio = row.played > 0 ? row.won / row.played : 0.45;
 
     rolesBlueprint.forEach((bp, roleIdx) => {
-      let picked = pickLocalizedPlayerName(league.countryCode, league.continent, `${save.season}_${clubId}_${roleIdx}`);
+      let picked = pickLocalizedPlayerName(
+        league.countryCode,
+        league.continent,
+        `${save.season}_${clubId}_${roleIdx}`,
+        {
+          position: bp.position,
+          avoidNames: usedNames,
+          avoidExactTokensOf: [tickedPlayer.name],
+          clubId,
+        }
+      );
       if (usedNames.has(picked.name.toLowerCase())) {
         picked = pickLocalizedPlayerName(
           league.countryCode,
           league.continent,
-          `${save.season}_${clubId}_${roleIdx}_alt`
+          `${save.season}_${clubId}_${roleIdx}_alt`,
+          {
+            position: bp.position,
+            avoidNames: usedNames,
+            avoidExactTokensOf: [tickedPlayer.name],
+            clubId,
+          }
         );
       }
       usedNames.add(picked.name.toLowerCase());
@@ -19568,10 +19599,11 @@ function buildLeagueSeasonCandidates(
           ? 19 + Math.floor(rng() * 3) // 19..21 young winger
           : bp.ageMin + Math.floor(rng() * (bp.ageMax - bp.ageMin + 1));
 
+      const clubBaseline = getClubBaselineStarterOvr(club.prestige);
       const ovr = clamp(
-        Math.round(club.prestige + (roleIdx === 0 ? 3 : roleIdx === 3 ? -2 : 1) + (rng() - 0.45) * 6),
-        56,
-        93
+        Math.round(clubBaseline + (roleIdx === 0 ? 3 : roleIdx === 3 ? -3 : 0.5) + (rng() - 0.45) * 5),
+        52,
+        91
       );
       const formSpike = rank <= 3 ? 1.08 + rng() * 0.18 : 0.85 + rng() * 0.3;
       const goals = Math.max(1, Math.round(teamGf * bp.goalShare * formSpike));
@@ -20327,13 +20359,25 @@ export function generateCareerRival(
   let pickedIdentity = pickLocalizedPlayerName(
     rivalLeague.countryCode,
     rivalLeague.continent,
-    `career_rival_${player.name}_${rivalClub.id}_s${season}`
+    `career_rival_${player.name}_${rivalClub.id}_s${season}`,
+    {
+      position: player.primaryPos,
+      avoidNames: [player.name],
+      avoidExactTokensOf: [player.name],
+      clubId: rivalClub.id,
+    }
   );
   if (pickedIdentity.name.trim().toLowerCase() === player.name.trim().toLowerCase()) {
     pickedIdentity = pickLocalizedPlayerName(
       rivalLeague.countryCode,
       rivalLeague.continent,
-      `career_rival_alt_${player.name}_${rivalClub.id}_${Date.now()}`
+      `career_rival_alt_${player.name}_${rivalClub.id}_${Date.now()}`,
+      {
+        position: player.primaryPos,
+        avoidNames: [player.name],
+        avoidExactTokensOf: [player.name],
+        clubId: rivalClub.id,
+      }
     );
   }
 
@@ -20914,7 +20958,12 @@ function generateClubRecordBook(clubId: string, avoidName?: string): ClubRecordB
       const picked = pickLocalizedPlayerName(
         league.countryCode,
         league.continent,
-        `club_rec_${club.id}_${slotKey}_${attempt}`
+        `club_rec_${club.id}_${slotKey}_${attempt}`,
+        {
+          avoidNames: usedNames,
+          avoidExactTokensOf: avoidName ? [avoidName] : [],
+          clubId: club.id,
+        }
       );
       if (!usedNames.has(picked.name.toLowerCase())) {
         usedNames.add(picked.name.toLowerCase());
@@ -20924,7 +20973,12 @@ function generateClubRecordBook(clubId: string, avoidName?: string): ClubRecordB
     const fallback = pickLocalizedPlayerName(
       league.countryCode,
       league.continent,
-      `club_rec_${club.id}_${slotKey}_fb`
+      `club_rec_${club.id}_${slotKey}_fb`,
+      {
+        avoidNames: usedNames,
+        avoidExactTokensOf: avoidName ? [avoidName] : [],
+        clubId: club.id,
+      }
     );
     return fallback;
   };

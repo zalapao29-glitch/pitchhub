@@ -2129,12 +2129,18 @@ export const LiveMatchModal: React.FC<LiveMatchModalProps> = ({ save, plan, onCo
         player,
         clubSquad: save.clubSquad,
       });
+    const userAvoidNames = [
+      player.name,
+      ...userRoster.starters.map((p) => p.name),
+      ...(userRoster.bench ?? []).map((p) => p.name),
+    ];
     const oppRoster =
       plan.oppRoster ??
       buildMatchTeamRoster({
         club: plan.opponent,
         slots: FORMATION_SLOTS[plan.opponentFormation],
         isUserTeam: false,
+        avoidNames: userAvoidNames,
       });
     return { userRoster, oppRoster };
   }, [effMatchPos.primary, effMatchPos.secondary, plan.club, plan.oppRoster, plan.opponent, plan.opponentFormation, plan.teamFormation, plan.userRoster, player, save.clubSquad, startsOnBenchMode]);

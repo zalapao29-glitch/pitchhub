@@ -1,3 +1,8 @@
+import {
+  CREATED_PLAYER_DEFAULT_NAMES,
+  REAL_PLAYERS_DB,
+  RealPlayerEntry,
+} from '../data/realPlayersDatabase';
 import { getClubById, getLeagueById } from '../data/worldData';
 import {
   Club,
@@ -12,153 +17,7 @@ import {
   TeammateBondRole,
 } from '../types/game';
 
-interface NamePool {
-  first: string[];
-  last: string[];
-}
-
-const NAME_POOLS: Record<string, NamePool> = {
-  THA: {
-    first: ['Kittipong', 'Channarong', 'Somchai', 'Chanathip', 'Supachai', 'Sarach', 'Theerathon', 'Teerasil', 'Pansa', 'Kritsada', 'Ekanit', 'Suphanat', 'Worachit', 'Narubadin', 'Peeradon', 'Phitiwat', 'Nattapong', 'Anan', 'Poramet', 'Teerasak', 'Jaroensak', 'Seksan', 'Thanawat', 'Chalermsak'],
-    last: ['Srisai', 'Jaided', 'Songkrasin', 'Bunmathan', 'Dangda', 'Yooyen', 'Hemviboon', 'Kaman', 'Panya', 'Mueanta', 'Kanitsribampen', 'Weerawatnodom', 'Chamdol', 'Sukjitthammakul', 'Promsawat', 'Thongchai', 'Arjvirai', 'Wonggorn', 'Promsrikaew', 'Poeiphimai', 'Ratree', 'Tasa'],
-  },
-  JPN: {
-    first: ['Takumi', 'Kaoru', 'Takefusa', 'Ritsu', 'Daichi', 'Wataru', 'Ko', 'Ao', 'Ayase', 'Kyogo', 'Hidemasa', 'Junya', 'Yukinari', 'Zion', 'Shogo', 'Koki'],
-    last: ['Minamino', 'Mitoma', 'Kubo', 'Doan', 'Kamada', 'Endo', 'Itakura', 'Tanaka', 'Ueda', 'Furuhashi', 'Morita', 'Ito', 'Sugawara', 'Suzuki', 'Taniguchi', 'Ogawa'],
-  },
-  KOR: {
-    first: ['Min-jae', 'Kang-in', 'Jae-sung', 'Hee-chan', 'In-beom', 'Gue-sung', 'Young-woo', 'Hyeon-woo', 'Jin-su', 'Seung-ho', 'Jun-ho', 'Hyun-seok', 'Ji-sung', 'Tae-hwan'],
-    last: ['Kim', 'Lee', 'Son', 'Hwang', 'Cho', 'Seol', 'Paik', 'Bae', 'Hong', 'Jung', 'Park', 'Kwon', 'Yoon', 'Song'],
-  },
-  SAU: {
-    first: ['Salem', 'Saleh', 'Firas', 'Saud', 'Hassan', 'Mohamed', 'Abdulelah', 'Yasser', 'Nawaf', 'Sultan', 'Ali', 'Faisal', 'Nasser', 'Ayman'],
-    last: ['Al-Dawsari', 'Al-Shehri', 'Al-Buraikan', 'Abdulhamid', 'Al-Tambakti', 'Kanno', 'Al-Malki', 'Al-Shahrani', 'Al-Aqidi', 'Al-Ghannam', 'Al-Bulayhi', 'Al-Ghamdi'],
-  },
-  IRN: {
-    first: ['Mehdi', 'Sardar', 'Alireza', 'Saman', 'Saeid', 'Milad', 'Hossein', 'Majid', 'Ramin', 'Omid', 'Roozbeh', 'Amir'],
-    last: ['Taremi', 'Azmoun', 'Jahanbakhsh', 'Ghoddos', 'Ezatolahi', 'Mohammadi', 'Kanaani', 'Hosseini', 'Rezaeian', 'Noorafkan', 'Cheshmi', 'Beiranvand'],
-  },
-  VNM: {
-    first: ['Quang Hai', 'Hoang Duc', 'Tien Linh', 'Van Toan', 'Tuan Hai', 'Hung Dung', 'Ngoc Hai', 'Duy Manh', 'Van Hau', 'Thanh Chung', 'Filip', 'Van Lam'],
-    last: ['Nguyen', 'Pham', 'Do', 'Que', 'Doan', 'Tran', 'Bui', 'Ho', 'Vu', 'Le', 'Dang'],
-  },
-  IDN: {
-    first: ['Marselino', 'Asnawi', 'Pratama', 'Witan', 'Egy', 'Rizky', 'Jordi', 'Thom', 'Ragnar', 'Rafael', 'Maarten', 'Yakob'],
-    last: ['Ferdinan', 'Mangkualam', 'Arhan', 'Sulaeman', 'Vikri', 'Ridho', 'Amat', 'Haye', 'Oratmangoen', 'Struick', 'Paes', 'Sayuri'],
-  },
-  ENG: {
-    first: ['Harry', 'Jude', 'Bukayo', 'Declan', 'Phil', 'Cole', 'Ollie', 'Trent', 'Kieran', 'Marcus', 'Callum', 'Mason', 'Jarrod', 'Jack', 'Morgan', 'Levi'],
-    last: ['Kane', 'Bellingham', 'Saka', 'Rice', 'Foden', 'Palmer', 'Watkins', 'Alexander', 'Trippier', 'Rashford', 'Wilson', 'Mount', 'Bowen', 'Grealish', 'Gibbs', 'Colwill'],
-  },
-  ESP: {
-    first: ['Pedri', 'Gavi', 'Lamine', 'Rodri', 'Dani', 'Mikel', 'Alvaro', 'Ferran', 'Nico', 'Marc', 'Pau', 'Alejandro', 'Fabian', 'Martin', 'Unai'],
-    last: ['Gonzalez', 'Hernandez', 'Olmo', 'Merino', 'Morata', 'Torres', 'Williams', 'Cucurella', 'Torres', 'Grimaldo', 'Ruiz', 'Zubimendi', 'Simon', 'Carvajal'],
-  },
-  GER: {
-    first: ['Jamal', 'Florian', 'Kai', 'Joshua', 'Toni', 'Ilkay', 'Antonio', 'Jonathan', 'Nico', 'David', 'Pascal', 'Maximilian', 'Deniz', 'Manuel'],
-    last: ['Musiala', 'Wirtz', 'Havertz', 'Kimmich', 'Kroos', 'Gundogan', 'Rudiger', 'Tah', 'Schlotterbeck', 'Raum', 'Gross', 'Beier', 'Undav', 'Neuer'],
-  },
-  FRA: {
-    first: ['Kylian', 'Antoine', 'Aurelien', 'Eduardo', 'Ousmane', 'Marcus', 'William', 'Ibrahima', 'Jules', 'Theo', 'Mike', 'Adrien', 'Bradley', 'Randal'],
-    last: ['Mbappe', 'Griezmann', 'Tchouameni', 'Camavinga', 'Dembele', 'Thuram', 'Saliba', 'Konate', 'Kounde', 'Hernandez', 'Maignan', 'Rabiot', 'Barcola', 'Kolo'],
-  },
-  ITA: {
-    first: ['Nicolo', 'Federico', 'Alessandro', 'Lorenzo', 'Sandro', 'Davide', 'Gianluca', 'Matteo', 'Andrea', 'Riccardo', 'Gianluigi', 'Marco', 'Giacomo'],
-    last: ['Barella', 'Chiesa', 'Bastoni', 'Pellegrini', 'Tonali', 'Frattesi', 'Scamacca', 'Retegui', 'Cambiaso', 'Calafiori', 'Donnarumma', 'Dimarco', 'Raspadori'],
-  },
-  POR: {
-    first: ['Bruno', 'Bernardo', 'Rafael', 'Ruben', 'Joao', 'Vitinha', 'Diogo', 'Pedro', 'Nuno', 'Goncalo', 'Francisco', 'Matheus'],
-    last: ['Fernandes', 'Silva', 'Leao', 'Dias', 'Neves', 'Ferreira', 'Jota', 'Neto', 'Mendes', 'Inacio', 'Conceicao', 'Costa'],
-  },
-  NED: {
-    first: ['Virgil', 'Frenkie', 'Cody', 'Xavi', 'Tijjani', 'Denzel', 'Jeremie', 'Nathan', 'Micky', 'Memphis', 'Bart', 'Teun', 'Jurrien'],
-    last: ['van Dijk', 'de Jong', 'Gakpo', 'Simons', 'Reijnders', 'Dumfries', 'Frimpong', 'Ake', 'van de Ven', 'Depay', 'Verbruggen', 'Koopmeiners', 'Timber'],
-  },
-  BEL: {
-    first: ['Kevin', 'Romelu', 'Jeremy', 'Amadou', 'Youri', 'Leandro', 'Arthur', 'Wout', 'Timothy', 'Koen', 'Johan', 'Charles'],
-    last: ['De Bruyne', 'Lukaku', 'Doku', 'Onana', 'Tielemans', 'Trossard', 'Theate', 'Faes', 'Castagne', 'Casteels', 'Bakayoko', 'De Ketelaere'],
-  },
-  CRO: {
-    first: ['Luka', 'Mateo', 'Marcelo', 'Josko', 'Andrej', 'Lovro', 'Mario', 'Ante', 'Dominik', 'Borna', 'Josip', 'Martin'],
-    last: ['Modric', 'Kovacic', 'Brozovic', 'Gvardiol', 'Kramaric', 'Majer', 'Pasalic', 'Budimir', 'Livakovic', 'Sosa', 'Stanisic', 'Baturina'],
-  },
-  BRA: {
-    first: ['Vinicius', 'Rodrygo', 'Bruno', 'Lucas', 'Gabriel', 'Marquinhos', 'Danilo', 'Raphinha', 'Endrick', 'Savinho', 'Alisson', 'Ederson', 'Douglas'],
-    last: ['Junior', 'Goes', 'Guimaraes', 'Paqueta', 'Martinelli', 'Magalhaes', 'Corrêa', 'Dias', 'Santos', 'Oliveira', 'Moraes', 'Luiz', 'Gomes'],
-  },
-  ARG: {
-    first: ['Lionel', 'Julian', 'Lautaro', 'Alexis', 'Enzo', 'Rodrigo', 'Cristian', 'Lisandro', 'Nahuel', 'Emiliano', 'Alejandro', 'Thiago', 'Exequiel'],
-    last: ['Messi', 'Alvarez', 'Martinez', 'Mac Allister', 'Fernandez', 'De Paul', 'Romero', 'Molina', 'Garnacho', 'Almada', 'Palacios', 'Paredes', 'Otamendi'],
-  },
-  COL: {
-    first: ['Luis', 'James', 'Jhon', 'Richard', 'Jefferson', 'Daniel', 'Davinson', 'Camilo', 'Rafael', 'Mateus', 'Yaser', 'Juan'],
-    last: ['Diaz', 'Rodriguez', 'Arias', 'Rios', 'Lerma', 'Munoz', 'Sanchez', 'Vargas', 'Borre', 'Uribe', 'Asprilla', 'Quintero'],
-  },
-  URU: {
-    first: ['Federico', 'Darwin', 'Manuel', 'Rodrigo', 'Ronald', 'Jose', 'Mathias', 'Nahitan', 'Facundo', 'Sergio', 'Maximiliano', 'Nicolas'],
-    last: ['Valverde', 'Nunez', 'Ugarte', 'Bentancur', 'Araujo', 'Gimenez', 'Olivera', 'Nandez', 'Pellistri', 'Rochet', 'De la Cruz'],
-  },
-  CHI: {
-    first: ['Alexis', 'Eduardo', 'Ben', 'Dario', 'Marcelino', 'Erick', 'Paulo', 'Guillermo', 'Gabriel', 'Brayan', 'Victor', 'Diego'],
-    last: ['Sanchez', 'Vargas', 'Brereton', 'Osorio', 'Nunez', 'Pulgar', 'Diaz', 'Maripan', 'Suazo', 'Cortes', 'Davila', 'Valdes'],
-  },
-  USA: {
-    first: ['Christian', 'Weston', 'Tyler', 'Gio', 'Folarin', 'Timothy', 'Antonee', 'Sergino', 'Chris', 'Yunus', 'Matt', 'Ricardo', 'Brenden'],
-    last: ['Pulisic', 'McKennie', 'Adams', 'Reyna', 'Balogun', 'Weah', 'Robinson', 'Dest', 'Richards', 'Musah', 'Turner', 'Pepi', 'Aaronson'],
-  },
-  MEX: {
-    first: ['Santiago', 'Edson', 'Hirving', 'Orbelin', 'Luis', 'Cesar', 'Johan', 'Jorge', 'Julian', 'Raul', 'Guillermo', 'Alexis'],
-    last: ['Gimenez', 'Alvarez', 'Lozano', 'Pineda', 'Chavez', 'Montes', 'Vasquez', 'Sanchez', 'Quinones', 'Jimenez', 'Ochoa', 'Vega'],
-  },
-  CAN: {
-    first: ['Alphonso', 'Jonathan', 'Stephen', 'Cyle', 'Tajon', 'Alistair', 'Moise', 'Ismael', 'Maxime', 'Liam', 'Jacob', 'Richie'],
-    last: ['Davies', 'David', 'Eustaquio', 'Larin', 'Buchanan', 'Johnston', 'Bombito', 'Kone', 'Crepeau', 'Millar', 'Shaffelburg', 'Laryea'],
-  },
-  CRC: {
-    first: ['Keylor', 'Manfred', 'Joel', 'Francisco', 'Juan', 'Brandon', 'Warren', 'Alvaro', 'Orlando', 'Julio'],
-    last: ['Navas', 'Ugalde', 'Campbell', 'Calvo', 'Vargas', 'Aguilera', 'Madrigal', 'Zamora', 'Galo', 'Cascante'],
-  },
-  JAM: {
-    first: ['Leon', 'Michail', 'Demarai', 'Bobby', 'Ethan', 'Andre', 'Dexter', 'Shamar', 'Damion', 'Joel'],
-    last: ['Bailey', 'Antonio', 'Gray', 'Decordova-Reid', 'Pinnock', 'Blake', 'Lembikisa', 'Nicholson', 'Lowe', 'Latibeaudiere'],
-  },
-  MAR: {
-    first: ['Achraf', 'Hakim', 'Youssef', 'Sofyan', 'Brahim', 'Azzedine', 'Noussair', 'Nayef', 'Yassine', 'Bilal', 'Soufiane', 'Amine'],
-    last: ['Hakimi', 'Ziyech', 'En-Nesyri', 'Amrabat', 'Diaz', 'Ounahi', 'Mazraoui', 'Aguerd', 'Bounou', 'El Khannouss', 'Rahimi', 'Adli'],
-  },
-  SEN: {
-    first: ['Sadio', 'Kalidou', 'Ismaila', 'Nicolas', 'Pape', 'Idrissa', 'Edouard', 'Moussa', 'Habib', 'Iliman', 'Lamine'],
-    last: ['Mane', 'Koulibaly', 'Sarr', 'Jackson', 'Sarr', 'Gueye', 'Mendy', 'Niakhate', 'Diallo', 'Ndiaye', 'Camara'],
-  },
-  NGA: {
-    first: ['Victor', 'Ademola', 'Alex', 'Wilfred', 'Samuel', 'Calvin', 'Ola', 'Frank', 'Stanley', 'Tolu', 'Kelechi'],
-    last: ['Osimhen', 'Lookman', 'Iwobi', 'Ndidi', 'Chukwueze', 'Bassey', 'Aina', 'Onyeka', 'Nwabali', 'Arokodare', 'Iheanacho'],
-  },
-  EGY: {
-    first: ['Mohamed', 'Omar', 'Mahmoud', 'Mostafa', 'Tarek', 'Emam', 'Ahmed', 'Hamdy', 'Zizo', 'Marwan', 'Ramadan'],
-    last: ['Salah', 'Marmoush', 'Trezeguet', 'Mohamed', 'Hamed', 'Ashour', 'Hegazi', 'Fathi', 'Sayed', 'Attia', 'Sobhi'],
-  },
-  CIV: {
-    first: ['Sebastien', 'Franck', 'Nicolas', 'Seko', 'Simon', 'Evan', 'Odilon', 'Serge', 'Yahia', 'Oumar', 'Karim'],
-    last: ['Haller', 'Kessie', 'Pepe', 'Fofana', 'Adingra', 'Ndicka', 'Kossounou', 'Aurier', 'Fofana', 'Diakite', 'Konate'],
-  },
-  RSA: {
-    first: ['Percy', 'Ronwen', 'Teboho', 'Themba', 'Lyle', 'Mothobi', 'Aubrey', 'Khuliso', 'Sphephelo', 'Oswin'],
-    last: ['Tau', 'Williams', 'Mokoena', 'Zwane', 'Foster', 'Mvala', 'Modiba', 'Mudau', 'Sithole', 'Appollis'],
-  },
-  AUS: {
-    first: ['Mathew', 'Jackson', 'Harry', 'Craig', 'Mitchell', 'Aiden', 'Keanu', 'Aziz', 'Jordan', 'Nestory', 'Riley', 'Connor'],
-    last: ['Ryan', 'Irvine', 'Souttar', 'Goodwin', 'Duke', 'ONeill', 'Baccus', 'Behich', 'Bos', 'Irankunda', 'McGree', 'Metcalfe'],
-  },
-  NZL: {
-    first: ['Chris', 'Liberato', 'Sarpreet', 'Marko', 'Joe', 'Alex', 'Nando', 'Kosta', 'Max', 'Tim'],
-    last: ['Wood', 'Cacace', 'Singh', 'Stamenic', 'Bell', 'Paulsen', 'Pijnaker', 'Barbarouses', 'Crocombe', 'Payne'],
-  },
-  FIJ: {
-    first: ['Roy', 'Setareki', 'Tevita', 'Nabil', 'Etonia', 'Christopher', 'Mohammed', 'Akuila', 'Peni'],
-    last: ['Krishna', 'Hughes', 'Waranaivalu', 'Begg', 'Dogalau', 'Wasasala', 'Khan', 'Mateisuva', 'Tuigulagula'],
-  },
-};
+const BANNED_NPC_NAMES = new Set<string>(['peeradon ratree']);
 
 function createSeededRng(seedStr: string) {
   let h = 2166136261 >>> 0;
@@ -174,35 +33,136 @@ function createSeededRng(seedStr: string) {
   };
 }
 
+function normalizeNatCode(code?: string): string {
+  const upper = (code || 'ENG').trim().toUpperCase();
+  if (upper === 'KSA') return 'SAU';
+  return upper;
+}
+
+function normalizeNameStr(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+export function extractNameTokens(fullName: string): {
+  full: string;
+  first: string;
+  last: string;
+} {
+  const full = normalizeNameStr(fullName);
+  const parts = full.split(' ').filter(Boolean);
+  if (parts.length === 0) return { full: '', first: '', last: '' };
+  if (parts.length === 1) return { full, first: parts[0], last: parts[0] };
+  return {
+    full,
+    first: parts[0],
+    last: parts[parts.length - 1],
+  };
+}
+
+const REAL_PLAYER_BY_NAME = new Map<string, RealPlayerEntry>(
+  REAL_PLAYERS_DB.map((p) => [normalizeNameStr(p.name), p])
+);
+
+class NameUniquenessTracker {
+  private usedFull = new Set<string>(BANNED_NPC_NAMES);
+  private usedFirst = new Set<string>();
+  private usedLast = new Set<string>();
+  private siblingGroupByLast = new Map<string, string>();
+
+  constructor(seedNames: string[] = []) {
+    for (const n of seedNames) {
+      this.blockNameAndTokens(n);
+    }
+  }
+
+  blockFullOnly(fullName?: string) {
+    if (!fullName) return;
+    const { full } = extractNameTokens(fullName);
+    if (full) this.usedFull.add(full);
+  }
+
+  blockNameAndTokens(fullName?: string, siblingGroup?: string) {
+    if (!fullName) return;
+    const { full, first, last } = extractNameTokens(fullName);
+    if (!full) return;
+    this.usedFull.add(full);
+    if (first) this.usedFirst.add(first);
+    if (last) {
+      this.usedLast.add(last);
+      if (siblingGroup) {
+        this.siblingGroupByLast.set(last, siblingGroup);
+      }
+    }
+  }
+
+  canUse(
+    entry: Pick<RealPlayerEntry, 'name' | 'siblingGroup'>,
+    allowSameLastFallback = false
+  ): boolean {
+    const { full, first, last } = extractNameTokens(entry.name);
+    if (!full) return false;
+    if (BANNED_NPC_NAMES.has(full)) return false;
+    if (this.usedFull.has(full)) return false;
+    if (first && this.usedFirst.has(first)) return false;
+
+    if (last && this.usedLast.has(last)) {
+      const existingSiblingGroup = this.siblingGroupByLast.get(last);
+      const isValidSiblingPair =
+        Boolean(entry.siblingGroup) &&
+        Boolean(existingSiblingGroup) &&
+        entry.siblingGroup === existingSiblingGroup;
+      if (!isValidSiblingPair && !allowSameLastFallback) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  claim(entry: Pick<RealPlayerEntry, 'name' | 'siblingGroup'>) {
+    this.blockNameAndTokens(entry.name, entry.siblingGroup);
+  }
+}
+
 const INTERNATIONAL_FILLERS: Record<string, string[]> = {
-  Europe: ['ESP', 'FRA', 'BRA', 'ARG', 'POR', 'NED', 'ENG', 'GER'],
-  'South America': ['BRA', 'ARG', 'COL', 'URU', 'CHI'],
-  'North & Central America': ['USA', 'MEX', 'CAN', 'COL', 'ARG'],
-  Asia: ['BRA', 'KOR', 'JPN', 'AUS', 'THA'],
-  Africa: ['NGA', 'SEN', 'MAR', 'CIV', 'EGY'],
+  Europe: ['ESP', 'FRA', 'BRA', 'ARG', 'POR', 'NED', 'ENG', 'GER', 'ITA', 'BEL', 'CRO'],
+  'South America': ['BRA', 'ARG', 'COL', 'URU', 'CHI', 'ECU'],
+  'North & Central America': ['USA', 'MEX', 'CAN', 'COL', 'ARG', 'CRC', 'JAM'],
+  Asia: ['BRA', 'KOR', 'JPN', 'AUS', 'THA', 'IDN', 'MAS', 'SGP', 'VNM'],
+  Africa: ['NGA', 'SEN', 'MAR', 'CIV', 'EGY', 'RSA'],
   Oceania: ['AUS', 'NZL', 'ENG', 'FIJ'],
 };
 
-const SQUAD_BLUEPRINT: { position: Position; tier: 'starter' | 'rot' | 'youth'; preferredNum: number[] }[] = [
-  { position: 'GK', tier: 'starter', preferredNum: [1, 13] },
-  { position: 'GK', tier: 'rot', preferredNum: [12, 23, 30] },
-  { position: 'LB', tier: 'starter', preferredNum: [3, 21, 19] },
-  { position: 'CB', tier: 'starter', preferredNum: [4, 5, 6] },
-  { position: 'CB', tier: 'starter', preferredNum: [5, 6, 15] },
-  { position: 'RB', tier: 'starter', preferredNum: [2, 12, 22] },
-  { position: 'CB', tier: 'rot', preferredNum: [14, 16, 24] },
-  { position: 'LB', tier: 'youth', preferredNum: [25, 27, 29] },
-  { position: 'CDM', tier: 'starter', preferredNum: [6, 8, 16] },
-  { position: 'CM', tier: 'starter', preferredNum: [8, 10, 14] },
-  { position: 'CM', tier: 'starter', preferredNum: [18, 20, 17] },
-  { position: 'CAM', tier: 'rot', preferredNum: [10, 21, 20] },
-  { position: 'CDM', tier: 'rot', preferredNum: [15, 22, 28] },
-  { position: 'CM', tier: 'youth', preferredNum: [26, 31, 33] },
-  { position: 'LW', tier: 'starter', preferredNum: [11, 7, 17] },
-  { position: 'RW', tier: 'starter', preferredNum: [7, 11, 20] },
-  { position: 'ST', tier: 'starter', preferredNum: [9, 19, 10] },
-  { position: 'ST', tier: 'rot', preferredNum: [18, 19, 29] },
-  { position: 'ST', tier: 'youth', preferredNum: [28, 32, 34] },
+type BlueprintOvrRole = 'marquee' | 'core' | 'regular' | 'rot' | 'youth';
+
+const SQUAD_BLUEPRINT: {
+  position: Position;
+  tier: 'starter' | 'rot' | 'youth';
+  ovrRole: BlueprintOvrRole;
+  preferredNum: number[];
+}[] = [
+  { position: 'GK', tier: 'starter', ovrRole: 'core', preferredNum: [1, 13] },
+  { position: 'GK', tier: 'rot', ovrRole: 'rot', preferredNum: [12, 23, 30] },
+  { position: 'LB', tier: 'starter', ovrRole: 'regular', preferredNum: [3, 21, 19] },
+  { position: 'CB', tier: 'starter', ovrRole: 'core', preferredNum: [4, 5, 6] },
+  { position: 'CB', tier: 'starter', ovrRole: 'regular', preferredNum: [5, 6, 15] },
+  { position: 'RB', tier: 'starter', ovrRole: 'core', preferredNum: [2, 12, 22] },
+  { position: 'CB', tier: 'rot', ovrRole: 'rot', preferredNum: [14, 16, 24] },
+  { position: 'LB', tier: 'youth', ovrRole: 'youth', preferredNum: [25, 27, 29] },
+  { position: 'CDM', tier: 'starter', ovrRole: 'core', preferredNum: [6, 8, 16] },
+  { position: 'CM', tier: 'starter', ovrRole: 'marquee', preferredNum: [8, 10, 14] },
+  { position: 'CM', tier: 'starter', ovrRole: 'regular', preferredNum: [18, 20, 17] },
+  { position: 'CAM', tier: 'rot', ovrRole: 'rot', preferredNum: [10, 21, 20] },
+  { position: 'CDM', tier: 'rot', ovrRole: 'rot', preferredNum: [15, 22, 28] },
+  { position: 'CM', tier: 'youth', ovrRole: 'youth', preferredNum: [26, 31, 33] },
+  { position: 'LW', tier: 'starter', ovrRole: 'marquee', preferredNum: [11, 7, 17] },
+  { position: 'RW', tier: 'starter', ovrRole: 'core', preferredNum: [7, 11, 20] },
+  { position: 'ST', tier: 'starter', ovrRole: 'marquee', preferredNum: [9, 19, 10] },
+  { position: 'ST', tier: 'rot', ovrRole: 'rot', preferredNum: [18, 19, 29] },
+  { position: 'ST', tier: 'youth', ovrRole: 'youth', preferredNum: [28, 32, 34] },
 ];
 
 const POS_COMPATIBILITY: Record<Position, Position[]> = {
@@ -229,6 +189,269 @@ function clampVal(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
+/**
+ * Maps club prestige (44..95) to a realistic average starter OVR anchor so
+ * elite clubs average ~85-87 (with 1-3 stars at 88-91) instead of eleven 94s.
+ */
+export function getClubBaselineStarterOvr(prestige: number): number {
+  return prestige <= 76 ? prestige : 76 + (prestige - 76) * 0.56;
+}
+
+function computeRealisticSlotOvr(params: {
+  club: Pick<Club, 'prestige' | 'attack' | 'defense'>;
+  ovrRole: BlueprintOvrRole;
+  position: Position;
+  rng: () => number;
+  realEntryOvr?: number;
+  isExactClubMember?: boolean;
+}): number {
+  const { club, ovrRole, position, rng, realEntryOvr, isExactClubMember } = params;
+  const baseline = getClubBaselineStarterOvr(club.prestige);
+
+  const posBias =
+    ['ST', 'LW', 'RW', 'CAM'].includes(position)
+      ? (club.attack - club.prestige) * 0.3
+      : ['CB', 'LB', 'RB', 'GK', 'CDM'].includes(position)
+      ? (club.defense - club.prestige) * 0.3
+      : 0;
+
+  let tierDelta = 0;
+  if (ovrRole === 'marquee') {
+    tierDelta = 2.4 + rng() * 2.4; // +2.4 to +4.8 above baseline (e.g. 88..91 for Real Madrid)
+  } else if (ovrRole === 'core') {
+    tierDelta = -0.6 + rng() * 2.2; // -0.6 to +1.6 (e.g. 85..88)
+  } else if (ovrRole === 'regular') {
+    tierDelta = -4.2 + rng() * 2.6; // -4.2 to -1.6 (e.g. 81..84)
+  } else if (ovrRole === 'rot') {
+    tierDelta = -8.4 + rng() * 3.8; // -8.4 to -4.6 (e.g. 77..81)
+  } else {
+    tierDelta = -14.5 + rng() * 4.2; // -14.5 to -10.3 (e.g. 71..75)
+  }
+
+  const tierTarget = baseline + tierDelta + posBias;
+  const blended =
+    isExactClubMember && typeof realEntryOvr === 'number'
+      ? realEntryOvr * 0.72 + tierTarget * 0.28
+      : tierTarget;
+
+  return clampVal(blended, 45, 92);
+}
+
+const COUNTRY_CODES_WITH_POOLS = new Set(
+  REAL_PLAYERS_DB.map((p) => normalizeNatCode(p.nationalityCode))
+);
+
+function resolvePoolCountry(code?: string): string {
+  const norm = normalizeNatCode(code);
+  return COUNTRY_CODES_WITH_POOLS.has(norm) ? norm : 'ENG';
+}
+
+function isReservedForSameLeagueRival(
+  entry: RealPlayerEntry,
+  targetClubId: string,
+  targetLeagueId: string
+): boolean {
+  if (!entry.clubIds || entry.clubIds.length === 0) return false;
+  if (entry.clubIds.includes(targetClubId)) return false;
+  return entry.clubIds.some((cid) => getClubById(cid).leagueId === targetLeagueId);
+}
+
+function pickDatabasePlayerForSlot(params: {
+  club: Pick<Club, 'id' | 'leagueId'>;
+  position: Position;
+  tier: 'starter' | 'rot' | 'youth';
+  preferredNatCode: string;
+  fillerCountries: string[];
+  allowForeign: boolean;
+  isNational: boolean;
+  tracker: NameUniquenessTracker;
+  rng: () => number;
+}): RealPlayerEntry {
+  const {
+    club,
+    position,
+    tier,
+    preferredNatCode,
+    fillerCountries,
+    allowForeign,
+    isNational,
+    tracker,
+    rng,
+  } = params;
+
+  const compatPositions = POS_COMPATIBILITY[position] || [position];
+  const pickFromCandidates = (
+    pool: RealPlayerEntry[],
+    opts?: { preferHighestOvr?: boolean; preferUnclubbed?: boolean }
+  ): RealPlayerEntry | null => {
+    if (pool.length === 0) return null;
+    const preferHighestOvr = opts?.preferHighestOvr ?? false;
+    const preferUnclubbed = opts?.preferUnclubbed ?? !isNational;
+
+    const unclubbed =
+      preferUnclubbed && !preferHighestOvr
+        ? pool.filter((p) => !p.clubIds || p.clubIds.length === 0)
+        : pool;
+    const basePool = unclubbed.length > 0 ? unclubbed : pool;
+
+    const tierPreferred =
+      tier === 'starter'
+        ? basePool.filter((p) => p.tier === 'star' || p.tier === 'core')
+        : tier === 'youth'
+        ? basePool.filter((p) => p.tier === 'youth' || (p.age ?? 25) <= 22)
+        : basePool.filter((p) => p.tier === 'rot');
+    const step1 = tierPreferred.length > 0 ? tierPreferred : basePool;
+
+    const agePreferred =
+      tier === 'youth'
+        ? step1.filter((p) => (p.age ?? 25) <= 23)
+        : tier === 'starter'
+        ? step1.filter((p) => (p.age ?? 25) >= 18)
+        : step1;
+    const finalPool = agePreferred.length > 0 ? agePreferred : step1;
+    if (preferHighestOvr) {
+      const sorted = [...finalPool].sort((a, b) => (b.ovr ?? 75) - (a.ovr ?? 75));
+      return sorted[0];
+    }
+    const idx = Math.floor(rng() * finalPool.length);
+    return finalPool[idx];
+  };
+
+  // 1. Exact club roster star match (real players who play for this club!)
+  if (!isNational) {
+    const clubExact = REAL_PLAYERS_DB.filter(
+      (p) =>
+        p.clubIds?.includes(club.id) &&
+        p.primaryPos === position &&
+        tracker.canUse(p)
+    );
+    const pickedClubExact = pickFromCandidates(clubExact, {
+      preferHighestOvr: tier === 'starter',
+      preferUnclubbed: false,
+    });
+    if (pickedClubExact) return pickedClubExact;
+
+    const clubSecondary = REAL_PLAYERS_DB.filter(
+      (p) =>
+        p.clubIds?.includes(club.id) &&
+        p.secondaryPos === position &&
+        tracker.canUse(p)
+    );
+    const pickedClubSec = pickFromCandidates(clubSecondary, {
+      preferHighestOvr: tier === 'starter',
+      preferUnclubbed: false,
+    });
+    if (pickedClubSec) return pickedClubSec;
+  }
+
+  // 2. Target nationality + exact primary position (excluding rival club stars in same league)
+  const natExactClean = REAL_PLAYERS_DB.filter(
+    (p) =>
+      normalizeNatCode(p.nationalityCode) === preferredNatCode &&
+      p.primaryPos === position &&
+      !isReservedForSameLeagueRival(p, club.id, club.leagueId) &&
+      tracker.canUse(p)
+  );
+  const pickedNatExact = pickFromCandidates(natExactClean, {
+    preferHighestOvr: isNational && tier === 'starter',
+    preferUnclubbed: !isNational,
+  });
+  if (pickedNatExact) return pickedNatExact;
+
+  // 3. Target nationality + secondary position match
+  const natSecondary = REAL_PLAYERS_DB.filter(
+    (p) =>
+      normalizeNatCode(p.nationalityCode) === preferredNatCode &&
+      p.secondaryPos === position &&
+      !isReservedForSameLeagueRival(p, club.id, club.leagueId) &&
+      tracker.canUse(p)
+  );
+  const pickedNatSec = pickFromCandidates(natSecondary);
+  if (pickedNatSec) return pickedNatSec;
+
+  // 4. Target nationality + compatible position (never mix GK/outfield)
+  for (const compatPos of compatPositions) {
+    const natCompat = REAL_PLAYERS_DB.filter(
+      (p) =>
+        normalizeNatCode(p.nationalityCode) === preferredNatCode &&
+        (p.primaryPos === compatPos || p.secondaryPos === compatPos) &&
+        !isReservedForSameLeagueRival(p, club.id, club.leagueId) &&
+        tracker.canUse(p)
+    );
+    const picked = pickFromCandidates(natCompat);
+    if (picked) return picked;
+  }
+
+  // 5. Foreign filler pool (only for clubs allowed foreign players, matching exact/compatible pos)
+  if (!isNational && allowForeign) {
+    for (const fCode of fillerCountries) {
+      const fNorm = resolvePoolCountry(fCode);
+      const foreignExact = REAL_PLAYERS_DB.filter(
+        (p) =>
+          normalizeNatCode(p.nationalityCode) === fNorm &&
+          (p.primaryPos === position || p.secondaryPos === position) &&
+          !isReservedForSameLeagueRival(p, club.id, club.leagueId) &&
+          tracker.canUse(p)
+      );
+      const picked = pickFromCandidates(foreignExact);
+      if (picked) return picked;
+    }
+
+    const anyForeignCompat = REAL_PLAYERS_DB.filter(
+      (p) =>
+        fillerCountries.includes(normalizeNatCode(p.nationalityCode)) &&
+        compatPositions.includes(p.primaryPos) &&
+        !isReservedForSameLeagueRival(p, club.id, club.leagueId) &&
+        tracker.canUse(p)
+    );
+    const pickedAnyForeign = pickFromCandidates(anyForeignCompat);
+    if (pickedAnyForeign) return pickedAnyForeign;
+  }
+
+  // 6. Any remaining unused player of target nationality (outfield-to-outfield / gk-to-gk)
+  const natRemaining = REAL_PLAYERS_DB.filter(
+    (p) =>
+      normalizeNatCode(p.nationalityCode) === preferredNatCode &&
+      (position === 'GK' ? p.primaryPos === 'GK' : p.primaryPos !== 'GK') &&
+      tracker.canUse(p)
+  );
+  const pickedNatRem = pickFromCandidates(natRemaining);
+  if (pickedNatRem) return pickedNatRem;
+
+  // 7. Relax same-league exclusion for target nationality if pool ran tight
+  const natRelaxLeague = REAL_PLAYERS_DB.filter(
+    (p) =>
+      normalizeNatCode(p.nationalityCode) === preferredNatCode &&
+      compatPositions.includes(p.primaryPos) &&
+      tracker.canUse(p)
+  );
+  const pickedRelaxLeague = pickFromCandidates(natRelaxLeague);
+  if (pickedRelaxLeague) return pickedRelaxLeague;
+
+  // 8. Global position-matched fallback (strictly no duplicate first/last/full names)
+  const globalExact = REAL_PLAYERS_DB.filter(
+    (p) =>
+      (p.primaryPos === position || compatPositions.includes(p.primaryPos)) &&
+      tracker.canUse(p)
+  );
+  const pickedGlobal = pickFromCandidates(globalExact);
+  if (pickedGlobal) return pickedGlobal;
+
+  // 9. Last-resort fallback allowing shared surname only (still unique full & first name)
+  const lastResort = REAL_PLAYERS_DB.filter(
+    (p) =>
+      (position === 'GK' ? p.primaryPos === 'GK' : p.primaryPos !== 'GK') &&
+      tracker.canUse(p, true)
+  );
+  return (
+    pickFromCandidates(lastResort) ?? {
+      name: 'Liam Ashford',
+      nationalityCode: preferredNatCode,
+      primaryPos: position,
+    }
+  );
+}
+
 export function generateClubSquad(
   clubId: string,
   player: Pick<PlayerProfile, 'name' | 'primaryPos' | 'ovr' | 'avatar' | 'teammateRelation'>,
@@ -237,55 +460,92 @@ export function generateClubSquad(
   if (clubId === 'free_agent') return [];
   const club = getClubById(clubId);
   const league = getLeagueById(club.leagueId);
-  const rng = createSeededRng(`${club.id}_${league.id}`);
+  const rng = createSeededRng(`${club.id}_${league.id}_v2`);
 
-  const usedNames = new Set<string>([player.name.trim().toLowerCase()]);
+  const tracker = new NameUniquenessTracker([player.name]);
   const usedNums = new Set<number>([player.avatar.squadNumber]);
 
-  const leaguePoolCountry = NAME_POOLS[league.countryCode] ? league.countryCode : 'ENG';
-  const fillerCountries = INTERNATIONAL_FILLERS[league.continent] || ['BRA', 'ESP', 'FRA'];
+  const domesticCountry = resolvePoolCountry(league.countryCode);
+  const fillerCountries = (INTERNATIONAL_FILLERS[league.continent] || ['BRA', 'ESP', 'FRA']).filter(
+    (c) => c !== domesticCountry
+  );
+  const foreignRatio =
+    club.foreignSlotsUsed <= 0
+      ? 0
+      : Math.min(0.45, Math.max(0.12, club.foreignSlotsUsed / Math.max(8, league.foreignQuotaMax || 12)));
 
   // Ensure the club blueprint always includes at least one direct rival at player.primaryPos
-  const blueprint = [...SQUAD_BLUEPRINT];
+  const blueprint = SQUAD_BLUEPRINT.map((b) => ({ ...b }));
   const hasDirectPos = blueprint.some((b) => b.position === player.primaryPos);
   if (!hasDirectPos) {
-    // Replace a compatible rotation slot with player's primaryPos so direct position rival always exists
     const swapIdx = blueprint.findIndex((b) => b.tier === 'rot');
     if (swapIdx >= 0) {
       blueprint[swapIdx] = { ...blueprint[swapIdx], position: player.primaryPos };
     }
   }
 
-  // Pick one teammate matching player.primaryPos to be the primary position rival
+  // Pick one starter/top teammate matching player.primaryPos to be the direct position rival
   const rivalCandidateIndices = blueprint
     .map((b, i) => ({ b, i }))
     .filter((entry) => entry.b.position === player.primaryPos);
-  const rivalIndex =
-    rivalCandidateIndices.length > 0 ? rivalCandidateIndices[0].i : -1;
+  const rivalIndex = rivalCandidateIndices.length > 0 ? rivalCandidateIndices[0].i : -1;
 
-  const baseStrength = club.prestige;
+  // Assign slot order so real club stars ('marquee' and 'core') claim priority first,
+  // then 'regular', then 'rot', then 'youth'.
+  const orderedSlotIndices = blueprint
+    .map((b, i) => ({
+      i,
+      priority:
+        b.ovrRole === 'marquee'
+          ? 0
+          : b.ovrRole === 'core'
+          ? 1
+          : b.ovrRole === 'regular'
+          ? 2
+          : b.ovrRole === 'rot'
+          ? 3
+          : 4,
+    }))
+    .sort((a, b) => a.priority - b.priority || a.i - b.i)
+    .map((x) => x.i);
 
-  const generated: SquadTeammate[] = blueprint.map((slot, idx) => {
-    const isForeign = rng() < Math.min(0.45, Math.max(0.15, club.foreignSlotsUsed / 12));
-    const natCode = isForeign
+  const baselineStrength = getClubBaselineStarterOvr(club.prestige);
+  const generated: SquadTeammate[] = new Array(blueprint.length);
+  let foreignCount = 0;
+  const maxForeignInSquad = Math.max(
+    0,
+    Math.min(Math.max(0, league.foreignQuotaMax), Math.round(blueprint.length * foreignRatio))
+  );
+
+  for (const idx of orderedSlotIndices) {
+    const slot = blueprint[idx];
+    const canPickForeign =
+      slot.tier !== 'youth' &&
+      foreignCount < maxForeignInSquad &&
+      fillerCountries.length > 0 &&
+      rng() < foreignRatio;
+
+    const targetNat = canPickForeign
       ? fillerCountries[Math.floor(rng() * fillerCountries.length)]
-      : leaguePoolCountry;
-    const pool = NAME_POOLS[natCode] || NAME_POOLS.ENG;
+      : domesticCountry;
 
-    let fullName = '';
-    for (let attempt = 0; attempt < 24; attempt++) {
-      const f = pool.first[Math.floor(rng() * pool.first.length)];
-      const l = pool.last[Math.floor(rng() * pool.last.length)];
-      const candidate = `${f} ${l}`;
-      if (!usedNames.has(candidate.toLowerCase())) {
-        fullName = candidate;
-        break;
-      }
+    const picked = pickDatabasePlayerForSlot({
+      club,
+      position: slot.position,
+      tier: slot.tier,
+      preferredNatCode: targetNat,
+      fillerCountries,
+      allowForeign: foreignCount < maxForeignInSquad,
+      isNational: false,
+      tracker,
+      rng,
+    });
+
+    tracker.claim(picked);
+    const actualNat = normalizeNatCode(picked.nationalityCode);
+    if (actualNat !== domesticCountry) {
+      foreignCount++;
     }
-    if (!fullName) {
-      fullName = `${pool.first[idx % pool.first.length]} ${pool.last[(idx * 3) % pool.last.length]} ${idx + 1}`;
-    }
-    usedNames.add(fullName.toLowerCase());
 
     // Jersey number
     let squadNumber = slot.preferredNum.find((n) => !usedNums.has(n)) ?? -1;
@@ -300,36 +560,41 @@ export function generateClubSquad(
     if (squadNumber < 1) squadNumber = 40 + idx;
     usedNums.add(squadNumber);
 
-    // Age & OVR calibrated by club prestige and slot tier
-    const age =
+    // Age aligned with real entry when realistic for slot tier
+    const fallbackAge =
       slot.tier === 'youth'
         ? 17 + Math.floor(rng() * 4)
         : slot.tier === 'starter'
         ? 22 + Math.floor(rng() * 9)
         : 20 + Math.floor(rng() * 11);
+    const age =
+      typeof picked.age === 'number'
+        ? slot.tier === 'youth'
+          ? Math.min(22, picked.age)
+          : picked.age
+        : fallbackAge;
 
-    const posBias =
-      ['ST', 'LW', 'RW', 'CAM'].includes(slot.position)
-        ? (club.attack - club.prestige) * 0.35
-        : ['CB', 'LB', 'RB', 'GK', 'CDM'].includes(slot.position)
-        ? (club.defense - club.prestige) * 0.35
-        : 0;
+    const isExactClubMember = Boolean(picked.clubIds?.includes(club.id));
+    let ovr = computeRealisticSlotOvr({
+      club,
+      ovrRole: slot.ovrRole,
+      position: slot.position,
+      rng,
+      realEntryOvr: picked.ovr,
+      isExactClubMember,
+    });
 
-    let ovrOffset =
-      slot.tier === 'starter'
-        ? -1 + Math.floor(rng() * 5) // club.prestige - 1 to +3
-        : slot.tier === 'rot'
-        ? -5 + Math.floor(rng() * 4) // club.prestige - 5 to -2
-        : -9 + Math.floor(rng() * 5); // club.prestige - 9 to -5
-
-    // Keep direct rival within realistic range relative to player OVR + club prestige
+    // Keep direct rival realistic for the club while gently reflecting startingChance
     if (idx === rivalIndex) {
       const targetDiff = startingChance >= 65 ? -2 : 2;
-      ovrOffset = Math.round(((player.ovr + targetDiff) - baseStrength) * 0.65);
+      const desired = Math.round(player.ovr + targetDiff);
+      const regularFloor = clampVal(baselineStrength - 4, 46, 86);
+      const marqueeCeiling = clampVal(baselineStrength + 5, 52, 91);
+      // Blend toward desired only within realistic club starter bounds
+      ovr = clampVal(Math.round(ovr * 0.55 + clampVal(desired, regularFloor, marqueeCeiling) * 0.45), regularFloor, marqueeCeiling);
     }
 
-    const ovr = clampVal(baseStrength + ovrOffset + posBias, 48, 94);
-    const recentForm = Number((6.2 + (ovr - baseStrength) * 0.05 + rng() * 1.4).toFixed(1));
+    const recentForm = Number((6.25 + (ovr - baselineStrength) * 0.05 + rng() * 1.25).toFixed(1));
     const baseRel = player.teammateRelation ?? 40;
     const isZoneMate =
       (POS_COMPATIBILITY[player.primaryPos] || []).includes(slot.position) && idx !== rivalIndex;
@@ -340,11 +605,11 @@ export function generateClubSquad(
         ? clampVal(baseRel + 2 + Math.floor(rng() * 7), 15, 86)
         : clampVal(baseRel - 3 + Math.floor(rng() * 8), 12, 82);
 
-    return {
+    generated[idx] = {
       id: `tm_${club.id}_${idx}_${squadNumber}`,
-      name: fullName,
+      name: picked.name,
       age,
-      nationalityCode: natCode,
+      nationalityCode: actualNat,
       position: slot.position,
       ovr,
       recentForm: Math.max(5.5, Math.min(8.9, recentForm)),
@@ -353,7 +618,7 @@ export function generateClubSquad(
       bond: initialBond,
       bondRole: idx === rivalIndex ? 'rival' : isZoneMate ? 'zone_partner' : 'squad',
     };
-  });
+  }
 
   // Designate senior starter as captain if not already rival
   let captainIdx = -1;
@@ -444,8 +709,7 @@ export function solveStartingXI(
   }
   if (userSlotIndex < 0) userSlotIndex = slots.length - 1;
 
-  // Decide if user makes the starting XI based on role, manager relation, and direct rival comparison
-  const rivalOvr = rival ? rival.ovr : clubPrestige;
+  const rivalOvr = rival ? rival.ovr : Math.round(getClubBaselineStarterOvr(clubPrestige));
   const veteranAdaptationEdge =
     player.age >= 31 && player.lateCareerAdaptation
       ? Math.round(player.lateCareerAdaptation.startingChanceBonus * 0.45)
@@ -572,7 +836,6 @@ export function ensureSquadBonds(
   const baseRel = player.teammateRelation ?? 75;
   const userIsCaptain = Boolean(player.isClubCaptain);
 
-  // Identify AI captain only if user is not appointed Club Captain
   const hasCaptain = !userIsCaptain && teammates.some((t) => t.bondRole === 'captain');
   let captainId: string | null = null;
   if (!userIsCaptain && !hasCaptain) {
@@ -736,45 +999,124 @@ export function updateSquadFormAfterMatch(
   });
 }
 
+/**
+ * Picks a complete authentic real-world footballer (never mixing first/last names)
+ * matching league/continent and optional position & anti-duplicate constraints.
+ */
 export function pickLocalizedPlayerName(
   leagueCountryCode: string,
   continent: string,
-  seedStr: string
+  seedStr: string,
+  options?: {
+    position?: Position;
+    avoidNames?: string[] | Set<string>;
+    avoidExactTokensOf?: string[];
+    clubId?: string;
+  }
 ): { name: string; nationalityCode: string } {
   const rng = createSeededRng(seedStr);
   const fillers = INTERNATIONAL_FILLERS[continent] || INTERNATIONAL_FILLERS.Europe;
-  const useForeign = rng() < 0.34;
-  const natCode = useForeign
-    ? fillers[Math.floor(rng() * fillers.length)]
-    : NAME_POOLS[leagueCountryCode]
-    ? leagueCountryCode
-    : 'ENG';
-  const pool = NAME_POOLS[natCode] || NAME_POOLS.ENG;
-  const first = pool.first[Math.floor(rng() * pool.first.length)];
-  const last = pool.last[Math.floor(rng() * pool.last.length)];
+  const useForeign = rng() < 0.28;
+  const targetNat = useForeign
+    ? resolvePoolCountry(fillers[Math.floor(rng() * fillers.length)])
+    : resolvePoolCountry(leagueCountryCode);
+
+  const avoidList = options?.avoidNames
+    ? Array.isArray(options.avoidNames)
+      ? options.avoidNames
+      : Array.from(options.avoidNames)
+    : [];
+  const tokenAvoidList = options?.avoidExactTokensOf ?? [];
+  const tracker = new NameUniquenessTracker(tokenAvoidList);
+  for (const fullN of avoidList) {
+    if (tokenAvoidList.length > 0) {
+      tracker.blockFullOnly(fullN);
+    } else {
+      tracker.blockNameAndTokens(fullN);
+    }
+  }
+
+  const wantedPos = options?.position;
+  const targetClubId = options?.clubId;
+  const targetLeagueId = targetClubId ? getClubById(targetClubId).leagueId : null;
+
+  const filterPool = (
+    natFilter: string | null,
+    posMatch: 'exact' | 'compat' | 'any',
+    respectClubLeague: boolean
+  ) =>
+    REAL_PLAYERS_DB.filter((p) => {
+      if (natFilter && normalizeNatCode(p.nationalityCode) !== natFilter) return false;
+      if (
+        respectClubLeague &&
+        targetClubId &&
+        targetLeagueId &&
+        isReservedForSameLeagueRival(p, targetClubId, targetLeagueId)
+      ) {
+        return false;
+      }
+      if (wantedPos && posMatch === 'exact') {
+        if (p.primaryPos !== wantedPos && p.secondaryPos !== wantedPos) return false;
+      } else if (wantedPos && posMatch === 'compat') {
+        const compat = POS_COMPATIBILITY[wantedPos] || [wantedPos];
+        if (!compat.includes(p.primaryPos)) return false;
+      }
+      return tracker.canUse(p);
+    });
+
+  const pools = [
+    filterPool(targetNat, 'exact', true),
+    filterPool(targetNat, 'compat', true),
+    filterPool(targetNat, 'any', true),
+    filterPool(null, 'exact', false),
+    filterPool(null, 'compat', false),
+    filterPool(null, 'any', false),
+  ];
+
+  for (const pool of pools) {
+    if (pool.length > 0) {
+      const picked = pool[Math.floor(rng() * pool.length)];
+      return {
+        name: picked.name,
+        nationalityCode: normalizeNatCode(picked.nationalityCode),
+      };
+    }
+  }
+
   return {
-    name: `${first} ${last}`,
-    nationalityCode: natCode,
+    name: 'Callum Hargreaves',
+    nationalityCode: targetNat,
   };
 }
 
+/**
+ * Picks an authentic complete footballer name for the Player Creator without
+ * ever mixing unrelated first/last names or generating banned names.
+ */
 export function generateRandomNameByNationality(
   nationalityCode: string,
   avoidName?: string
 ): string {
-  const pool = NAME_POOLS[nationalityCode] || NAME_POOLS.ENG;
-  const avoidLower = (avoidName ?? '').trim().toLowerCase();
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const first = pool.first[Math.floor(Math.random() * pool.first.length)];
-    const last = pool.last[Math.floor(Math.random() * pool.last.length)];
-    const full = `${first} ${last}`;
-    if (full.toLowerCase() !== avoidLower) {
-      return full;
+  const normNat = resolvePoolCountry(nationalityCode);
+  const avoidLower = normalizeNameStr(avoidName ?? '');
+
+  const customList = CREATED_PLAYER_DEFAULT_NAMES[normNat];
+  const dbList = REAL_PLAYERS_DB.filter(
+    (p) => normalizeNatCode(p.nationalityCode) === normNat
+  ).map((p) => p.name);
+
+  const candidates = (customList && customList.length > 0 ? customList : dbList).filter(
+    (n) => {
+      const norm = normalizeNameStr(n);
+      return norm !== avoidLower && !BANNED_NPC_NAMES.has(norm);
     }
+  );
+
+  if (candidates.length > 0) {
+    return candidates[Math.floor(Math.random() * candidates.length)];
   }
-  const first = pool.first[Math.floor(Math.random() * pool.first.length)];
-  const last = pool.last[(pool.last.indexOf(first) + 1 + Math.floor(Math.random() * (pool.last.length - 1))) % pool.last.length];
-  return `${first} ${last}`;
+  const fallbackPool = CREATED_PLAYER_DEFAULT_NAMES.THA;
+  return fallbackPool[Math.floor(Math.random() * fallbackPool.length)];
 }
 
 function toPitchRole(pos: Position): 'gk' | 'def' | 'mid' | 'att' {
@@ -791,40 +1133,68 @@ function generateDeterministicRosterPool(
   avoidJerseys: number[] = []
 ): SquadTeammate[] {
   const league = getLeagueById(club.leagueId);
-  const rng = createSeededRng(`${club.id}_${countryCodeOverride ?? league.countryCode}_roster`);
-  const usedNames = new Set<string>(avoidNames.map((n) => n.trim().toLowerCase()));
+  const rng = createSeededRng(`${club.id}_${countryCodeOverride ?? league.countryCode}_roster_v2`);
+  const tracker = new NameUniquenessTracker(avoidNames);
   const usedNums = new Set<number>(avoidJerseys);
   const isNational = club.id.startsWith('nt_');
-  const baseNatCode =
-    countryCodeOverride && NAME_POOLS[countryCodeOverride]
-      ? countryCodeOverride
-      : NAME_POOLS[league.countryCode]
-      ? league.countryCode
-      : 'ENG';
-  const fillerCountries = INTERNATIONAL_FILLERS[league.continent] || ['BRA', 'ESP', 'FRA'];
+  const baseNatCode = resolvePoolCountry(countryCodeOverride ?? league.countryCode);
+  const fillerCountries = (INTERNATIONAL_FILLERS[league.continent] || ['BRA', 'ESP', 'FRA']).filter(
+    (c) => c !== baseNatCode
+  );
+  const foreignRatio =
+    isNational || (club.foreignSlotsUsed ?? 0) <= 0
+      ? 0
+      : Math.min(0.42, Math.max(0.12, (club.foreignSlotsUsed ?? 3) / Math.max(8, league.foreignQuotaMax || 12)));
+  const maxForeign = isNational ? 0 : Math.min(league.foreignQuotaMax ?? 8, Math.round(SQUAD_BLUEPRINT.length * foreignRatio));
 
-  return SQUAD_BLUEPRINT.map((slot, idx) => {
+  const orderedIndices = SQUAD_BLUEPRINT.map((b, i) => ({
+    i,
+    priority:
+      b.ovrRole === 'marquee'
+        ? 0
+        : b.ovrRole === 'core'
+        ? 1
+        : b.ovrRole === 'regular'
+        ? 2
+        : b.ovrRole === 'rot'
+        ? 3
+        : 4,
+  }))
+    .sort((a, b) => a.priority - b.priority || a.i - b.i)
+    .map((x) => x.i);
+
+  const generated: SquadTeammate[] = new Array(SQUAD_BLUEPRINT.length);
+  let foreignCount = 0;
+
+  for (const idx of orderedIndices) {
+    const slot = SQUAD_BLUEPRINT[idx];
     const isForeign =
-      !isNational && rng() < Math.min(0.45, Math.max(0.15, (club.foreignSlotsUsed ?? 3) / 12));
+      !isNational &&
+      slot.tier !== 'youth' &&
+      foreignCount < maxForeign &&
+      fillerCountries.length > 0 &&
+      rng() < foreignRatio;
     const natCode = isForeign
       ? fillerCountries[Math.floor(rng() * fillerCountries.length)]
       : baseNatCode;
-    const pool = NAME_POOLS[natCode] || NAME_POOLS.ENG;
 
-    let fullName = '';
-    for (let attempt = 0; attempt < 24; attempt++) {
-      const f = pool.first[Math.floor(rng() * pool.first.length)];
-      const l = pool.last[Math.floor(rng() * pool.last.length)];
-      const candidate = `${f} ${l}`;
-      if (!usedNames.has(candidate.toLowerCase())) {
-        fullName = candidate;
-        break;
-      }
+    const picked = pickDatabasePlayerForSlot({
+      club,
+      position: slot.position,
+      tier: slot.tier,
+      preferredNatCode: natCode,
+      fillerCountries,
+      allowForeign: !isNational && foreignCount < maxForeign,
+      isNational,
+      tracker,
+      rng,
+    });
+    tracker.claim(picked);
+
+    const actualNat = normalizeNatCode(picked.nationalityCode);
+    if (!isNational && actualNat !== baseNatCode) {
+      foreignCount++;
     }
-    if (!fullName) {
-      fullName = `${pool.first[idx % pool.first.length]} ${pool.last[(idx * 3) % pool.last.length]} ${idx + 1}`;
-    }
-    usedNames.add(fullName.toLowerCase());
 
     let squadNumber = slot.preferredNum.find((n) => !usedNums.has(n)) ?? -1;
     if (squadNumber < 0) {
@@ -838,24 +1208,30 @@ function generateDeterministicRosterPool(
     if (squadNumber < 1) squadNumber = 40 + idx;
     usedNums.add(squadNumber);
 
-    const ovr = clampVal(
-      club.prestige + (slot.tier === 'starter' ? 1 : slot.tier === 'rot' ? -3 : -7),
-      48,
-      94
-    );
+    const isExactClubMember = !isNational && Boolean(picked.clubIds?.includes(club.id));
+    const ovr = computeRealisticSlotOvr({
+      club,
+      ovrRole: slot.ovrRole,
+      position: slot.position,
+      rng,
+      realEntryOvr: picked.ovr,
+      isExactClubMember,
+    });
 
-    return {
+    generated[idx] = {
       id: `tm_${club.id}_${idx}_${squadNumber}`,
-      name: fullName,
-      age: 20 + (idx % 10),
-      nationalityCode: natCode,
+      name: picked.name,
+      age: picked.age ?? 21 + (idx % 9),
+      nationalityCode: actualNat,
       position: slot.position,
       ovr,
-      recentForm: 6.8,
+      recentForm: Number((6.3 + rng() * 1.2).toFixed(1)),
       squadNumber,
       isStarter: slot.tier === 'starter',
     };
-  });
+  }
+
+  return generated;
 }
 
 export function buildMatchTeamRoster(params: {
@@ -867,6 +1243,7 @@ export function buildMatchTeamRoster(params: {
   player?: Pick<PlayerProfile, 'name' | 'primaryPos' | 'ovr' | 'avatar' | 'teammateRelation'>;
   clubSquad?: SquadTeammate[];
   countryCodeOverride?: string;
+  avoidNames?: string[];
 }): MatchTeamRoster {
   const {
     club,
@@ -877,6 +1254,7 @@ export function buildMatchTeamRoster(params: {
     player,
     clubSquad,
     countryCodeOverride,
+    avoidNames = [],
   } = params;
 
   const isClubSquadUsable =
@@ -886,6 +1264,11 @@ export function buildMatchTeamRoster(params: {
     Array.isArray(clubSquad) &&
     clubSquad.length > 0;
 
+  const poolAvoidNames = [
+    ...avoidNames,
+    ...(isUserTeam && player ? [player.name] : []),
+  ];
+
   const pool: SquadTeammate[] = isClubSquadUsable
     ? clubSquad!
     : isUserTeam && !club.id.startsWith('nt_') && club.id !== 'free_agent' && player
@@ -893,12 +1276,15 @@ export function buildMatchTeamRoster(params: {
     : generateDeterministicRosterPool(
         club,
         countryCodeOverride,
-        isUserTeam && player ? [player.name] : [],
+        poolAvoidNames,
         isUserTeam && player ? [player.avatar.squadNumber] : []
       );
 
   const usedIds = new Set<string>();
   const usedNums = new Set<number>(isUserTeam && player ? [player.avatar.squadNumber] : []);
+  const rosterTracker = new NameUniquenessTracker(
+    isUserTeam && player ? [player.name, ...avoidNames] : avoidNames
+  );
   const starters: (MatchRosterPlayer | null)[] = new Array(slots.length).fill(null);
 
   const claimUniqueJersey = (preferred: number) => {
@@ -930,10 +1316,11 @@ export function buildMatchTeamRoster(params: {
     if (starters[i]) continue;
     const wanted = slots[i].pos;
     const match = pool
-      .filter((t) => !usedIds.has(t.id) && t.position === wanted)
+      .filter((t) => !usedIds.has(t.id) && t.position === wanted && rosterTracker.canUse({ name: t.name }))
       .sort((a, b) => b.ovr - a.ovr)[0];
     if (match) {
       usedIds.add(match.id);
+      rosterTracker.claim({ name: match.name });
       starters[i] = {
         id: match.id,
         name: match.name,
@@ -952,17 +1339,23 @@ export function buildMatchTeamRoster(params: {
     let picked: SquadTeammate | undefined;
     for (const cand of compat) {
       picked = pool
-        .filter((t) => !usedIds.has(t.id) && t.position === cand)
+        .filter((t) => !usedIds.has(t.id) && t.position === cand && rosterTracker.canUse({ name: t.name }))
         .sort((a, b) => b.ovr - a.ovr)[0];
       if (picked) break;
     }
     if (!picked) {
       picked = pool
-        .filter((t) => !usedIds.has(t.id) && (wanted === 'GK' || t.position !== 'GK'))
+        .filter(
+          (t) =>
+            !usedIds.has(t.id) &&
+            (wanted === 'GK' || t.position !== 'GK') &&
+            rosterTracker.canUse({ name: t.name }, true)
+        )
         .sort((a, b) => b.ovr - a.ovr)[0];
     }
     if (picked) {
       usedIds.add(picked.id);
+      rosterTracker.claim({ name: picked.name });
       starters[i] = {
         id: picked.id,
         name: picked.name,
@@ -972,10 +1365,25 @@ export function buildMatchTeamRoster(params: {
         isUserPlayer: false,
       };
     } else {
+      const alreadyClaimedNames = starters
+        .filter((s): s is MatchRosterPlayer => Boolean(s))
+        .map((s) => s.name);
+      const fb = pickLocalizedPlayerName(
+        countryCodeOverride ?? getLeagueById(club.leagueId).countryCode,
+        getLeagueById(club.leagueId).continent,
+        `${club.id}_match_fb_${i}`,
+        {
+          position: wanted,
+          avoidNames: [...poolAvoidNames, ...alreadyClaimedNames],
+          avoidExactTokensOf:
+            isUserTeam && player ? [player.name, ...alreadyClaimedNames] : [...avoidNames, ...alreadyClaimedNames],
+        }
+      );
       const fallbackNum = claimUniqueJersey(i + 2);
+      rosterTracker.claim({ name: fb.name });
       starters[i] = {
         id: `${club.shortCode}_#${fallbackNum}`,
-        name: `${club.shortCode} #${fallbackNum}`,
+        name: fb.name,
         jerseyNumber: fallbackNum,
         position: wanted,
         role: slots[i].role,
@@ -997,7 +1405,9 @@ export function buildMatchTeamRoster(params: {
   }
   for (const tm of pool) {
     if (usedIds.has(tm.id) || tm.position === 'GK') continue;
+    if (!rosterTracker.canUse({ name: tm.name }, true)) continue;
     usedIds.add(tm.id);
+    rosterTracker.claim({ name: tm.name });
     bench.push({
       id: tm.id,
       name: tm.name,
@@ -1014,5 +1424,50 @@ export function buildMatchTeamRoster(params: {
   };
 }
 
+/**
+ * Checks whether a legacy saved clubSquad has duplicate names/surnames, collides
+ * with the user player / banned hybrid names, or has unrealistic >91 starter inflation.
+ */
+export function doesLegacySquadNeedRefresh(
+  squad: SquadTeammate[] | undefined,
+  userPlayerName: string,
+  clubPrestige: number
+): boolean {
+  if (!squad || squad.length < 15) return true;
+  const userTokens = extractNameTokens(userPlayerName);
+  const seenFull = new Set<string>();
+  const seenFirst = new Set<string>();
+  const seenLastSibling = new Map<string, string>();
 
+  for (const tm of squad) {
+    const t = extractNameTokens(tm.name);
+    if (!t.full || BANNED_NPC_NAMES.has(t.full)) return true;
+    const dbEntry = REAL_PLAYER_BY_NAME.get(t.full);
+    if (!dbEntry) return true; // Legacy hybrid or non-database mixed name
+    if (t.full === userTokens.full) return true;
+    if (t.first && (t.first === userTokens.first || seenFirst.has(t.first))) return true;
+    if (t.last && t.last === userTokens.last) return true;
+    if (t.last && seenLastSibling.has(t.last)) {
+      const prevGroup = seenLastSibling.get(t.last);
+      const isSibling = Boolean(dbEntry.siblingGroup) && prevGroup === dbEntry.siblingGroup;
+      if (!isSibling) return true;
+    }
+    if (seenFull.has(t.full)) return true;
+    seenFull.add(t.full);
+    if (t.first) seenFirst.add(t.first);
+    if (t.last) seenLastSibling.set(t.last, dbEntry.siblingGroup ?? '');
+  }
 
+  // Detect old inflated 92-94 walls on high-prestige clubs
+  const baseline = getClubBaselineStarterOvr(clubPrestige);
+  const starters = squad.filter((s) => s.isStarter);
+  if (starters.length >= 8) {
+    const avgStarterOvr = starters.reduce((acc, s) => acc + s.ovr, 0) / starters.length;
+    const ultraHighCount = starters.filter((s) => s.ovr >= 92).length;
+    if (ultraHighCount >= 4 || avgStarterOvr > baseline + 4.8) {
+      return true;
+    }
+  }
+
+  return false;
+}
